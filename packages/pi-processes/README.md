@@ -6,7 +6,7 @@ Keep long-running commands out of Pi's critical path without losing control of t
 
 - **Fast pipe path:** ordinary commands use Node's native pipes; the native PTY module loads only when requested.
 - **Interactive when needed:** every non-empty PTY input write requires your approval, including control characters.
-- **Always visible:** a persistent TUI widget shows live background commands, session ID prefixes, pipe/PTY mode, and elapsed time.
+- **One temporary row:** see what’s running without giving up footer space. Running services stay out of the way.
 - **No polling loops:** explicit background mode delivers bounded output at a safe model boundary and resumes the requesting task.
 - **Local process manager:** one live `/processes` screen for output following, explicit failure acknowledgment, stopping, and completed-output cleanup.
 - **Compact review:** four output lines by default, bounded expansion, and line/page/segment navigation with horizontal scrolling.
@@ -185,35 +185,32 @@ Pushed output is explicitly labeled as untrusted command data, not instructions.
 
 ### Background process widget
 
-In interactive Pi, live background processes appear above the editor:
+In interactive Pi, finite background work uses at most one row above the editor. For example, with five jobs running:
 
 ```text
-Background processes · 2
-  7036d2a5 · background · pipe · 12s · npm test
-  b50d91ce · service · PTY · 4s · read -r answer
-/processes: output and stop controls
+● Integration tests 12s · Type checking 4s · +3
 ```
 
-Only processes whose initial call returned `running` appear. Foreground calls and completed records do not occupy the widget. Membership changes immediately on process exit, kill, or timeout, without polling or a model turn. Elapsed time refreshes once per second while jobs remain. The widget disappears when the last job exits and clears on reload, shutdown, or session replacement.
+The row shows the two oldest running background jobs, or one if space is tight. `+N` counts the others. Elapsed time updates once per second. The row clears on the last exit, even if Pi hasn't received the result yet. No process counters or shortcuts occupy the footer.
+
+Foreground commands and running services don’t use the row. A service failure (nonzero exit, unexpected signal or timeout) replaces the row for five seconds, then any remaining background jobs reappear. A later failure restarts that interval. Successful exits and intentional stops are quiet. Use `/processes` to inspect services at any time.
 
 Each command preview is bounded to the first 256 UTF-16 code units, escapes terminal controls and direction-changing Unicode characters, and truncates to the available terminal width. It is a preview, not a full command or safety decision. Commands can contain secrets; do not place credentials in command arguments. No process output or submitted PTY input is displayed or consumed by the widget.
 
-The widget shows at most three process rows plus an overflow count. The footer shows live detached shells and pending automatic deliveries separately, such as `1 shell · 1 monitor · /processes`:
-
-- A **shell** is a running detached process. Its count clears on exit, including failure, timeout, or intentional stop. Service mode adds a shell only; foreground calls do not add one unless they detach.
-- A **monitor** is a background process whose automatic result delivery is still armed for the current task. It remains after shell exit while the result waits for a safe continuation. It clears when the result reaches model context, a direct final observation or explicit nested acknowledgment handles it, or a new task, abort, stop/removal, or session teardown disarms delivery. It is not an extra shell or a polling process.
-
-The status clears when both counts reach zero. Completed results remain in `/processes`; failures stay marked there until acknowledged or removed. Human failure acknowledgment is separate from monitor delivery. Other extensions' widgets, editor, and footer remain unchanged. RPC, print, and JSON modes do not create terminal components; their structured tools and automatic result delivery still work. Print/JSON callers must keep the host alive for idle auto-resume, or use foreground/`process_wait` before exiting.
+Other extensions' widgets, editor and footer remain unchanged. RPC, print and JSON modes do not create terminal components; their structured tools and automatic result delivery still work. Print/JSON callers must keep the host alive for idle auto-resume, or use foreground/`process_wait` before exiting.
 
 ### Live `/processes` manager
 
-`/processes` opens one live screen, not nested selection menus. Attention items sort first, followed by running work and completed history. Rows show title, mode, status, duration, ID prefix, and acknowledgment state. Selection stays on the same process when the list reorders. The screen updates on lifecycle events, coalesces output changes to at most ten UI refreshes per second, and refreshes elapsed time once per second.
+`/processes` opens one live screen. Unreviewed failures sort first, followed by running work and completed history. Each row prioritizes the job name and outcome. When space permits, `auto-result pending` means automatic delivery to the current task is still armed, even if the command has finished. This is separate from human review. Selection stays on the same process when the list reorders.
+
+Press Enter to follow a running job, see the end of a failed log, or read a successful or stopped job from the start. Scrolling pauses follow. The screen coalesces updates to at most ten refreshes per second.
 
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ | Select a process; scroll output one line |
 | Page Up / Page Down | Move one page |
 | Enter | Open selected output |
+| Home | Return to the beginning of the retained log |
 | Esc | Return from output to the list; close from the list |
 | `f` | Toggle live output following; scrolling pauses it |
 | ← / → | Pan output by ten columns |
@@ -225,7 +222,7 @@ The status clears when both counts reach zero. Completed results remain in `/pro
 | `d` / `D` | Remove selected/all completed records and their output |
 | `?` | Scrollable help |
 
-Stop and removal actions show an inline confirmation: `y` confirms and Esc cancels. Completed cleanup snapshots its targets, never stops running work, and skips records with active readers or stop operations. Opening output pins that record against eviction without consuming output or delaying automatic model delivery. Follow starts off; paused output moves only when you navigate or refresh.
+Stop and removal actions show an inline confirmation: `y` confirms and Esc cancels. Completed cleanup snapshots its targets, never stops running work, and skips records with active readers or stop operations. Opening output pins that record against eviction without consuming output or delaying automatic model delivery. Paused output moves only when you navigate or refresh.
 
 Execution and attention are independent: a failed process remains failed after acknowledgment. Viewing output does not acknowledge a failure, and viewing or acknowledging a running process cannot suppress a future failure. Acknowledgment retains output and does not change model delivery. Stopping or removing a record cancels pending automatic delivery for that record; already-delivered session content cannot be retracted. Human attention is not changed when the model reads or handles results.
 
@@ -235,9 +232,9 @@ Opening the process panel does not change the model task. Navigating to another 
 
 Tool results, including empty legacy `write_stdin` polls, show status and loss counts plus the first four output lines. Expansion shows at most 40 lines; long lines are clipped to terminal width. Model output budgets are independent of this display limit. Use the process panel for full retained segments and long-line navigation.
 
-Completion does not create footer feedback, `ui.notify()` messages, or visible conversation entries. Failed-result attention in the manager remains until explicitly acknowledged, removed, or evicted by the record cap, not merely inspected. Clearing the live shell indicator does not acknowledge results or change retention. Carriage-return progress and tabs are normalized for display without changing model output or raw retained logs.
+Completion does not create footer feedback, `ui.notify()` messages, or visible conversation entries. Failed-result attention in the manager remains until explicitly acknowledged, removed, or evicted by the record cap, not merely inspected. Carriage-return progress and tabs are normalized for display without changing model output or raw retained logs.
 
-In terminal mode, managed bash launch cards update their status heading in place when the process exits: `running` becomes `done`, `exit N`, `failed · SIGNAL`, `timed out`, or `stopped`. The update uses lifecycle events, not polling, and does not consume output, pin records, acknowledge delivery, or rewrite stored tool results. The output preview remains the original launch output; use automatic delivery or `/processes` for completion output. Final headings survive record removal while the existing row is retained. Saved sessions do not recover process state after reload/restart, and text already flushed into regular terminal scrollback may remain unchanged.
+In terminal mode the original launch card updates in place. Its symbol, text and background reflect the command outcome, not whether Pi launched it successfully. Expand a failed card to see up to four lines from the last 4,096 bytes of retained output and a `/processes` hint. This local preview does not consume output, pin records, acknowledge delivery or rewrite the stored tool result. After record removal the existing card keeps its final heading, but the retained log is no longer available. Saved sessions do not recover process state after reload/restart, and text already flushed into regular terminal scrollback may remain unchanged.
 
 ## Command policy
 
@@ -270,7 +267,7 @@ Manual smoke test on both platforms:
 5. Start another sleeper, then reload or switch sessions. Verify it exits and its old ID is unavailable.
 6. Run one finite command in background mode. Verify one output-bearing completion continuation. Repeat in service mode and verify no unsolicited model turn.
 7. Repeat input rejection/approval with an RPC client that implements Pi's extension UI protocol.
-8. In interactive Pi, start two sleepers in service mode. Verify both appear above the editor while Pi is idle and their elapsed times advance. Kill one and verify the count drops. Let the other finish without polling and verify the widget disappears. Repeat with a foreground command and verify no widget appears.
+8. In interactive Pi, run five background sleepers with short titles. Verify the one-row display, elapsed times, `+3` count and empty process footer. Narrow the terminal until one title and `+4` remain. Stop the jobs and verify the row disappears. Repeat with a foreground command and verify no widget appears.
 9. While a background process is visible, resize the terminal and switch between light, dark, and system themes. Verify lines fit, the editor remains usable, and other extensions' widgets remain present. Repeat in regular and fullscreen modes.
 10. Start `sleep 3; printf 'test failed\n'; exit 7` with `mode:"background"`. Leave Pi idle. Verify the next model turn receives the exit code and output without polling. Read afterward and verify the output remains available. Repeat while Pi is doing other work.
 
@@ -286,10 +283,10 @@ Additional smoke checks for the execution modes and process UI:
 5. Inspect it through `/processes`. Verify line/page scrolling, horizontal columns, next/previous log segments, tail, refresh, and follow/pause. Verify Esc returns to the list before closing. Confirm this makes no model request and does not consume tool output or delay automatic delivery.
 6. Queue a steering message during a long foreground attachment or `process_wait`. Verify prompt release without process termination. Change task or session-tree branch before background completion and verify no stale wake.
 7. Repeat a nested wait in codemode while discarding its result; verify automatic model delivery still occurs. Repeat with `acknowledge:true` while handling the result and verify no duplicate.
-8. Start two background jobs and verify the footer shows `2 shells · 2 monitors`. Keep independent foreground work running while they finish; verify the shell count falls to zero while monitors remain until results reach model context. Verify the status then clears without opening `/processes`. Start a service and verify it shows a shell but no monitor. Read completed results and verify the status does not return. Open `/processes` and verify failure attention remains until `a`. Repeat with `A` and verify a later failure is still marked in the manager.
+8. Start a service during a background job. Verify only the job appears, then fail the service. Check that the alert replaces the row for five seconds before the job returns. Repeat with a clean exit and an intentional stop; neither should alert. Check `/processes` for pending delivery while Pi is busy and verify failure attention remains until `a`. Repeat with `A` and verify a later failure is still marked in the manager.
 9. Cancel then confirm `s`, `d`, and `D`. Verify stops retain output, removal deletes only completed records, running work survives bulk cleanup, and protected readers are skipped. Verify the manager's attention count decreases when failed records are removed.
 10. In regular and fullscreen modes, resize the manager, switch themes, use custom selection keybindings, and open help. Verify rows stay bounded and close/reload removes UI timers and retention pins.
-11. In regular and fullscreen modes, launch a background command that succeeds, then one that exits with code 7. Keep each launch card visible. Without polling, verify its heading changes from `running` to `done` or `exit 7` and the model receives the automatic result. Verify the original output preview does not change. Repeat with a stopped service and a timeout; verify `stopped` and `timed out`. Text already in regular terminal scrollback need not change.
+11. In regular and fullscreen modes, launch a background command that succeeds, then one that prints a late error and exits with code 7. Verify the original cards change to `done` and `failed (exit 7)` and the model receives the automatic results. Expand the failed card to see the last lines. Open the failure in `/processes`, verify it opens at the end and press Home. Repeat with a stopped service and a timeout; verify `stopped` and `timed out`.
 
 Automated tests use a scripted provider to verify Pi scheduling and serialization without credentials. They prove execution/delivery contracts, not that every model will choose optimal parallel work. For a live-model acceptance pass, compare independent work before waiting, empty-poll counts, duplicate reports, result latency, correctness after edits, and task time/token use across the models you use.
 

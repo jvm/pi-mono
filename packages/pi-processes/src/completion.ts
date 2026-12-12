@@ -35,6 +35,7 @@ export class CompletionCoordinator {
 
   get taskId(): number { return this.task; }
   get armed(): number { return this.records.size; }
+  isArmed(id: string): boolean { return this.records.has(id); }
 
   complete(result: ProcessResult): void {
     const record = this.records.get(result.session_id);

@@ -9,7 +9,7 @@ import piProcesses from "../extensions/index.ts";
 import { ProcessPanel } from "../src/process-panel.ts";
 import { deferred, fixture, textOf } from "./process-fixture.mjs";
 
-const theme = { fg: (_color, value) => value };
+const theme = { fg: (_color, value) => value, bg: (_color, value) => value };
 const output = Array.from({ length: 200 }, (_, i) => `line ${i} ${"界".repeat(100)}`).join("\n");
 const data = { session_id: "12345678-long-id", status: "exited", exit_code: 0, signal: null,
   output, dropped_bytes: 12, unread_bytes: 34, timed_out: false };
@@ -30,7 +30,8 @@ test("process renderers show status and loss, not JSON or submitted input", () =
   const result = { content: [{ type: "text", text: JSON.stringify(data) }], details: data };
   const lines = renderResult(result, { expanded: false, isPartial: false }, theme).render(80);
   assert.equal(lines.length, 6);
-  assert.match(lines[0], /done.*12345678.*12 bytes omitted.*34 bytes remaining/);
+  assert.match(lines[0], /done.*12 bytes omitted.*34 bytes remaining/);
+  assert.doesNotMatch(lines[0], /12345678/);
   assert.doesNotMatch(lines.join("\n"), /session_id|exit_code/);
   const input = renderCall({ session_id: data.session_id, chars: "private-approved-input" }, theme).render(80).join("\n");
   assert.ok(!renderCall({ session_id: "\x1b[31mABC" }, theme).render(80).join("").includes("\x1b[31m"));
@@ -68,7 +69,7 @@ test("real Pi registered write_stdin and output tools use compact rendering with
   await writeFile(join(h.ctx.cwd, "render-ready"), "");
   const polled = await h.run("write_stdin", { session_id: id, yield_time_ms: 5000 });
   assert.ok(textOf(polled).includes("200"));
-  const lines = registered.get("write_stdin").renderResult(polled, { expanded: false, isPartial: false }, theme).render(80);
+  const lines = registered.get("write_stdin").renderResult(polled, { expanded: false, isPartial: false }, theme, { outputPad: 1 }).render(80);
   assert.ok(lines.length <= 6);
   assert.ok(lines.join("\n").includes("more lines"));
   for (const name of ["bash", "write_stdin", "process_output", "process_wait", "process_kill", "process_list"]) {
@@ -131,14 +132,18 @@ test("real /processes command opens local output without a provider call or cons
   assert.deepEqual(h.errors, []);
 });
 
-test("background completion clears the footer without permanent UI notification rows", { timeout: 10_000 }, async t => {
+test("failed output opens at the end and Home returns to the start without acknowledging it", { timeout: 10_000 }, async t => {
   const statuses = new Map();
   const h = await fixture(t, { after: [piProcesses], uiMode: "tui", uiContext: {
     setStatus(key, value) { statuses.set(key, value); },
     custom: async factory => {
       const component = factory({ terminal: { rows: 12 }, requestRender() {} }, theme, {}, () => {});
       component.handleInput("\r");
-      assert.ok(component.render(40).join("\n").includes("private-output"));
+      assert.match(component.render(40).join("\n"), /private-output[\s\S]*End of log/);
+      assert.doesNotMatch(component.render(80).join("\n"), /0 bytes remaining/);
+      component.handleInput("\x1b[H");
+      assert.match(component.render(80).join("\n"), /\n1\n2\n/);
+      assert.doesNotMatch(component.render(80).join("\n"), /private-output/);
       component.handleInput("\x1b");
       assert.equal(statuses.get("pi-processes-results"), undefined);
       assert.match(component.render(100).join("\n"), /1 need attention/,
@@ -157,7 +162,7 @@ test("background completion clears the footer without permanent UI notification 
   // Gate the child until the initial call settles, then await actual delivery
   // rather than racing the process exit and the idle completion timer.
   await h.run("bash", {
-    command: "while ! test -f footer-ready; do sleep 0.02; done; printf private-output; exit 7",
+    command: "while ! test -f footer-ready; do sleep 0.02; done; seq 1 20000; printf private-output; exit 7",
     mode: "background", title: "Failed test",
   });
   await writeFile(join(h.ctx.cwd, "footer-ready"), "");
@@ -172,24 +177,27 @@ test("background completion clears the footer without permanent UI notification 
 });
 const dataOfForPanel = r => r.structuredContent ?? r.details ?? JSON.parse(textOf(r));
 
-test("real managed footer counts only live detached shells and never revives completed results", { timeout: 20_000 }, async t => {
+test("the manager shows pending delivery without claiming footer space or reviving old failures", { timeout: 20_000 }, async t => {
   const statuses = new Map([["neighbor", "unrelated status"]]);
+  const screens = [];
   const h = await fixture(t, { after: [piProcesses], uiMode: "tui", uiContext: {
     setStatus(key, value) { statuses.set(key, value); },
     custom: async factory => {
       const component = factory({ terminal: { rows: 16 }, requestRender() {} }, theme, {}, () => {});
-      assert.match(component.render(100).join("\n"), /1 need attention/);
+      screens.push(component.render(120).join("\n"));
       component.handleInput("\x1b");
     },
   } });
   const failed = dataOfForPanel(await h.run("bash", { command: "printf failure; exit 7", mode: "foreground" }));
   assert.equal(statuses.get("pi-processes-results"), undefined, "no manual acknowledgment is required");
   const first = dataOfForPanel(await h.run("bash", { command: "sleep 30", mode: "service" }));
-  assert.equal(statuses.get("pi-processes-results"), "1 shell · /processes");
+  assert.ok(!statuses.has("pi-processes-results"));
   const second = dataOfForPanel(await h.run("bash", { command: "sleep 30", mode: "background" }));
-  assert.equal(statuses.get("pi-processes-results"), "2 shells · 1 monitor · /processes");
+  assert.ok(!statuses.has("pi-processes-results"));
+  await h.session.prompt("/processes");
+  assert.match(screens[0], /auto-result pending/);
   await h.run("process_kill", { session_id: second.session_id });
-  assert.equal(statuses.get("pi-processes-results"), "1 shell · /processes");
+  assert.ok(!statuses.has("pi-processes-results"));
   await h.run("process_kill", { session_id: first.session_id });
   assert.equal(statuses.get("pi-processes-results"), undefined);
   const output = dataOfForPanel(await h.run("process_output", { session_id: failed.session_id }));
@@ -197,6 +205,8 @@ test("real managed footer counts only live detached shells and never revives com
   assert.equal(output.output, "failure");
   await h.run("process_list", {});
   await h.session.prompt("/processes");
+  assert.match(screens[1], /1 need attention/);
+  assert.doesNotMatch(screens[1], /auto-result pending/);
   await h.run("bash", { command: "printf success", mode: "foreground" });
   assert.equal(statuses.get("pi-processes-results"), undefined, "later lifecycle events must not revive old failures");
   await h.run("bash", { command: "exit 2", mode: "foreground" });

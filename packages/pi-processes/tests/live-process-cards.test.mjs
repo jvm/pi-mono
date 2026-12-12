@@ -58,7 +58,7 @@ for (const Engine of [TuiMainScreen, TuiAltScreen]) {
       assert.match(h.lines(), /running/);
       const before = h.redraws();
       await writeFile(join(h.ctx.cwd, "finish"), "");
-      const expected = code === 0 ? /done ·/ : /exit 7 ·/;
+      const expected = code === 0 ? /✓ Live card test · done/ : /× Live card test · failed \(exit 7\)/;
       await h.until(() => expected.test(h.lines()));
       assert.ok(h.redraws() > before, "runtime exit must request a redraw of the tool row");
       assert.doesNotMatch(h.lines(), /running|late-output/, "update the heading, not the original output preview");
@@ -71,7 +71,11 @@ for (const Engine of [TuiMainScreen, TuiAltScreen]) {
       assert.deepEqual(h.launched, h.original, "rendering must not rewrite the stored result");
       assert.equal(dataOf(h.launched).status, "running");
       h.card.setExpanded(true);
-      // Pi owns the outer box padding; exercise usable terminal widths here.
+      if (code) {
+        assert.match(h.lines(), /late-output[\s\S]*\/processes/);
+        assert.doesNotMatch(h.lines(), /running/);
+      } else assert.doesNotMatch(h.lines(), /late-output|\/processes/);
+      assert.deepEqual(h.launched, h.original);
       for (const width of [8, 40, 100]) {
         h.term.columns = width;
         h.term.resize();
@@ -86,10 +90,10 @@ for (const Engine of [TuiMainScreen, TuiAltScreen]) {
 }
 
 for (const [outcome, args, expected] of [
-  ["stop", { command: "sleep 30", mode: "service" }, /stopped ·/],
-  ["timeout", { command: "sleep 30", mode: "service", timeout: 0.2 }, /timed out ·/],
-  ["signal", { command: "while ! test -f finish; do sleep 0.02; done; kill -TERM $$", mode: "service" }, /failed · SIGTERM/],
-  ["reload", { command: "sleep 30", mode: "service" }, /failed · SIG(?:TERM|KILL)/],
+  ["stop", { command: "sleep 30", mode: "service" }, /■ Live card test · stopped/],
+  ["timeout", { command: "sleep 30", mode: "service", timeout: 0.2 }, /× Live card test · timed out/],
+  ["signal", { command: "while ! test -f finish; do sleep 0.02; done; kill -TERM $$", mode: "service" }, /× Live card test · failed · SIGTERM/],
+  ["reload", { command: "sleep 30", mode: "service" }, /× Live card test · failed · SIG(?:TERM|KILL)/],
 ]) {
   test(`launch card tracks ${outcome} and preserves its final heading on later redraws`, bounded, async t => {
     const h = await cardFixture(t, TuiMainScreen, args);
@@ -104,6 +108,46 @@ for (const [outcome, args, expected] of [
     assert.deepEqual(h.errors, []);
   });
 }
+
+test("Pi frames command failure as an error without changing tool success or consuming the tail", bounded, async t => {
+  const h = await cardFixture(t, TuiMainScreen, {
+    command: "while ! test -f finish; do sleep 0.02; done; seq 1 5000; printf '\\033[31mlast error\\033[0m\\n'; exit 2",
+    mode: "service",
+  });
+  const color = line => line.match(/\x1b\[48;[0-9;]+m/)?.[0];
+  const background = () => color(h.card.render(100).join("\n"));
+  const running = background();
+  await writeFile(join(h.ctx.cwd, "finish"), "");
+  await h.until(() => /failed \(exit 2\)/.test(h.lines()));
+  assert.notEqual(background(), running);
+  assert.equal(h.launched.isError, false);
+  assert.doesNotMatch(h.lines(), /last error|\/processes/);
+  h.card.setExpanded(true);
+  assert.match(h.lines(), /bytes omitted[\s\S]*5000[\s\S]*last error/);
+  assert.doesNotMatch(h.lines(), /\b4997\b/);
+  assert.ok(!h.card.render(100).join("").includes("\x1b[31m"));
+  const id = dataOf(h.launched).session_id;
+  const read = dataOf(await h.run("process_output", { session_id: id, tail: true }));
+  assert.match(read.output, /last error/);
+  h.card.setExpanded(false);
+  assert.doesNotMatch(h.lines(), /last error/);
+});
+
+test("Pi labels a list and a stop by action and resolves the service name", bounded, async t => {
+  const h = await cardFixture(t, TuiMainScreen, { command: "sleep 30", mode: "service", title: "Preview docs" });
+  const id = dataOf(h.launched).session_id;
+  async function render(name, args) {
+    const result = await h.run(name, args);
+    const card = new ToolExecutionComponent(name, result.toolCallId, args, {},
+      h.session.getToolDefinition(name), h.tui, h.ctx.cwd);
+    card.updateResult(result);
+    return stripVTControlCharacters(card.render(80).join("\n"));
+  }
+  assert.match(await render("process_list", {}), /List processes[\s\S]*Preview docs · running/);
+  assert.match(await render("process_kill", { session_id: id }), /Stop process · Preview docs[\s\S]*stopped/);
+  assert.match(h.lines(), /■ Preview docs · stopped/);
+  assert.deepEqual(h.errors, []);
+});
 
 test("live card snapshots release callbacks, survive eviction, and do not touch logs", () => {
   let listener, subscriptions = 0, redraws = 0;
