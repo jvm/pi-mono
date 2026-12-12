@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Preserve original context text on lenient matches, align Windows mutation locks with Pi and respect UTF-8 bytes and operation changes in previews.
+
 ## [0.4.2] - 2026-11-12
 
 ### Fixed

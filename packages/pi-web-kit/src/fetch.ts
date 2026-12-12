@@ -96,7 +96,8 @@ export async function fetchWithCache(providerName: FetchProviderName, params: Re
           cancel();
           controller.signal.throwIfAborted();
           const requested = eligible.map(item => item.url);
-          const result = await provider.fetch({ ...params, url: undefined, urls: requested }, controller.signal);
+          const urlSignals = new Map(eligible.map(item => [item.url, item.signal]));
+          const result = await provider.fetch({ ...params, url: undefined, urls: requested, urlSignals }, controller.signal);
           controller.signal.throwIfAborted();
           const mapped = mapFetchResults(requested, result);
           for (const item of eligible) item.resolve(mapped.has(item.url) ? [mapped.get(item.url)] : []);

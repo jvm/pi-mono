@@ -18,12 +18,12 @@ const codexToken = `test.${Buffer.from(JSON.stringify({
   "https://api.openai.com/auth": { chatgpt_account_id: "test-account" },
 })).toString("base64url")}.test`;
 
-for (const [catalog, stream, apiKey] of [
+for (const id of ["gpt-6-astra", "gpt-6.3-astra"]) for (const [catalog, stream, apiKey] of [
   [OPENAI_MODELS, streamResponses, "test-only"],
   [OPENAI_CODEX_MODELS, streamCodex, codexToken],
 ]) {
-  const model = catalog["gpt-6-astra"];
-  test(`Astra grammar transport and symlink execution: ${model?.api}`, { timeout: 15_000 }, async () => {
+  const model = catalog[id];
+  test(`${id} grammar transport and symlink execution: ${model?.api}`, { timeout: 15_000 }, async () => {
     assert.ok(model, "Pinned Pi catalog must include GPT-6 Astra");
     assert.equal(model.compat.supportsOpenAIGrammarTools, true);
     const cwd = await mkdtemp(join(tmpdir(), "pi-codex-tools-astra-"));
@@ -59,7 +59,7 @@ for (const [catalog, stream, apiKey] of [
         reasoningEffort: "low",
         maxRetries: 0,
         onPayload: (body) => {
-          assert.equal(body.model, "gpt-6-astra");
+          assert.equal(body.model, id);
           assert.notEqual(body.parallel_tool_calls, false);
           assert.equal(body.tools, undefined, "Pi 1.4 serializes chronological inline declarations");
           const declarations = body.input.filter(item => item.type === "additional_tools").flatMap(item => item.tools);

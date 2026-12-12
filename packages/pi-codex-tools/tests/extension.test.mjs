@@ -155,6 +155,21 @@ test("preserves native implementations and activation while managing apply_patch
   assert.equal(pi.tools.has("write"), false);
 });
 
+test("Astra on Vertex or Bedrock does not inherit the OpenAI patch declaration", async () => {
+  const pi = makePi();
+  piCodexTools(pi);
+  const astra = { ...codexModel, id: "gpt-6.3-astra" };
+  for (const [provider, api, id] of [
+    ["google-vertex", "google-vertex", astra.id],
+    ["amazon-bedrock", "bedrock-converse-stream", "openai.gpt-6.3-astra"],
+  ]) {
+    await pi.handlers.get("model_select")[0]({}, { model: astra });
+    assert.ok(pi.getActiveTools().includes("apply_patch"));
+    await pi.handlers.get("model_select")[0]({}, { model: { ...astra, provider, api, id } });
+    assert.deepEqual(pi.getActiveTools(), ["read", "write", "edit", "bash"]);
+  }
+});
+
 test("rejects apply_patch execution for unsupported models", async () => {
   const pi = makePi();
   piCodexTools(pi);

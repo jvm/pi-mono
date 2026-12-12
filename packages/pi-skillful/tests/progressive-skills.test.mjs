@@ -42,7 +42,7 @@ test("git repo with no ancestor .agents/skills/ — returns nothing", async () =
   assert.equal(result, undefined);
 });
 
-test("git repo with .agents/skills/ in ancestor above repo root", async () => {
+test("git repo with .agents/skills/ in ancestor above repo root", async t => {
   const ancestor = await mkdtemp(join(home, "ancestor-"));
   const repoRoot = join(ancestor, "repo");
   await mkdir(repoRoot);
@@ -57,6 +57,14 @@ test("git repo with .agents/skills/ in ancestor above repo root", async () => {
   const result = await handlers.get("resources_discover")({ cwd, reason: "startup" });
   assert.ok(result);
   assert.ok(result.skillPaths.length >= 1);
+  const argv = process.argv;
+  t.after(() => { process.argv = argv; });
+  for (const flag of ["-ns", "--no-skills"]) {
+    process.argv = [...argv.slice(0, 2), flag];
+    assert.equal(await handlers.get("resources_discover")({ cwd, reason: "startup" }), undefined);
+  }
+  process.argv = [...argv.slice(0, 2), "--", "--no-skills"];
+  assert.ok(await handlers.get("resources_discover")({ cwd, reason: "startup" }));
   assert.ok(
     result.skillPaths.some(
       (p) => resolve(p) === resolve(join(ancestor, ".agents", "skills")),

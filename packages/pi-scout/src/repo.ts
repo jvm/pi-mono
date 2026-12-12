@@ -150,7 +150,13 @@ export async function removeRepo(idOrName: string, options: { deleteClone?: bool
   if (!needle) return undefined;
 
   const removed = await mutateState((state) => {
-    const index = state.repos.findIndex((repo) => repo.id === needle || repo.name === needle);
+    let index = state.repos.findIndex((repo) => repo.id === needle);
+    if (index < 0) {
+      index = state.repos.findIndex((repo) => repo.name === needle);
+      if (index >= 0 && state.repos.some((repo, i) => i !== index && repo.name === needle)) {
+        throw new Error("Ambiguous Scout repository name. Use the repository ID.");
+      }
+    }
     if (index === -1) return undefined;
     return state.repos.splice(index, 1)[0];
   });
@@ -175,12 +181,12 @@ export function getScoutCloneRoot(): string {
 
 export async function ensurePrivateCloneRoot(root: string): Promise<void> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  if (platform() === "win32") return;
 
   const info = await lstat(root);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`Unsafe Pi Scout clone root: ${root} is not a real directory.`);
   }
+  if (platform() === "win32") return; // Windows uses inherited ACLs, not Unix UID/mode.
   if (info.uid !== getCurrentUid()) {
     throw new Error(`Unsafe Pi Scout clone root: ${root} is not owned by current user.`);
   }
@@ -193,9 +199,8 @@ async function assertOwnedClone(path: string): Promise<void> {
     throw new Error("Cannot refresh a clone outside the current private Scout directory. Remove and add the repository again.");
   }
   await ensurePrivateCloneRoot(root);
-  if (platform() === "win32") return;
   const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== getCurrentUid()) {
+  if (!info.isDirectory() || info.isSymbolicLink() || (platform() !== "win32" && info.uid !== getCurrentUid())) {
     throw new Error("Cannot refresh: the Scout clone is not a real directory owned by the current user.");
   }
 }

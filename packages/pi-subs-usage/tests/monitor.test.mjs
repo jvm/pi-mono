@@ -328,6 +328,20 @@ for (const mode of ["print", "json", "rpc"]) {
   });
 }
 
+test("going offline during auth prevents quota dispatch", async t => {
+  t.after(() => delete process.env.PI_OFFLINE);
+  const h = harness(t, { configured: [cases[0]] });
+  let release;
+  h.auth(() => new Promise(resolve => { release = resolve; }), cases[0]);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  h.emit("session_start");
+  await flush();
+  process.env.PI_OFFLINE = "true";
+  release({ ok: true, apiKey: cases[0].token });
+  await flush();
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("offline mode makes no quota request or auth resolution for any configured provider", async t => {
   process.env.PI_OFFLINE = "true";
   t.after(() => delete process.env.PI_OFFLINE);
@@ -429,6 +443,25 @@ test("switching fallback accounts clears the former account's cache before the n
   await pending;
   assert.equal(h.status(), "[5h ████░░ 70%]");
   assert.equal(h.authReads.length, 0);
+});
+
+test("Astra quota stays current within one long turn without inference-triggered polls", async t => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
+  const astra = { ...cases[0], id: "gpt-6.3-astra" };
+  const h = harness(t, { configured: [astra] });
+  const fetch = mockUsage(t);
+  h.emit("session_start");
+  await flush();
+  await h.emit("agent_start");
+  assert.equal(fetch.mock.callCount(), 1);
+  for (let i = 1; i <= 3; i++) {
+    t.mock.timers.tick(POLL_MS);
+    await flush();
+    assert.equal(fetch.mock.callCount(), i + 1);
+    assert.match(h.status(), /19%/);
+  }
+  await h.emit("agent_end");
+  assert.equal(fetch.mock.callCount(), 4);
 });
 
 test("idle polling refreshes every provider on the original clock, not on turns or switches", async t => {

@@ -13,7 +13,7 @@ import { boundStructuredResult } from "../src/output-budget.js";
 import { parseInteger } from "../src/validation.js";
 import { singleLine } from "../src/render-text.js";
 import { researchProgress, researchRenderers } from "../src/research-render.js";
-import { ProviderRequestError } from "../src/http.js";
+import { dispatchPolicy, ProviderRequestError } from "../src/http.js";
 import { buildExaSearchBody } from "../src/providers/exa-contract.js";
 import { WEB_TOOLS, names, readRegistration, directSelection, type Exposure, type ExposureState, type Registration } from "../src/exposure.js";
 
@@ -54,7 +54,7 @@ export default function (pi: ExtensionAPI) {
       ...(startupConfig.apiKeys.exa ? ["code_search"] : []),
     ];
     const history = registrationHistory(ctx);
-    const previous: Registration | undefined = history ?? remembered ?? (reload ? { version: 1, tools: available } : undefined);
+    const previous: Registration | undefined = history ?? (restore || reload ? { version: 1, tools: available } : remembered);
     const defaults = pi.getSettings?.().defaultTools;
     const positive = names((Array.isArray(defaults) ? defaults : [])
       .filter(entry => typeof entry === "string" && entry.startsWith("+") && !disabledBySettings(pi, entry.slice(1))).map(entry => entry.slice(1)));
@@ -90,7 +90,10 @@ export default function (pi: ExtensionAPI) {
     if (JSON.stringify(history) !== JSON.stringify(remembered)) pi.appendEntry?.(REGISTERED_TOOLS_ENTRY, remembered);
     registeredConfig = signature;
   }
-  pi.on("session_start", (event, ctx) => syncTools(ctx, event.reason === "reload"));
+  pi.on("session_start", (event, ctx) => {
+    if (event.reason === "new") remembered = undefined;
+    syncTools(ctx, event.reason === "reload", event.reason === "resume" || event.reason === "fork");
+  });
   pi.on("before_agent_start", (event, ctx) => {
     syncTools(ctx);
     // Native codemode deliberately omits deferred namespaces from its catalog.
@@ -147,8 +150,12 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
         if (selectedExposure === "hidden") throw new Error("Web tool is unavailable.");
         const secrets = Object.values(config.apiKeys);
         try {
-          const result = await tool.execute(id, args, signal,
-            onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx);
+          const result = await dispatchPolicy.run(() => {
+            if (!runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx)).enabled || disabledBySettings(pi, tool.name)) {
+              throw new Error("Web tool is disabled.");
+            }
+          }, () => tool.execute(id, args, signal,
+            onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx));
           // Providers may return aborted fetches as per-page failures.
           if (signal?.aborted) throw new Error("Web tool cancelled.");
           return jsonToolResult(result, WEB_OUTPUT_SCHEMAS[tool.name], secrets);

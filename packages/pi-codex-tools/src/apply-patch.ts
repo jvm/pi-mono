@@ -569,7 +569,7 @@ function applyUpdateContent(original: string, chunks: UpdateChunk[], displayPath
   for (const replacement of replacements) {
     for (; position < replacement.start; position++) output.push({ text: lines[position], ending: endings[position] });
     // Append one at a time: spreading a large replacement into push() exceeds the engine's argument limit.
-    for (const line of replacementOutput(replacement, endings, effectiveEnding)) output.push(line);
+    for (const line of replacementOutput(replacement, lines, endings, effectiveEnding)) output.push(line);
     position = replacement.start + replacement.length;
   }
   for (; position < lines.length; position++) output.push({ text: lines[position], ending: endings[position] });
@@ -627,6 +627,7 @@ function withoutTrailingLines(kinds: UpdateChunkLineKind[], dropNew: boolean): U
  */
 function replacementOutput(
   replacement: Replacement,
+  original: string[],
   endings: LineEnding[],
   effectiveEnding: (index: number) => LineEnding,
 ): OutputLine[] {
@@ -636,7 +637,9 @@ function replacementOutput(
   let newIndex = 0;
   for (let index = 0; index < kinds.length;) {
     if (kinds[index] === "context") {
-      output.push({ text: added[newIndex++], ending: endings[start + oldIndex++] });
+      output.push({ text: original[start + oldIndex], ending: endings[start + oldIndex] });
+      oldIndex++;
+      newIndex++;
       index++;
       continue;
     }
@@ -691,7 +694,9 @@ function normalizePunctuation(value: string): string {
 async function withMutationLocks<T>(paths: string[], callback: () => Promise<T>): Promise<T> {
   // Pi also canonicalizes queue keys. Deduplicate aliases before nesting queues,
   // or two names for one file would attempt to acquire the same lock twice.
-  const uniquePaths = [...new Set(await Promise.all(paths.map((path) => canonicalPath(path))))].sort();
+  const resolved = await Promise.all(paths.map((path) => canonicalPath(path)));
+  // Match Pi's platform queue key both for deduplication and lock order.
+  const uniquePaths = [...new Set(resolved.map(path => process.platform === "win32" ? path.toLowerCase() : path))].sort();
   const acquire = (index: number): Promise<T> =>
     index === uniquePaths.length ? callback() : withFileMutationQueue(uniquePaths[index], () => acquire(index + 1));
   return acquire(0);
