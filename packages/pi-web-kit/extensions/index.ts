@@ -1,6 +1,7 @@
 import { type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type TSchema } from "typebox";
+import { randomUUID } from "node:crypto";
 import { resolveConfig } from "../src/config.js";
 import { applySearchContextBudget, capSearchResultLimit, DEFAULT_NUM_RESULTS, DEFAULT_SEARCH_CONTEXT_TOKENS, EXA_DATE_PATTERN, MAX_CODE_CONTEXT_TOKENS, MAX_CODE_RESULTS, MAX_EXA_AGE_HOURS, MAX_EXA_DATE_CHARACTERS, MAX_EXA_DOMAINS, MAX_EXA_HINT_CHARACTERS, MAX_EXA_QUERY_CHARACTERS, MAX_LIMIT, MAX_NUM_RESULTS, MAX_OFFSET, MAX_QUERY_COUNT, MAX_SEARCH_CONTEXT_TOKENS, MAX_URL_COUNT, MAX_URL_LENGTH, TINYFISH_MAX_PAGE } from "../src/limits.js";
 import { createCodeSearchProvider, createContext7Provider, createSearchProvider } from "../src/providers/index.js";
@@ -118,6 +119,7 @@ function registrationHistory(ctx: ExtensionContext): Registration | undefined {
 }
 
 function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolveConfig>, exposure: Exposure, previouslyRegistered: ReadonlySet<string>, selected: ReadonlySet<string>, synchronize: (ctx: ExtensionContext) => void) {
+  const scope = randomUUID();
   type DataTool = Omit<ToolDefinition, "execute"> & {
     execute(...args: Parameters<ToolDefinition["execute"]>): Promise<unknown>;
   };
@@ -150,11 +152,12 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
         if (selectedExposure === "hidden") throw new Error("Web tool is unavailable.");
         const secrets = Object.values(config.apiKeys);
         try {
-          const result = await dispatchPolicy.run(() => {
+          const authorize = () => {
             if (!runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx)).enabled || disabledBySettings(pi, tool.name)) {
               throw new Error("Web tool is disabled.");
             }
-          }, () => tool.execute(id, args, signal,
+          };
+          const result = await dispatchPolicy.run({ scope, authorize }, () => tool.execute(id, args, signal,
             onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx));
           // Providers may return aborted fetches as per-page failures.
           if (signal?.aborted) throw new Error("Web tool cancelled.");

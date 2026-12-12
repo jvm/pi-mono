@@ -11,7 +11,7 @@ const MAX_LINES = 2_000;
 export class ProviderRequestError extends Error {}
 
 // Keep policy local to the originating tool, including concurrent sessions.
-export const dispatchPolicy = new AsyncLocalStorage<() => void>();
+export const dispatchPolicy = new AsyncLocalStorage<{ scope: string; authorize: () => void }>();
 
 export function truncateText(text: string, maxChars = MAX_CHARS): string {
   const lines = text.split(/\r?\n/);
@@ -30,7 +30,7 @@ async function withResponseTimeout<T>(url: string, init: RequestInit & { timeout
     signal.throwIfAborted();
     // All destinations are fixed provider endpoints. Never forward API keys,
     // query bodies, or URLs through a provider-controlled redirect.
-    const authorize = dispatchPolicy.getStore();
+    const authorize = dispatchPolicy.getStore()?.authorize;
     return await coordinate(requestScope(url, rest.headers), signal, async cooldown => {
       authorize?.();
       let response: Response;

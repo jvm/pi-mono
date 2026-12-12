@@ -16,6 +16,14 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 const a = "https://a.test/page";
 const b = "https://b.test/page";
 
+test("independent registrations do not share another session's pending dispatch policy", async t => {
+  const first = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
+  const second = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("page"));
+  await Promise.all([first.call("web_fetch", { url: a }), second.call("web_fetch", { url: a })]);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test("a shared URL does not keep a cancelled sibling request alive", async t => {
   const h = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
   const signals = new Map();
