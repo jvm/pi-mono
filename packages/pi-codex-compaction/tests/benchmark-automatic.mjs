@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import extension from "../extensions/index.ts";
+import fast from "../../pi-fast/extensions/index.ts";
 
 if (process.env.PI_LIVE_COMPACTION !== "1") throw new Error("Explicit PI_LIVE_COMPACTION=1 consent required");
 process.env.PI_OFFLINE = "1"; // Disable package telemetry, not explicitly authorized inference.
@@ -20,6 +21,7 @@ let requests = 0;
 let inputBudget = process.argv.includes("--probe") ? 30_000 : 150_000;
 let mode;
 const probe = process.argv.includes("--probe");
+const useFast = process.argv.includes("--fast");
 const shapes = [];
 globalThis.fetch = async (url, init) => {
   const target = new URL(typeof url === "string" ? url : url instanceof URL ? url : url.url);
@@ -32,6 +34,7 @@ globalThis.fetch = async (url, init) => {
   if (++requests > (probe ? 2 : 8) || budget > inputBudget) throw new Error("Benchmark usage ceiling reached");
   inputBudget -= budget;
   metrics.push({ mode, request: requests, requestBytes: budget,
+    requestedTier: body.service_tier ?? null,
     automatic: !!body.context_management, sentCheckpoint: body.input.some((i) => i.type === "compaction") });
   requestStarts.set(requests, performance.now());
   return fetchOriginal(url, { ...init, redirect: "error", signal: AbortSignal.any([
@@ -45,7 +48,7 @@ let session;
 try {
   const runtime = await ModelRuntime.create({ modelsPath: null, modelsStorePath: join(dir, "models.json") });
   assert.equal(runtime.isUsingOAuth("openai"), true, "An existing OpenAI ChatGPT subscription credential is required");
-  const model = runtime.getModel("openai", "gpt-6-astra");
+  const model = runtime.getModel("openai", process.argv.includes("--astra-63") ? "gpt-6.3-astra" : "gpt-6-astra");
   assert.ok(model);
   const results = [];
   for (mode of (probe ? ["automatic"] : ["automatic", "standard"])) {
@@ -60,7 +63,7 @@ try {
       cwd: dir, agentDir: dir, settingsManager: settings, noExtensions: true, noSkills: true,
       noPromptTemplates: true, noThemes: true, noContextFiles: true,
       systemPromptOverride: () => "Answer in one short sentence. Keep the exact requested facts.",
-      extensionFactories: [...(mode === "automatic" ? [extension] : []), (pi) => {
+      extensionFactories: [...(useFast ? [fast] : []), ...(mode === "automatic" ? [extension] : []), (pi) => {
         pi.on("session_before_compact", () => { localCompactions++; });
         pi.on("provider_stream_event", (event) => {
           const data = event.data;
@@ -77,7 +80,10 @@ try {
             if (data?.type === "response.output_item.done" && data.item?.type === "compaction") {
               (metric.checkpointDoneMs ??= []).push(elapsed);
             }
-            if (data?.type === "response.completed") metric.responseCompletedMs = elapsed;
+            if (data?.type === "response.completed") {
+              metric.responseCompletedMs = elapsed;
+              metric.returnedTier = data.response?.service_tier ?? null;
+            }
           }
           if (data?.type === "response.output_item.done") shapes.push({
             request: requests, type: data.item?.type, outputIndex: data.output_index,
@@ -94,6 +100,7 @@ try {
     ({ session } = await createAgentSession({ cwd: dir, agentDir: dir, model, modelRuntime: runtime,
       sessionManager: manager, settingsManager: settings, resourceLoader: loader, thinkingLevel: "low", tools: [] }));
     await session.bindExtensions({ mode: "print", onError: () => errors.push("extension-error") });
+    if (useFast) await session.prompt("/fast on");
     if (mode === "automatic") await session.prompt("/server-compaction on 1000");
     const history = [
       { role: "user", content: "Project ORCHID: release port is 4317; rollback switch is SAFE_MODE; never rename the ledger table.\n" +

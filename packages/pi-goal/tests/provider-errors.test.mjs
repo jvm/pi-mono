@@ -90,6 +90,17 @@ test("billing words in headers, URLs, and successful responses are not limit evi
 const statusOf = async (f) => (await f.goal()).status;
 const goalNotices = (f) => f.pi.messages.filter(({ message }) => message.customType === "pi-goal-event" && message.details?.kind);
 
+test("goal notices do not copy provider diagnostics or arbitrary reset text", async () => {
+  for (const status of [429, 500]) {
+    const f = await fixture();
+    for (let i = 0; i < (status === 429 ? 1 : 3); i++) {
+      await f.failedRun({ status, errorMessage: "service unavailable; resets in 2hr PRIVATE_MARKER" });
+    }
+    assert.ok(goalNotices(f).length);
+    assert.doesNotMatch(JSON.stringify([goalNotices(f), f.pi.entries.at(-1).data]), /PRIVATE_MARKER/);
+  }
+});
+
 test("issue #224: generic errors across providers pause with an accurate reason, never as usage-limited", async () => {
   const f = await fixture();
   await f.failedRun({ errorMessage: "Request timed out.", provider: "fixture-a" });

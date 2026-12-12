@@ -33,7 +33,8 @@ before(async () => {
   const { stdout } = await run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", temp], {
     cwd: root, maxBuffer: 1024 * 1024,
   });
-  const [packed] = JSON.parse(stdout);
+  // npm 12 keys workspace results by package name; earlier versions return arrays.
+  const [packed] = Object.values(JSON.parse(stdout));
   await run("tar", ["-xzf", join(temp, packed.filename), "-C", temp]);
   assert.ok(packed.files.some((file) => file.path === "src/automatic-compaction.ts"));
   assert.ok(packed.files.some((file) => file.path === "src/inline-tools.ts"));

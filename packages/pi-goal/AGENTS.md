@@ -45,6 +45,7 @@ Data flow: user `/goal` command or model goal tool → `extensions/index.ts` →
 | `src/tools.ts` | `get_goal`, `create_goal`, and `update_goal` model tools. |
 | `src/continuation.ts` | Hidden continuation scheduler and context-message filtering. |
 | `src/prompts.ts` | Hidden continuation prompt construction. |
+| `src/persistence.ts` | Timed goal deadline checks and interruptible model-only wait. Never renew a deadline implicitly. |
 | `src/ui.ts` / `src/rendering.ts` | Footer/widget updates and custom message renderers. |
 | `src/validation.ts` | Objective and token budget validation. |
 

@@ -272,9 +272,7 @@ function headerValue(headers: ProviderLimitInput["headers"], name: string): stri
 }
 
 function extractResetHint(text: string): string | undefined {
-  const resets = text.match(/resets?\s+in\s+([^".\n]+)/i);
-  if (resets) return `resets in ${resets[1].trim()}`;
-  const retry = text.match(/try again\s+in\s+([^".\n]+)/i);
-  if (retry) return `try again in ${retry[1].trim()}`;
-  return undefined;
+  const match = text.match(/\b(resets?|try again) in ((?:\d{1,6} *(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])\b *){1,4})/i);
+  if (!match || match[2].length > 64) return undefined;
+  return `${match[1].toLowerCase().startsWith("try") ? "try again" : "resets"} in ${match[2].trim()}`;
 }

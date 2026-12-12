@@ -18,8 +18,8 @@ Give Pi a durable objective and let it keep working until the job is verified do
 pi install npm:@mocito/pi-goal
 ```
 
-Targets Pi 1.6.0 for complete usage accounting and the settlement
-and cache-warming hooks. Development and session-contract tests use Pi 1.6.0.
+Targets Pi 1.10.0 for complete usage accounting and the settlement
+and cache-warming hooks. Development and session-contract tests use Pi 1.10.0.
 There is no legacy fallback for nested terminal updates.
 
 For local development:
@@ -35,6 +35,8 @@ pi -e ./packages/pi-goal/extensions/index.ts
 - `/goal` or `/goal status` — show current goal and usage.
 - `/goal <objective>` — create or replace the branch goal.
 - `/goal --budget 50000 <objective>` — create a budgeted goal.
+- `/goal --persistent --time 2h --budget 50k <objective>` — start a timed goal. Both limits are optional; the default wall deadline is 24 hours.
+- `/goal renew 30m` — replace the deadline of an unfinished timed goal, measured from now. Does not resume it or change its token budget.
 - `/goal edit` — edit the objective in a multiline editor. Reactivates a complete goal, or a budget-limited goal whose budget is not exhausted.
 - `/goal pause` — pause automatic continuation of an active goal.
 - `/goal resume` — resume a paused, blocked, or usage-limited goal. A complete goal needs `/goal edit`; an exhausted budget needs `/goal budget`.
@@ -50,9 +52,18 @@ not create or change a goal.
 
 Replacing a non-complete goal asks for confirmation when UI is available.
 
+### Timed persistence
+
+Use `/goal --persistent --time 45m verify the migration and check the rollout logs` to give Pi a wall-clock limit in addition to its normal goal checks. Use whole minutes (`1m`–`1440m`) or hours (`1h`–`24h`). Start with `--persistent`; `--time` and `--budget` can follow in either order. The model cannot enable timed mode or renew it.
+
+The deadline is absolute UTC, visible in the widget, `/goal status` and `get_goal`. Pausing, closing Pi, waiting on a tool, switching models and compacting history do not extend it. While active, Pi supplies the current UTC minute and restores missing goal instructions after compaction. When time runs out the goal pauses at the next lifecycle check. To continue, use `/goal renew 1h` followed by `/goal resume`. A token budget still applies.
+
+This is client-managed, not OpenAI's persistent reasoning API. It works with your selected provider and reasoning level. Pi does not renew automatically, run a daemon, or restart cancelled work. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work. Long-running tasks can use substantial quota.
+
 ## Model tools
 
 - `get_goal` returns current goal state and remaining budget.
+- `goal_sleep` waits for a known external event during an active timed goal, for 1 ms to 12 hours (`duration_ms`). It returns elapsed milliseconds and the wake reason. Pending input, cancellation, navigation, a goal change or expiry interrupts it. It is model-only and does not enqueue a new turn. Use `process_wait` for managed commands when available.
 - `create_goal` creates a goal only when explicitly requested and fails if one already exists.
 - `update_goal` lets the model mark a goal `complete` or `blocked` only. It should mark complete only after requirement-by-requirement verification, and blocked only after the same blocker repeats for at least three goal turns. It can finalize an active, paused, usage-limited, or budget-limited goal; it rejects any change to a goal that is already `complete` or `blocked`.
 
@@ -67,14 +78,14 @@ verification evidence. Trusted extensions still run with the user's permissions.
 
 ### Structured script contract
 
-On Pi 1.6.0, `get_goal` and `create_goal` declare output schemas:
+On Pi 1.10.0, `get_goal` and `create_goal` declare output schemas:
 
 - `get_goal` returns `{ goal: summary | null }`, including a stable `null` when
   no goal exists. Its direct no-goal text stays `No goal is set.`.
 - `create_goal` returns `{ goal: summary }`. It still requires an explicit
   creation request; discovery metadata is not permission to create a goal.
 - `summary` contains `goalId`, `objective`, `status`, `tokensUsed`,
-  `timeUsedSeconds`, `createdAt`, `updatedAt`, and optional `tokenBudget`,
+  `timeUsedSeconds`, `createdAt`, `updatedAt`, and optional `deadline`, `tokenBudget`,
   `remainingTokens`, `activeStartedAt`. Internal accounting ledgers,
   verification metadata and branch entries are not included.
 
@@ -177,7 +188,7 @@ Provider failure handling waits until Pi's own auto-retry has finished, so a fai
 - An HTTP 429 response, or error text that indicates a subscription, quota, billing, or balance limit, marks the goal `usage_limited`. Response headers, URLs, and provider/model names are not evidence.
 - An authentication or permission failure pauses the goal (`paused`) with that reason on the first failed run. HTTP 401, and HTTP 403 without rate-limit wording, are authentication failures whatever the provider's wording. Error text such as "Incorrect API key provided" or "API key not valid" counts only when the failure carries no other status.
 - A known HTTP status decides over the error wording: 401 is an auth failure, 403 is an auth failure unless its text names a limit, 402 and 429 are limits, and 5xx and other statuses are generic errors even if their text mentions authentication, quota, or limits. Wording decides only when the failure has no status, or for HTTP 400, which some providers use for bad keys and low balances.
-- Other errors, such as timeouts, server errors, or dropped streams, continue the goal automatically after 30 seconds, then after 2 minutes. A warning notification shows the real error and the next retry. A third consecutive failed run on the same provider/model pauses the goal (`paused`); the notice states the last error and does not claim a usage limit. A successful response or a provider/model switch restarts the count, and a new run, `/goal pause`, or a session change cancels a pending retry. This also covers `retry.enabled: false` or `retry.maxRetries: 0`, where a single transient failure does not pause the goal. With Pi's default retries, a provider that stays down costs at most three runs of four requests each before the goal pauses.
+- Other errors, such as timeouts, server errors, or dropped streams, continue the goal automatically after 30 seconds, then after 2 minutes. A warning shows the error category and next retry without copying provider diagnostics. A third consecutive failed run on the same provider/model pauses the goal (`paused`) without claiming a usage limit. A successful response or a provider/model switch restarts the count, and a new run, `/goal pause`, or a session change cancels a pending retry. This also covers `retry.enabled: false` or `retry.maxRetries: 0`, where a single transient failure does not pause the goal. With Pi's default retries, a provider that stays down costs at most three runs of four requests each before the goal pauses.
 
 This prevents automatic continuation from retrying indefinitely after provider limits such as 5-hour subscription caps. When the budget is exhausted or a provider limit is detected, a visible `pi-goal-event` notice is saved to model context without requesting a wrap-up turn. The model can act on that notice during a request independently started by Pi, the user, or another extension; the notice itself does not spend more tokens.
 
@@ -200,7 +211,7 @@ contracts are approved.
 Virtual-model selections do not change that rule: Pi records the physical
 assistant's usage, and codemode classifier usage is aggregated onto its parent
 tool result. However, a raw `ctx.modelRegistry.classify()` call inside a router
-does **not** automatically create a session usage entry in Pi 1.6.0. The goal
+does **not** automatically create a session usage entry in Pi 1.10.0. The goal
 cannot charge an unrecorded result. Paid automatic routers need an explicit,
 single-count attribution contract before they can be treated as budget-safe;
 do not infer free classification from an unchanged goal total. Classifier
@@ -236,7 +247,7 @@ state and model context **without requesting another model turn**.
 ### Idle cache warming
 
 The extension requests `stop` at an idle warming decision when the retained
-goal has a token budget or is `budget_limited`/`usage_limited`. It never requests
+goal has a wall deadline or token budget or is `budget_limited`/`usage_limited`. It never requests
 `warm`, changes Pi's settings, or overrides decisions for no-goal sessions or
 unbudgeted, non-limited goals. Pi uses the last handler that returns an action;
 a later extension can explicitly override this stop.

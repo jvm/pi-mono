@@ -59,6 +59,14 @@ export function reconstructGoalState(branchEntries: BranchEntry[], diagnostics: 
   return goal;
 }
 
+function deadlineFrom(mutation: GoalMutation) {
+  const value = mutation.meta?.deadline;
+  if (value === undefined) return {};
+  const ms = typeof value === "string" ? Date.parse(value) : NaN;
+  // Corrupt deadline data must not silently turn into unlimited work.
+  return { deadline: new Date(ms <= Date.parse(mutation.at) + 86_400_000 ? ms : 0).toISOString() };
+}
+
 export function applyGoalMutation(current: GoalState | null, mutation: GoalMutation, diagnostics: string[] = []): GoalState | null {
   if (mutation.kind === "clear") return null;
   if (mutation.kind === "create" || mutation.kind === "replace") {
@@ -67,6 +75,7 @@ export function applyGoalMutation(current: GoalState | null, mutation: GoalMutat
       objective: mutation.objective,
       status: "active",
       tokenBudget: mutation.tokenBudget,
+      ...deadlineFrom(mutation),
       tokensUsed: 0,
       timeUsedSeconds: 0,
       createdAt: mutation.at,
@@ -97,7 +106,8 @@ export function applyGoalMutation(current: GoalState | null, mutation: GoalMutat
       return { ...current, objective: mutation.objective, status, timeUsedSeconds, updatedAt: mutation.at, activeStartedAt: undefined };
     }
     case "status":
-      return { ...current, status: mutation.status, timeUsedSeconds: mutation.timeUsedSeconds ?? current.timeUsedSeconds, activeStartedAt: mutation.activeStartedAt, updatedAt: mutation.at };
+      return { ...current, ...(mutation.meta?.source === "command:/goal renew" ? deadlineFrom(mutation) : {}),
+        status: mutation.status, timeUsedSeconds: mutation.timeUsedSeconds ?? current.timeUsedSeconds, activeStartedAt: mutation.activeStartedAt, updatedAt: mutation.at };
     case "budget":
       return { ...current, tokenBudget: mutation.tokenBudget, updatedAt: mutation.at };
     case "account": {

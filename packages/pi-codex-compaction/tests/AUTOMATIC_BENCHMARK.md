@@ -1,5 +1,22 @@
 # Automatic compaction: live comparison
 
+## Astra 6.3 offline comparison
+
+Run `node packages/pi-codex-compaction/tests/astra-context.mjs` without credentials.
+It models 40 turns of 16k new input and 1k output tokens each. Compare the Pi
+catalog window with hypothetical 872k and 1.05M windows. The simulation replaces
+history with an assumed 8k checkpoint after crossing 60% of the window minus
+the reserve. Warm runs count the previous history as a cache hit; cold runs
+assume uncached input. Pi's public API rates include the long-input price step.
+This is a sensitivity analysis, not a quote: no checkpoint generation charges,
+cache writes, Fast multipliers, subscription quotas or latency are modeled.
+It does not change model limits or establish that a given account supports them.
+
+The separately authorized live script below accepts `--astra-63` to select
+`gpt-6.3-astra`. Add `--fast` only with separate permission for increased
+subscription usage. Compare `requestedTier` and `returnedTier` in the metrics;
+absence of a returned tier does not prove Fast delivery.
+
 ## Scope and authorization
 
 Tested the public `openai` / `openai-responses` route with an existing ChatGPT

@@ -7,12 +7,14 @@ import { appendGoalMutation, applyGoalMutation, reconstructGoalState, statusMuta
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
 import { registerGoalTools } from "../src/tools.js";
 import type { GoalState } from "../src/types.js";
-import { GOAL_EVENT_TYPE } from "../src/types.js";
+import { GOAL_CONTEXT_TYPE, GOAL_EVENT_TYPE, MAX_OBJECTIVE_CHARS } from "../src/types.js";
 import { PI_GOAL_VERSION, transitionMeta } from "../src/metadata.js";
-import { nowIso, realizedTimeUsed, truncateOneLine } from "../src/utils.js";
+import { nowIso, realizedTimeUsed } from "../src/utils.js";
 import { classifyAssistantError } from "../src/provider-limits.js";
 import type { ProviderLimitClassification, ProviderLimitKind } from "../src/provider-limits.js";
 import { clearGoalUi, updateGoalUi } from "../src/ui.js";
+import { expired, registerClock } from "../src/persistence.js";
+import { buildGoalContextMessage } from "../src/prompts.js";
 
 /** Only these classifications are evidence that a provider limit stopped the goal. */
 const USAGE_LIMIT_KINDS: ReadonlySet<ProviderLimitKind> = new Set(["rate_limit", "usage_limit", "quota_exceeded", "billing_required"]);
@@ -42,6 +44,7 @@ export default function piGoal(pi: ExtensionAPI) {
   let errorStreak: { scope?: string; count: number } = { count: 0 };
   let automaticCompactionFailed = false;
   const scheduler = new GoalContinuationScheduler(pi, { getGoal: () => goal, beforeContinue: accountAndEnforceBudget });
+  const clock = registerClock(pi, () => goal, accountAndEnforceBudget);
   let idleAccountingTimer: ReturnType<typeof setInterval> | undefined;
 
   function stopIdleAccounting(): void {
@@ -58,7 +61,7 @@ export default function piGoal(pi: ExtensionAPI) {
       try {
         if (!ctx.isIdle() || !goal) return;
         const leaf = ctx.sessionManager.getLeafId?.();
-        if (leaf === lastLeaf) return;
+        if (leaf === lastLeaf && !(goal.status === "active" && expired(goal))) return;
         accountAndEnforceBudget(ctx);
         lastLeaf = ctx.sessionManager.getLeafId?.();
       } catch {
@@ -79,6 +82,8 @@ export default function piGoal(pi: ExtensionAPI) {
   }
 
   function afterGoalChanged(ctx: ExtensionContext, event?: string): void {
+    clock.interrupt();
+    clock.sync();
     if (event) errorStreak = { count: 0 };
     updateGoalUi(ctx, goal);
     if (event) {
@@ -188,7 +193,7 @@ export default function piGoal(pi: ExtensionAPI) {
   }
 
   function accountAndEnforceBudget(ctx: ExtensionContext): void {
-    if (!goal) return;
+    if (!goal) return clock.sync();
     const result = accountUsageFromBranch(goal, ctx.sessionManager.getBranch() as any[]);
     if (result.mutation) appendGoalMutation(pi, result.mutation);
     goal = result.goal;
@@ -210,6 +215,17 @@ export default function piGoal(pi: ExtensionAPI) {
         },
       );
     }
+    if (goal?.status === "active" && expired(goal)) {
+      const time = realizedTimeUsed(goal);
+      const pause = statusMutation(goal, "paused", time, undefined, transitionMeta("deadline", goal, time, nowIso()));
+      appendGoalMutation(pi, pause);
+      goal = applyGoalMutation(goal, pause);
+      scheduler.clear();
+      const notice = "Goal deadline reached. Stop goal work. Only the user can renew with /goal renew 1h and /goal resume.";
+      ctx.ui.notify(notice, "warning");
+      notifyAgentOfTerminalTransition(notice, { kind: "deadline", goalId: pause.goalId });
+    }
+    clock.sync();
     updateGoalUi(ctx, goal);
   }
 
@@ -237,6 +253,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    clock.interrupt();
     scheduler.clear();
     automaticCompactionFailed = false;
     clearProviderErrorState();
@@ -256,6 +273,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("session_tree", async (_event, ctx) => {
+    clock.interrupt();
     scheduler.clear();
     automaticCompactionFailed = false;
     clearProviderErrorState();
@@ -306,7 +324,7 @@ export default function piGoal(pi: ExtensionAPI) {
       lastResponse = undefined;
       lastAttemptError = {
         scope: `${message.provider ?? "unknown"}/${message.model ?? "unknown"}`,
-        errorMessage: truncateOneLine(String(message.errorMessage || "unknown error"), 200),
+        errorMessage: /timed out|timeout/i.test(message.errorMessage ?? "") ? "Request timed out." : "Provider request failed.",
         classification,
       };
       return;
@@ -329,6 +347,7 @@ export default function piGoal(pi: ExtensionAPI) {
     // Settlement runs only after Pi's own retry loop has given up, so a pause
     // here never races a retry that could still succeed.
     const retryDelayMs = event.outcome === "error" ? settleFailedRun(ctx) : undefined;
+    clock.sync();
     if (event.outcome === "completed") clearProviderErrorState();
     lastAttemptError = undefined;
     lastResponse = undefined;
@@ -344,7 +363,7 @@ export default function piGoal(pi: ExtensionAPI) {
     accountAndEnforceBudget(ctx);
     // Never enable warming or change no-goal sessions. Pi chains actions in
     // registration order, so a later handler can explicitly override this stop.
-    if (ctx.isIdle() && goal && (goal.tokenBudget != null || goal.status === "budget_limited" || goal.status === "usage_limited")) {
+    if (ctx.isIdle() && goal && (goal.deadline || goal.tokenBudget != null || goal.status === "budget_limited" || goal.status === "usage_limited")) {
       return { action: "stop" };
     }
   });
@@ -355,23 +374,41 @@ export default function piGoal(pi: ExtensionAPI) {
     lastResponse = { status: event.status, headers: event.headers };
   });
 
-  pi.on("context", async (event) => {
-    return { messages: filterGoalContextMessages(event.messages as any[], goal) as any };
+  pi.on("context", async (event, ctx) => {
+    if (goal?.status === "active" && expired(goal)) accountAndEnforceBudget(ctx);
+    const messages = filterGoalContextMessages(event.messages, goal);
+    if (goal?.status === "active" && goal.deadline && goal.objective.length <= MAX_OBJECTIVE_CHARS && !ctx.hasPendingMessages()) {
+      // Rebuild missing instructions after compaction, without persisting reminders
+      // or letting an old deadline survive a renewal.
+      const index = messages.findIndex(m => m.role === "custom" && m.customType === GOAL_CONTEXT_TYPE);
+      const timestamp = Math.floor(Date.now() / 60_000) * 60_000;
+      const reminder = `UTC minute: ${new Date(timestamp).toISOString()}. Wall deadline: ${goal.deadline}. New user directions take precedence over goal continuation.`;
+      if (index >= 0 && !String(messages[index].content).includes(`<wall_deadline>${goal.deadline}</wall_deadline>`)) {
+        messages[index] = { ...messages[index], content: buildGoalContextMessage(goal, "continue") };
+      }
+      messages.push({ role: "custom", customType: "pi-goal-clock", display: false, timestamp,
+        content: index < 0 ? `${buildGoalContextMessage(goal, "continue")}\n${reminder}` : reminder });
+    }
+    return { messages };
   });
 
   pi.on("session_before_switch", async (_event, ctx) => {
+    clock.interrupt();
     accountAndEnforceBudget(ctx);
     scheduler.clear();
   });
   pi.on("session_before_fork", async (_event, ctx) => {
+    clock.interrupt();
     accountAndEnforceBudget(ctx);
     scheduler.clear();
   });
   pi.on("session_before_tree", (_event, ctx) => {
+    clock.interrupt();
     accountAndEnforceBudget(ctx);
     scheduler.clear();
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    clock.interrupt();
     stopIdleAccounting();
     accountAndEnforceBudget(ctx);
     if (goal?.status === "active") {

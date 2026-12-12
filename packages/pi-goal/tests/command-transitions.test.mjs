@@ -70,6 +70,81 @@ async function session(mutations, extra = []) {
   return { pi, ctx, goal, command, close, reloaded, branch };
 }
 
+test("timed goal survives compaction and pauses at its original deadline; renewal is explicit", async t => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const s = await session([]);
+  t.after(s.close);
+  for (const invalid of ["--persistent", "--persistent --time 25h task", "--persistent --time 0m task",
+    "--persistent --budget -1 task", "--persistent --time 1h --time 2h task"]) {
+    await s.command(invalid);
+    assert.equal(await s.goal(), null);
+  }
+  await s.command("--persistent --budget 2k --time 1m check </goal_context>");
+  const cutoff = new Date(now + 60000).toISOString();
+  assert.equal((await s.goal()).deadline, cutoff);
+  await s.command("status");
+  const summary = s.pi.messages.at(-1).message;
+  assert.ok(summary.content.includes(cutoff));
+  assert.equal(summary.details.goal.deadline, cutoff);
+  assert.equal(s.reloaded().tokenBudget, 2000);
+  await s.pi.handlers.get("session_compact")[0]({}, s.ctx);
+  const context = s.pi.handlers.get("context")[0];
+  const prompt = (await context({ messages: [] }, s.ctx)).messages.at(-1).content;
+  assert.ok(prompt.includes(cutoff));
+  assert.ok(prompt.includes("check \\u003c/goal_context\\u003e"));
+  t.mock.timers.tick(60001);
+  assert.equal((await s.goal()).status, "paused");
+  assert.equal(s.reloaded().deadline, cutoff);
+  assert.deepEqual((await context({ messages: [] }, s.ctx)).messages, []);
+  await s.command("resume");
+  assert.equal((await s.goal()).status, "paused");
+  await s.command("renew 2h");
+  assert.equal((await s.goal()).status, "paused");
+  await s.command("resume");
+  assert.equal(s.reloaded().status, "active");
+  assert.equal(s.reloaded().deadline, new Date(Date.now() + 7200000).toISOString());
+  await s.command("ordinary task");
+  assert.equal(s.reloaded().deadline, undefined);
+});
+
+test("expired and malformed deadlines cannot restart a branch on reload", async () => {
+  for (const deadline of [hourAgo(), "not a date", new Date(Date.now() + 2 * 86400000).toISOString()]) {
+    const s = await session([{ ...create(hourAgo()), meta: { deadline } }]);
+    assert.equal((await s.goal()).status, "paused");
+    assert.ok(!s.pi.messages.some(({ options }) => options?.triggerTurn));
+    await s.close();
+  }
+});
+
+test("goal_sleep is bounded and wakes for input, abort, pause and navigation", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  const s = await session([]);
+  t.after(s.close);
+  const sleep = signal => s.pi.tools.get("goal_sleep").execute("x", { duration_ms: 1000 }, signal, undefined, s.ctx);
+  await assert.rejects(sleep(), /active timed goal/);
+  await s.command("--persistent check");
+  assert.equal(Date.parse(s.reloaded().deadline) - Date.now(), 86400000);
+  const wait = sleep();
+  t.mock.timers.tick(1000);
+  assert.equal((await wait).details.reason, "elapsed");
+  const input = sleep();
+  s.ctx.hasPendingMessages = () => true;
+  t.mock.timers.tick(250);
+  assert.equal((await input).details.reason, "interrupted");
+  s.ctx.hasPendingMessages = () => false;
+  const abort = new AbortController();
+  const cancelled = sleep(abort.signal);
+  abort.abort();
+  assert.equal((await cancelled).details.reason, "interrupted");
+  const navigation = sleep();
+  await s.pi.handlers.get("session_before_tree")[0]({}, s.ctx);
+  assert.equal((await navigation).details.reason, "interrupted");
+  const paused = sleep();
+  await s.command("pause");
+  assert.equal((await paused).details.reason, "interrupted");
+});
+
 test("/goal edit preserves elapsed time in every source status and after reload", async () => {
   for (const [label, mutations, minimum, expected] of [
     ["active", (at) => [create(at)], 3600, "active"],

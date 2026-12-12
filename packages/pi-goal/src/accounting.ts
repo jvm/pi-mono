@@ -18,7 +18,7 @@ export function assistantUsageTokens(message: any): number {
 
 function usageTokens(usage: any): number {
   if (!usage || typeof usage !== "object") return 0;
-  if (Number.isFinite(usage.totalTokens)) return Math.max(0, Math.floor(usage.totalTokens));
+  if (Number.isFinite(usage.totalTokens) && usage.totalTokens > 0) return Math.floor(usage.totalTokens);
   return [usage.input, usage.output, usage.cacheRead, usage.cacheWrite]
     .filter((n) => Number.isFinite(n))
     .reduce((sum, n) => sum + Math.max(0, Math.floor(n)), 0);

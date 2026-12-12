@@ -18,6 +18,7 @@ export interface BlockedAuditState {
 }
 
 export interface GoalState {
+  deadline?: string;
   goalId: string;
   objective: string;
   status: GoalStatus;
@@ -32,6 +33,7 @@ export interface GoalState {
 }
 
 export interface GoalMutationMeta {
+  deadline?: string;
   piGoalVersion?: string;
   source?: string;
   trigger?: {
@@ -83,6 +85,7 @@ export type GoalMutation =
   | (MutationBase & { kind: "clear"; goalId?: string; timeUsedSeconds?: number });
 
 export interface GoalSummary {
+  deadline?: string;
   goalId: string;
   objective: string;
   status: GoalStatus;
@@ -98,7 +101,8 @@ export interface GoalSummary {
 export type GoalContextReason = "continue" | "created" | "resumed" | "objective_updated" | "budget_limited";
 
 export interface ParsedGoalCommand {
-  action: "status" | "edit" | "pause" | "resume" | "clear" | "setBudget" | "clearBudget" | "createOrReplace" | "invalid";
+  action: "status" | "edit" | "pause" | "resume" | "clear" | "setBudget" | "clearBudget" | "createOrReplace" | "renew" | "invalid";
+  durationMs?: number;
   objective?: string;
   tokenBudget?: number;
   /** Set for `invalid`: a user-facing usage error. */
