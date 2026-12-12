@@ -47,5 +47,11 @@ test("release check packs the real workspace and workflow gates publication", as
   const workflow = await readFile(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
   assert.match(workflow, /node scripts\/check-published-package\.mjs "\$PACKAGE_DIR"/);
   assert.match(workflow, /if: steps\.published\.outputs\.already_published != 'true'/);
+  const [validate, publish] = workflow.split("\n  publish:\n");
+  assert.doesNotMatch(validate, /id-token: write/);
+  assert.match(validate, /npm ci[\s\S]+npm test/);
+  assert.match(publish, /needs: validate[\s\S]+id-token: write/);
+  assert.doesNotMatch(publish, /npm (ci|install|run|test)\b/);
+  assert.match(publish, /NPM_CONFIG_IGNORE_SCRIPTS: "true"/);
   await assert.rejects(checkWorkspace("--unsafe"), /workspace path/);
 });

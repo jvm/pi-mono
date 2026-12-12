@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { prepareChangelogRelease } from "./changelog.js";
-import { DynamicBorder, keyHint } from "@earendil-works/pi-coding-agent";
-import { CancellableLoader, Container, Spacer, Text } from "@earendil-works/pi-tui";
+import { DynamicBorder } from "@earendil-works/pi-coding-agent";
+import { Loader, Container, Spacer, Text } from "@earendil-works/pi-tui";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,8 +27,11 @@ interface ReleasePlan {
   packageDir: string;
   tag: string;
   hasChanges: boolean;
-  commands: string[];
+  checks: ReleaseStep[];
+  publish: ReleaseStep[];
 }
+
+type ReleaseStep = [label: string, command: string];
 
 interface FileSnapshot {
   path: string;
@@ -256,31 +259,30 @@ async function buildPlan(cwd: string, packageIdentifier: PackageName, version: s
   ensureCleanEnoughForPackage(statusPaths, packageDir);
   const hasChanges = statusPaths.length > 0;
 
-  const commands = [
-    `npm run check --workspace ${packageDir}`,
-    `npm test --workspace ${packageDir} --if-present`,
-    `npm run pack:dry-run --workspace ${packageDir}`,
-    "npm audit --omit=dev",
-    "git status --short",
+  const checks: ReleaseStep[] = [
+    ["Type checking", `npm run check --workspace ${packageDir}`],
+    ["Running tests", `npm test --workspace ${packageDir} --if-present`],
+    ["Validating package", `npm run pack:dry-run --workspace ${packageDir}`],
+    ["Auditing dependencies", "npm audit --omit=dev"],
+    ["Checking git status", "git status --short"],
   ];
 
+  const publish: ReleaseStep[] = [];
   if (hasChanges) {
-    commands.push(
-      `git add ${packageDir} package.json package-lock.json`,
-      `git commit -m ${shellQuote(`Release ${packageName} ${version}`)}`,
+    publish.push(
+      ["Staging package changes", `git add ${packageDir} package.json package-lock.json`],
+      ["Committing release", `git commit -m ${shellQuote(`Release ${packageName} ${version}`)}`],
     );
-  } else {
-    commands.push("# no package changes to commit");
   }
 
-  commands.push(
-    `git push origin main`,
-    `git tag ${shellQuote(tag)}`,
-    `git push origin ${shellQuote(tag)}`,
-    `gh release create ${shellQuote(tag)} --title ${shellQuote(tag)} --notes ${shellQuote(`Release ${packageName} ${version}.`)}`,
+  publish.push(
+    ["Pushing main", "git push origin main"],
+    ["Creating git tag", `git tag ${shellQuote(tag)}`],
+    ["Pushing tag", `git push origin ${shellQuote(tag)}`],
+    ["Creating GitHub release", `gh release create ${shellQuote(tag)} --title ${shellQuote(tag)} --notes ${shellQuote(`Release ${packageName} ${version}.`)}`],
   );
 
-  return { packageName, version, packageDir, tag, hasChanges, commands };
+  return { packageName, version, packageDir, tag, hasChanges, checks, publish };
 }
 
 function formatPlan(plan: ReleasePlan): string {
@@ -293,43 +295,35 @@ function formatPlan(plan: ReleasePlan): string {
     `Tag: ${plan.tag}`,
     `Commit package changes: ${plan.hasChanges ? "yes" : "no"}`,
     ``,
-    `Commands:`,
-    ...plan.commands.map((command) => `  ${command}`),
+    `Validation (Esc to stop after the current check):`,
+    ...plan.checks.map(([, command]) => `  ${command}`),
+    `Release (cannot be cancelled):`,
+    ...plan.publish.map(([, command]) => `  ${command}`),
   ].join("\n");
 }
 
-async function executePlan(cwd: string, plan: ReleasePlan, onProgress?: (label: string) => void): Promise<void> {
-  onProgress?.("Type checking");
-  await run(`npm run check --workspace ${plan.packageDir}`, cwd);
-  onProgress?.("Running tests");
-  await run(`npm test --workspace ${plan.packageDir} --if-present`, cwd);
-  onProgress?.("Validating package");
-  await run(`npm run pack:dry-run --workspace ${plan.packageDir}`, cwd);
-  onProgress?.("Auditing dependencies");
-  await run("npm audit --omit=dev", cwd);
-  onProgress?.("Checking git status");
-  await run("git status --short", cwd);
-
-  if (plan.hasChanges) {
-    onProgress?.("Staging package changes");
-    await run(`git add ${plan.packageDir} package.json package-lock.json`, cwd);
-    onProgress?.("Committing release");
-    await run(`git commit -m ${shellQuote(`Release ${plan.packageName} ${plan.version}`)}`, cwd);
+export async function executePlan(
+  plan: Pick<ReleasePlan, "checks" | "publish">,
+  execute: (command: string) => Promise<unknown>,
+  signal: AbortSignal,
+  progress: (label: string, locked: boolean) => void,
+): Promise<"success" | "cancelled"> {
+  for (const [i, [label, command]] of plan.checks.entries()) {
+    if (signal.aborted) return "cancelled";
+    progress(`Check ${i + 1}/${plan.checks.length} · ${label}`, false);
+    try {
+      await execute(command);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    }
   }
-
-  onProgress?.("Pushing main");
-  await run(`git push origin main`, cwd);
-  onProgress?.("Creating git tag");
-  await run(`git tag ${shellQuote(plan.tag)}`, cwd);
-  onProgress?.("Pushing tag");
-  await run(`git push origin ${shellQuote(plan.tag)}`, cwd);
-  onProgress?.("Creating GitHub release");
-  await run(
-    `gh release create ${shellQuote(plan.tag)} --title ${shellQuote(plan.tag)} --notes ${shellQuote(
-      `Release ${plan.packageName} ${plan.version}.`,
-    )}`,
-    cwd,
-  );
+  // No await between the last cancellation check and locking the UI.
+  if (signal.aborted) return "cancelled";
+  for (const [i, [label, command]] of plan.publish.entries()) {
+    progress(`Release ${i + 1}/${plan.publish.length} · ${label}`, true);
+    await execute(command);
+  }
+  return "success";
 }
 
 export default function releaseExtension(pi: ExtensionAPI) {
@@ -382,60 +376,76 @@ export default function releaseExtension(pi: ExtensionAPI) {
           ]);
           prepareSuggestedVersion(cwd, packageInfo, version);
         }
+        const prepared = preparedSnapshots && snapshotFiles(preparedSnapshots.map(file => file.path));
+        const restorePrepared = () => {
+          if (!preparedSnapshots || !prepared) return;
+          const current = snapshotFiles(prepared.map(file => file.path));
+          if (current.some((file, i) => file.content !== prepared[i].content)) {
+            ctx.ui.notify("Prepared files changed during review. Left them in place for manual review.", "warning");
+            return;
+          }
+          restoreFiles(preparedSnapshots);
+        };
         let plan: ReleasePlan;
-        let formattedPlan: string;
         try {
           plan = await buildPlan(cwd, packageName, version);
-          formattedPlan = formatPlan(plan);
         } catch (error) {
-          if (preparedSnapshots) restoreFiles(preparedSnapshots);
+          restorePrepared();
           throw error;
         }
-
-        const confirmed = await ctx.ui.confirm("Release package?", `${formattedPlan}\n\nProceed?`);
+        const formattedPlan = formatPlan(plan);
+        const confirmed = await ctx.ui.confirm("Release package?", `${formattedPlan}\n\nRelease starts automatically after validation. Proceed?`);
         if (!confirmed) {
-          if (preparedSnapshots) restoreFiles(preparedSnapshots);
+          restorePrepared();
           ctx.ui.notify("Release cancelled", "info");
           return;
         }
 
-        const releaseResult = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-          const loader = new CancellableLoader(
+        const releaseResult = await ctx.ui.custom<"success" | "cancelled" | Error>((tui, theme, kb, done) => {
+          const stop = new AbortController();
+          let locked = false;
+          const loader = new Loader(
             tui,
             (s: string) => theme.fg("accent", s),
             (s: string) => theme.fg("muted", s),
             "Starting release...",
           );
-          loader.onAbort = () => done("cancelled");
 
           const container = new Container();
           container.addChild(new DynamicBorder((s: string) => theme.fg("border", s)));
           container.addChild(loader);
           container.addChild(new Spacer(1));
-          container.addChild(new Text(keyHint("tui.select.cancel", "cancel"), 1, 0));
+          const hint = new Text("Esc · Stop after the current check", 1, 0);
+          container.addChild(hint);
           container.addChild(new Spacer(1));
           container.addChild(new DynamicBorder((s: string) => theme.fg("border", s)));
 
-          executePlan(cwd, plan, (label) => loader.setMessage(label))
-            .then(() => done("success"))
-            .catch((err: unknown) => done(err instanceof Error ? err.message : String(err)));
+          executePlan(plan, command => run(command, cwd), stop.signal, (label, publishing) => {
+            locked = publishing;
+            if (locked) hint.setText("Release started · Cancellation locked");
+            loader.setMessage(label);
+            tui.requestRender();
+          }).then(done, (err: unknown) => done(err instanceof Error ? err : new Error(String(err))));
 
           return {
             render: (w: number) => container.render(w),
             invalidate: () => container.invalidate(),
-            handleInput: (data: string) => loader.handleInput(data),
+            handleInput(data: string) {
+              if (locked || stop.signal.aborted || !kb.matches(data, "tui.select.cancel")) return;
+              stop.abort();
+              hint.setText("Stopping after this check · No release commands will run");
+              tui.requestRender();
+            },
+            dispose() { stop.abort(); loader.stop(); },
           };
         });
 
         if (releaseResult === "cancelled") {
-          if (preparedSnapshots) restoreFiles(preparedSnapshots);
-          ctx.ui.notify("Release cancelled", "info");
+          restorePrepared();
+          ctx.ui.notify("Release cancelled before staging or pushing.", "info");
           return;
         }
-        if (releaseResult !== "success") {
-          ctx.ui.notify(releaseResult || "Release failed", "error");
-          return;
-        }
+        if (releaseResult !== "success") throw releaseResult;
 
         ctx.ui.notify(`Created release ${plan.tag}. GitHub Actions will publish the npm package.`, "info");
       } catch (error) {
