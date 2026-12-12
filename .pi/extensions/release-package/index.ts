@@ -327,10 +327,14 @@ export async function executePlan(
 }
 
 export default function releaseExtension(pi: ExtensionAPI) {
+  registerReleaseCommand(pi, process.cwd(), run);
+}
+
+export function registerReleaseCommand(pi: ExtensionAPI, cwd: string, execute: (command: string, cwd: string) => Promise<unknown>) {
   pi.registerCommand("release-package", {
     description: "Validate, tag, push, and create a GitHub release for a pi-mono package",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
-      const packages = discoverPackages(process.cwd());
+      const packages = discoverPackages(cwd);
       const [first = "", second = ""] = prefix.split(/\s+/, 2);
       if (prefix.includes(" ")) {
         const packageInfo = packages.find((pkg) => pkg.name === first || pkg.slug === first);
@@ -354,7 +358,6 @@ export default function releaseExtension(pi: ExtensionAPI) {
     },
     handler: async (args, ctx) => {
       try {
-        const cwd = process.cwd();
         const { packageName, version: requestedVersion } = parseArgs(args);
         let version = requestedVersion;
         let preparedSnapshots: FileSnapshot[] | undefined;
@@ -420,7 +423,7 @@ export default function releaseExtension(pi: ExtensionAPI) {
           container.addChild(new Spacer(1));
           container.addChild(new DynamicBorder((s: string) => theme.fg("border", s)));
 
-          executePlan(plan, command => run(command, cwd), stop.signal, (label, publishing) => {
+          executePlan(plan, command => execute(command, cwd), stop.signal, (label, publishing) => {
             locked = publishing;
             if (locked) hint.setText("Release started · Cancellation locked");
             loader.setMessage(label);

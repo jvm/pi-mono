@@ -1,7 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareChangelogRelease } from "../.pi/extensions/release-package/changelog.ts";
-import { executePlan } from "../.pi/extensions/release-package/index.ts";
+import { executePlan, registerReleaseCommand } from "../.pi/extensions/release-package/index.ts";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getKeybindings } from "@earendil-works/pi-tui";
+
+for (const edited of [false, true]) {
+  test(`release command handles Escape during validation (later edit: ${edited})`, async t => {
+    const cwd = await mkdtemp(join(tmpdir(), "pi-release-"));
+    t.after(() => rm(cwd, { force: true, recursive: true }));
+    const dir = join(cwd, "packages/pi-fixture");
+    const manifest = join(dir, "package.json");
+    const original = JSON.stringify({ name: "pi-fixture", version: "1.0.0" });
+    await mkdir(dir, { recursive: true });
+    await writeFile(manifest, original);
+    await writeFile(join(dir, "CHANGELOG.md"), "# Changelog\n\n## [Unreleased]\n");
+    execFileSync("git", ["init", "--quiet", "-b", "main"], { cwd });
+    execFileSync("git", ["add", "packages"], { cwd });
+    const calls = [];
+    const notices = [];
+    const check = Promise.withResolvers();
+    let handler;
+    registerReleaseCommand({ registerCommand(_, command) { handler = command.handler; } }, cwd, async command => {
+      calls.push(command);
+      await check.promise;
+    });
+    await handler("pi-fixture", { ui: {
+      notify: message => notices.push(message),
+      confirm: async () => true,
+      custom: async factory => {
+        const done = Promise.withResolvers();
+        const component = factory({ requestRender() {} }, { fg: (_, text) => text }, getKeybindings(), done.resolve);
+        try {
+          assert.match(await readFile(manifest, "utf8"), /1\.0\.1/);
+          if (edited) await writeFile(manifest, "later edit");
+          component.handleInput("\x1b");
+          check.resolve();
+          return await done.promise;
+        } finally { component.dispose(); }
+      },
+    } });
+    assert.deepEqual(calls, ["npm run check --workspace packages/pi-fixture"], notices.join("\n"));
+    assert.match(notices.at(-1), /cancelled before staging/);
+    assert.equal(await readFile(manifest, "utf8"), edited ? "later edit" : original);
+  });
+}
 
 const plan = { checks: [["Check", "check"], ["Test", "test"]], publish: [["Stage", "stage"], ["Push", "push"]] };
 
