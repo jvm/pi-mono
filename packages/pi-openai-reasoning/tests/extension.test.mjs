@@ -362,7 +362,7 @@ test("real compaction failure and cancellation leave saved effort metadata intac
 const codexModel = (h, id, overrides = {}) =>
   ({ ...(h.modelRuntime.getModel("openai-codex", id) ?? { ...h.model, id }), ...overrides });
 
-for (const id of ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]) {
+for (const id of ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]) {
   test(`installed extension preserves stock Codex effort history on ${id}`, async (t) => {
     const requests = [];
     t.mock.method(globalThis, "fetch", async (_url, init) => {

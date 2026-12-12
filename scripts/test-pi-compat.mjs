@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { prepareHostWorkspace } from "./workspace-packages.mjs";
 
-const version = "1.6.0";
+const version = "1.10.0";
 if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== version)) {
   throw new Error(`Expected Pi ${version}; older hosts and floating versions are not test targets.`);
 }
@@ -29,6 +29,7 @@ try {
     "packages/pi-dcg/tests/session-contract.test.mjs",
     "packages/pi-dcg/tests/ui-contract.test.mjs",
     "packages/pi-codex-compaction/tests/automatic.test.mjs",
+    "packages/pi-openai-media/tests/media.test.mjs",
     "packages/pi-goal/tests/session-contract.test.mjs",
     "packages/pi-codex-tools/tests/extension.test.mjs",
     "packages/pi-codex-tools/tests/astra-integration.test.mjs",

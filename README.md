@@ -31,6 +31,7 @@ Each package installs independently. Pick the capability you need, then follow i
 | --- | --- | --- |
 | Search the web, docs, and real code | [pi-web-kit](./packages/pi-web-kit) | Context-efficient web search, page fetch, library docs, and code search tools. |
 | Generate or edit images | [pi-codex-image-gen](./packages/pi-codex-image-gen) | Conversation and codemode image workflows through ChatGPT subscription auth, with a separate optional API fallback. |
+| Review recordings | [pi-openai-media](./packages/pi-openai-media) | Local inspection and approval-gated audio and video analysis with a separate OpenAI API key. |
 
 ### Safety and continuity
 
@@ -49,7 +50,7 @@ Each package installs independently. Pick the capability you need, then follow i
 
 This repo uses npm workspaces. Run commands from the repository root unless package-specific docs say otherwise.
 
-Use Node.js >=22.19.0. Pi 1.6.0 is the only development and contract-test target
+Use Node.js >=22.19.0. Pi 1.10.0 is the only development and contract-test target
 across all workspaces; Pi remains a host-supplied peer dependency. Older hosts
 are no longer in the test matrix. CI validates the minimum Node version and
 Node 24.
@@ -64,7 +65,7 @@ npm run test:host
 ```
 
 Package-specific validation and Pi smoke-test instructions live in each package's README and AGENTS.md.
-`test:host` verifies the pinned Pi 1.6.0 host in a disposable installation.
+`test:host` verifies the pinned Pi 1.10.0 host in a disposable installation.
 Run it after root validation, not concurrently: image OAuth fixtures share a
 loopback callback port.
 
@@ -124,6 +125,8 @@ When working in Pi, the project-local `/release-package` command discovers publi
 /release-package pi-web-kit 0.2.2
 /release-package @mocito/pi-goal 0.1.10
 ```
+
+The confirmation lists validation and release steps separately. During validation, press **Esc** to stop after the current check. Pi will not stage, commit, tag or push. It restores prepared version files only if they have not changed since preparation. Once validation succeeds, release steps start automatically and cancellation is locked.
 
 ## License
 
