@@ -45,7 +45,7 @@ export class FirecrawlProvider implements SearchProvider, FetchProvider {
         const format = input.format ?? "markdown";
         const formats = [format];
         const data = await requestJson<any>("https://api.firecrawl.dev/v2/scrape", {
-          method: "POST", headers: this.headers(), signal, timeoutMs: 90000,
+          method: "POST", headers: this.headers(), signal: input.urlSignals?.get(url) ?? signal, timeoutMs: 90000,
           body: JSON.stringify({
             url,
             formats,

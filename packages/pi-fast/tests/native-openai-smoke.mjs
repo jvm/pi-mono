@@ -60,8 +60,8 @@ try {
   });
   assert.ok(modelRuntime.getProvider("openai")?.auth.oauth, "Host needs native OpenAI OAuth (Pi 0.99.1 or later)");
   assert.equal(modelRuntime.isUsingSubscription("openai"), true);
-  const model = modelRuntime.getModel("openai", "gpt-6.1-sol");
-  assert.ok(model, "Host has no native GPT-6.1 Sol model");
+  const model = modelRuntime.getModel("openai", "gpt-6.3-astra");
+  assert.ok(model, "Host has no native GPT-6.3 Astra model");
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false }, retry: { enabled: false },
   });

@@ -37,13 +37,8 @@ export function urlsMatch(a: string | undefined, b: string | undefined): boolean
   try {
     const ca = canonicalWebUrl(a);
     const cb = canonicalWebUrl(b);
-    if (ca === cb) return true;
-    return trimTrailingSlash(ca) === trimTrailingSlash(cb);
+    return ca === cb;
   } catch {
     return a === b;
   }
-}
-
-function trimTrailingSlash(value: string): string {
-  return value.endsWith("/") ? value.slice(0, -1) : value;
 }

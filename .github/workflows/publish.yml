@@ -13,16 +13,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.package }}
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
-    concurrency:
-      group: publish-${{ github.event.release.tag_name || inputs.package }}
-      cancel-in-progress: false
+    outputs:
+      dir: ${{ steps.package.outputs.dir }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,14 +117,33 @@ jobs:
           PACKAGE_DIR: ${{ steps.package.outputs.dir }}
         run: npm run pack:dry-run --workspace "$PACKAGE_DIR"
 
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE_DIR: ${{ needs.validate.outputs.dir }}
+      NPM_CONFIG_IGNORE_SCRIPTS: "true"
+    steps:
+      - name: Checkout validated revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
       - name: Check for an identical published version
         id: published
-        env:
-          PACKAGE_DIR: ${{ steps.package.outputs.dir }}
         run: node scripts/check-published-package.mjs "$PACKAGE_DIR"
 
       - name: Publish package
         if: steps.published.outputs.already_published != 'true'
-        env:
-          PACKAGE_DIR: ${{ steps.package.outputs.dir }}
         run: npm publish --workspace "$PACKAGE_DIR" --provenance --access public

@@ -8,6 +8,7 @@ export const GOAL_NAMESPACE = {
 };
 
 const summary = Type.Object({
+  deadline: Type.Optional(Type.String()),
   goalId: Type.String(),
   // Creation is limited to 4,000 chars; legacy stored objectives remain readable.
   objective: Type.String(),

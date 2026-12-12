@@ -232,12 +232,16 @@ export function installStartupSkillListPatch(
   patchState[STARTUP_PATCH_KEY] = true;
 }
 
+function displaySkillText(text: string): string {
+  return text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ");
+}
+
 export function buildColorizedSkillList(names: string[], hidden: Set<string>, theme: Theme | null): string {
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
-  if (!theme) return `[Skills]\n  ${sorted.join(", ")}`;
+  if (!theme) return `[Skills]\n  ${sorted.map(displaySkillText).join(", ")}`;
 
   const header = theme.fg("mdHeading", "[Skills]");
-  const parts = sorted.map((name) => (hidden.has(name) ? theme.fg("error", name) : theme.fg("dim", name)));
+  const parts = sorted.map((name) => theme.fg(hidden.has(name) ? "error" : "dim", displaySkillText(name)));
   return `${header}\n  ${parts.join(", ")}`;
 }
 
@@ -350,8 +354,8 @@ class SkillfulVisibilityMenu implements Component {
       const hidden = this.isHidden(this.scope, skill.name);
       return {
         id: skill.name,
-        label: skill.name,
-        description: `${skill.description || "No skill description provided."}\nPress 1-9 to assign or clear this skill's toggle slot in the ${this.scope} scope.`,
+        label: displaySkillText(skill.name),
+        description: `${displaySkillText(skill.description || "No skill description provided.")}\nPress 1-9 to assign or clear this skill's toggle slot in the ${this.scope} scope.`,
         currentValue: this.skillValue(skill.name, hidden),
         values: [this.skillValue(skill.name, false), this.skillValue(skill.name, true)],
       };

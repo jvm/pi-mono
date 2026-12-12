@@ -186,13 +186,16 @@ export async function httpFailure(response: Response, signal: AbortSignal, secre
 			diagnostics: { category: "backend", status: response.status, ...requestIds(response, secrets) } };
 	}
 	let body = "";
+	let readable = true;
 	try {
-		const decoder = new TextDecoder();
+		const decoder = new TextDecoder("utf-8", { fatal: true });
 		for await (const chunk of chunks(response, MAX_ERROR_BYTES, signal)) body += decoder.decode(chunk, { stream: true });
 		body += decoder.decode();
 	} catch {
 		signal.throwIfAborted();
 		// A large or unreadable error body is deliberately not exposed.
+		readable = false;
+		body = "";
 	}
 	let error: Record<string, unknown> = {};
 	try {
@@ -208,7 +211,7 @@ export async function httpFailure(response: Response, signal: AbortSignal, secre
 	};
 	return {
 		message: `Codex image request failed (HTTP ${response.status}). ${classified.message}`,
-		retry: !terminal && [429, 500, 502, 503, 504].includes(response.status),
+		retry: readable && !terminal && [429, 500, 502, 503, 504].includes(response.status),
 		diagnostics,
 	};
 }

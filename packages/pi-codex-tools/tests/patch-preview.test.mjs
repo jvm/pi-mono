@@ -201,6 +201,12 @@ test("bounds a runaway patch: marks truncated and caps retained files", () => {
   assert.ok(preview.files.length <= 500, `expected <= 500 files, got ${preview.files.length}`);
 });
 
+test("preview distinguishes changed operations and caps UTF-8 bytes", () => {
+  const preview = scanPatchPreview("*** Delete File: a\n*** Add File: a\n+new\n");
+  assert.deepEqual(preview.files.map(f => f.kind), ["delete", "add"]);
+  assert.equal(scanPatchPreview("界".repeat(90000)).truncated, true);
+});
+
 test("marks truncated when the byte ceiling is exceeded", () => {
   const big = "+" + "x".repeat(300 * 1024);
   const preview = scanPatchPreview(`*** Begin Patch\n*** Add File: huge.txt\n${big}\n*** End Patch`);

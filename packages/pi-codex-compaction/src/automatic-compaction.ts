@@ -30,6 +30,7 @@ interface Checkpoint {
 }
 
 interface Attempt {
+  httpStatus?: number;
   sessionId: string;
   model: string;
   identity: string;
@@ -212,6 +213,12 @@ function rejectedCombination(message: unknown): boolean {
     message.includes("not supported with compaction");
 }
 
+function persistent(item: Item): boolean {
+  if (record(item.reasoning) && item.reasoning.effort === "persistent") return true;
+  const experimental = record(item.reasoning) && item.reasoning.experimental;
+  return record(experimental) && experimental.persistent != null;
+}
+
 function incompatible(payload: Item, supportedInline = false): boolean {
   return payload.previous_response_id != null || payload.conversation != null ||
     payload.context_management != null || payload.truncation != null ||
@@ -229,7 +236,8 @@ function fallbackSummary(entries: SessionEntry[], ctx: ExtensionContext): string
   const projection = ctx.sessionManager.buildSessionProjection();
   const ids = new Set(entries.map((entry) => entry.id));
   const messages = projection.entries.filter((entry) => ids.has(entry.sourceEntry.id))
-    .flatMap((entry) => entry.messages).filter((message) => message.role !== "system");
+    .flatMap((entry) => entry.messages).filter((message) => message.role !== "system" &&
+      !(message.role === "custom" && message.customType === "pi-goal-context"));
   const text = serializeConversation(convertToLlm(messages));
   const excerpt = text.length > 12_000 ? `${text.slice(0, 4000)}\n[Excerpt omitted]\n${text.slice(-8000)}` : text;
   return `[${KIND}:${randomUUID()}]\nProvider checkpoint; the following is only a bounded readable fallback, not a full summary.\n${excerpt}`;
@@ -353,6 +361,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     if (!supports(ctx.model) || !record(event.payload) || event.payload.model !== ctx.model.id) return;
     let payload = event.payload;
     if (payload.previous_response_id != null || payload.conversation != null) return;
+    // Never splice a conventional checkpoint into a deadline-bearing history.
+    if (persistent(payload) || (Array.isArray(payload.input) && payload.input.some((item) =>
+      record(item) && (item.type === "reasoning_deadline" || (item.type === "configuration_update" && persistent(item)))))) return;
     const checkpoint = activeCheckpoint(ctx);
     const settings = pi.getSettings().compaction;
     const perModel = settings?.modelOverrides?.[`${ctx.model.provider}/${ctx.model.id}`];
@@ -402,6 +413,10 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     return { entries: [...event.entries, { type: "context_edit", targetId: target, replacement: null }], continue: true };
   });
 
+  pi.on("after_provider_response", event => {
+    if (attempt) attempt.httpStatus = event.status;
+  });
+
   pi.on("provider_stream_event", (event) => {
     if (!attempt || event.provider !== "openai" || event.api !== "openai-responses" ||
         event.model !== attempt.model || !record(event.data)) return;
@@ -447,7 +462,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       record(item) && item.type === "reasoning" ? { ...item, encrypted_content: null } : item)));
     if (streamed.some(([index], position) => index !== position) || !validOutput(output) ||
         (streamed.length > 0 && response.output.length > 0 &&
-          comparable(response.output) !== comparable(output))) {
+          (!validOutput(response.output) || comparable(response.output) !== comparable(output)))) {
       attempt.invalid = true;
       return;
     }
@@ -468,7 +483,8 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       // (for example one added by a later extension). That 400 is free and the
       // turn produced nothing, so agent_before_settle retries it once without
       // context_management. Every other failure is not retried.
-      if (event.outcome === "error" && event.message.role === "assistant" &&
+      if (current.httpStatus === 400 && !current.responseId && !current.items.size &&
+          event.outcome === "error" && event.message.role === "assistant" &&
           rejectedCombination(event.message.errorMessage)) retryEntry = event.messageEntryId;
       return;
     }

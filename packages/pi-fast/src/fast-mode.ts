@@ -9,6 +9,7 @@ export interface FastModel {
 }
 
 const OPENAI_FAST_MODELS: ReadonlySet<string> = new Set([
+  "gpt-6.3-astra",
   "gpt-6.2-sol",
   "gpt-6.2-astra",
   "gpt-6.1-sol",
@@ -31,6 +32,8 @@ export function supportsFastMode(model: FastModel | undefined): boolean {
 
 export function applyFastMode(payload: unknown, model: FastModel | undefined, isUsingOAuth = false): unknown {
   if (!supportsFastMode(model) || !isRecord(payload)) return payload;
+  const experimental = isRecord(payload.reasoning) && payload.reasoning.experimental;
+  if (isRecord(experimental) && experimental.persistent != null) return payload;
   const tier = model?.provider === "openai-codex" || isUsingOAuth
     ? PRIORITY_SERVICE_TIER
     : FAST_SERVICE_TIER;

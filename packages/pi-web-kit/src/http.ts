@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { DEFAULT_TIMEOUT_MS, MAX_RESPONSE_BYTES } from "./limits.js";
 import { normalizeUrlInput } from "./urls.js";
 import { redactText } from "./output.js";
@@ -8,6 +9,9 @@ const MAX_LINES = 2_000;
 
 /** Only operational transport failures may become per-query failure data. */
 export class ProviderRequestError extends Error {}
+
+// Keep policy local to the originating tool, including concurrent sessions.
+export const dispatchPolicy = new AsyncLocalStorage<{ scope: string; authorize: () => void }>();
 
 export function truncateText(text: string, maxChars = MAX_CHARS): string {
   const lines = text.split(/\r?\n/);
@@ -26,7 +30,9 @@ async function withResponseTimeout<T>(url: string, init: RequestInit & { timeout
     signal.throwIfAborted();
     // All destinations are fixed provider endpoints. Never forward API keys,
     // query bodies, or URLs through a provider-controlled redirect.
+    const authorize = dispatchPolicy.getStore()?.authorize;
     return await coordinate(requestScope(url, rest.headers), signal, async cooldown => {
+      authorize?.();
       let response: Response;
       try { response = await fetch(url, { ...rest, signal, redirect: "error" }); }
       catch (error) {

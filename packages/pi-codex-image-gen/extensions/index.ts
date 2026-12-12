@@ -196,9 +196,11 @@ async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Pr
 				// Pi returns undefined for a stored credential whose type this
 				// OAuth-only provider cannot use. That is not an absent login and
 				// must not silently select a different account's legacy OAuth.
-				if (!resolved && provider === IMAGE_AUTH_PROVIDER
-					&& registry.getProviderAuthStatus?.(provider).configured) {
-					throw new Error("Configured image credentials could not be resolved.");
+				if (!resolved && provider === IMAGE_AUTH_PROVIDER) {
+					const status = registry.getProviderAuthStatus?.(provider);
+					if (status?.configured || status?.source === "stored") {
+						throw new Error("Configured image credentials could not be resolved.");
+					}
 				}
 				if (resolved && resolved.source !== "OAuth") {
 					throw new Error("Image credentials must use OAuth.");
@@ -336,7 +338,7 @@ export function decodeImageData(base64Data: string, outputFormat?: OutputFormat)
 	const validSignature = outputFormat === undefined ? !!detectOutputFormat(bytes) :
 		(outputFormat === "png" && bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) ||
 		(outputFormat === "jpeg" && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
-		(outputFormat === "webp" && bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+		(outputFormat === "webp" && bytes.length >= 12 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP");
 	if (!validSignature) throw new Error(`Codex returned image data that does not match ${outputFormat}.`);
 	return bytes;
 }
@@ -377,7 +379,7 @@ export function selectRecentImages(messages: unknown[], count: number): RecentIm
 function mimeFromBytes(bytes: Buffer, path: string): string {
 	if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
 	if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-	if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+	if (bytes.length >= 12 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") return "image/webp";
 	throw new Error(`Referenced image is unavailable or unsupported: ${path}`);
 }
 

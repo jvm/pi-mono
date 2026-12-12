@@ -16,6 +16,46 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 const a = "https://a.test/page";
 const b = "https://b.test/page";
 
+test("independent registrations do not share another session's pending dispatch policy", async t => {
+  const first = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
+  const second = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("page"));
+  await Promise.all([first.call("web_fetch", { url: a }), second.call("web_fetch", { url: a })]);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("a shared URL does not keep a cancelled sibling request alive", async t => {
+  const h = harness(t, { PI_WEB_KIT_PROVIDER_FETCH: "markdown_new" });
+  const signals = new Map();
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    signals.set(JSON.parse(init.body).url, init.signal);
+    await pending.promise;
+    return new Response("page");
+  });
+  const controller = new AbortController();
+  const batch = h.call("web_fetch", { urls: [a, b] }, controller.signal);
+  const shared = h.call("web_fetch", { url: a });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(batch, /cancelled/);
+  assert.equal(signals.get(a).aborted, false);
+  assert.equal(signals.get(b).aborted, true);
+  pending.resolve();
+  await shared;
+});
+
+test("hard disable prevents later requests in an active search", async t => {
+  const h = harness(t);
+  mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    writeFileSync(join(process.env.PI_CODING_AGENT_DIR, "pi-web-kit.json"), '{"enabled":false}');
+    return json({ results: [] });
+  });
+  await assert.rejects(h.call("web_search", { queries: ["first", "second"], purpose: "Find evidence" }), /disabled/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 function harness(t, env = {}) {
   const home = mkdtempSync(join(tmpdir(), "pi-web-kit-hardening-"));
   const saved = { ...process.env };

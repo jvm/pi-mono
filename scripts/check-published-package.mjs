@@ -32,8 +32,9 @@ export async function checkWorkspace(workspace, fetchVersion = fetch) {
     const { stdout } = await exec("npm", [
       "pack", "--workspace", workspace, "--json", "--ignore-scripts", "--pack-destination", temp,
     ], { timeout: 60_000, maxBuffer: 1024 * 1024 });
-    const packs = JSON.parse(stdout);
-    if (!Array.isArray(packs) || packs.length !== 1) throw new Error("Expected one packed package");
+    // npm 12 keys workspace results by package name; earlier versions return arrays.
+    const packs = Object.values(JSON.parse(stdout));
+    if (packs.length !== 1) throw new Error("Expected one packed package");
     const published = await alreadyPublished(packs[0], fetchVersion);
     return { published, pack: packs[0] };
   } finally {

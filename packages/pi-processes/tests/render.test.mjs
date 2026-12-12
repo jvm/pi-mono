@@ -33,6 +33,7 @@ test("process renderers show status and loss, not JSON or submitted input", () =
   assert.match(lines[0], /done.*12345678.*12 bytes omitted.*34 bytes remaining/);
   assert.doesNotMatch(lines.join("\n"), /session_id|exit_code/);
   const input = renderCall({ session_id: data.session_id, chars: "private-approved-input" }, theme).render(80).join("\n");
+  assert.ok(!renderCall({ session_id: "\x1b[31mABC" }, theme).render(80).join("").includes("\x1b[31m"));
   assert.match(input, /Send approved input/);
   assert.doesNotMatch(input, /private-approved-input/);
   const longCall = renderCall({ command: "x".repeat(10_000) }, theme);

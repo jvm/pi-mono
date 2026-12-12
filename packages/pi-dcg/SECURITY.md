@@ -27,6 +27,7 @@ The bridge:
 - bounds child output and denial text;
 - forwards turn/runtime cancellation to policy checks and confirmation dialogs, blocking even in fail-open mode;
 - serializes this extension instance's confirmation dialogs without serializing ordinary policy checks or allowing approvals to carry over to another call;
+- shows the directory and escaped command without truncating the command. TUI warnings over 4,000 UTF-16 code units require explicit approval on the last page of a scrollable review. RPC clients receive the full warning and control its presentation;
 - preserves hard dcg denials without a one-click bypass.
 
 The child receives Pi's environment because dcg policy is intentionally configured through `DCG_*` variables. `pi-dcg` additionally sets `PI_CODING_AGENT=true`, `DCG_NO_SELF_HEAL=1`, and no-color flags for that child. Environment values are never logged or sent over the network by this package.
@@ -39,14 +40,14 @@ This setting cannot detect dcg's internal intentional fail-open paths, which may
 
 Turn abort and runtime shutdown cancel active and queued DCG confirmations. Late UI responses cannot reverse cancellation. Print/JSON sessions without UI block `ask`; RPC clients can answer through the extension UI protocol. This does not extend coverage to RPC control-channel shell commands.
 
-### Host composition limits (Pi 1.6.0)
+### Host composition limits (Pi 1.10.0)
 
 Command sealing protects against later `tool_call` mutations, not a replacement of the entire input object by an earlier handler. Pi retains the original execution arguments in that case, but DCG sees the replacement. An upstream argument-identity fix is needed before claiming that every possible hook composition executes exactly the checked command. Earlier handlers must mutate argument fields in place.
 
-The confirmation queue is local to one DCG extension instance. Pi 1.6.0 owns
+The confirmation queue is local to one DCG extension instance. Pi 1.10.0 owns
 a dialog stack that restores the preceding prompt when the visible prompt
 closes. Mixed DCG startup and process-input tests verify restoration and
-separate denials. The input-object replacement issue remains on Pi 1.6.0.
+separate denials. The input-object replacement issue remains on Pi 1.10.0.
 No local host patch or approval bypass is authorized.
 
 The real-session tests record these host limitations explicitly. They are not passing safety guarantees. No global fail-open switch, model-callable bypass, executor replacement, new credential flow, or additional command logging is introduced.

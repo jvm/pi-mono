@@ -110,6 +110,7 @@ test("legacy account mutations with elapsed time do not inflate reconstructed ti
 
 test("extracts usage fallback fields", () => {
   assert.equal(assistantUsageTokens({ role: "assistant", usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } }), 10);
+  assert.equal(assistantUsageTokens({ role: "assistant", usage: { totalTokens: 0, input: 1, output: 2 } }), 3);
 });
 
 test("classifies subscription usage limit assistant errors", () => {

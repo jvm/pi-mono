@@ -1,0 +1,12 @@
+# Changelog
+
+## [Unreleased]
+
+- Extract frames from the validated first video stream and limit decoded audio to the requested sample window.
+
+- Measure decoded samples, cache durations per session, distinguish context from billable tokens and report actionable audio errors without automatic retries.
+- Support explicit hosted WAV analysis and up to 20 minutes of audio-only input.
+
+## [0.1.0] - 2026-12-11
+
+- Add local inspection and approval-gated audio, sampled video and hosted MP4 review with GPT-6.3 Astra.

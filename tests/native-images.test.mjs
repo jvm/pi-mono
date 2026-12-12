@@ -173,11 +173,18 @@ test("native SDK model objects are trusted input; unlike scripts they are not ca
 
 test("generic context has only block-shape validation, not the package's input limits or controls", async t => {
   const h = await nativeImageHarness(t);
+  const invalid = await h.script(`
+    await models.generateImages(${JSON.stringify(PROBE_REF)}, {
+      input: [{type:"text", text:"fixture"}]
+    }, {metadata:{outputFormat:"webp"}});
+  `);
+  assert.match(resultText(invalid), /does not accept options.metadata/);
+  assert.equal(h.nativeCalls.length, 0);
   const result = await h.script(`
     const result = await models.generateImages(${JSON.stringify(PROBE_REF)}, {
       input: [{type:"text", text:"x".repeat(32001)}, ...Array(6).fill({type:"image",data:"invalid",mimeType:"image/svg+xml"})],
       save: "custom", saveDir: "unsupported-control"
-    }, {metadata:{outputFormat:"webp"}});
+    });
     text(result.stopReason);
   `);
   assert.equal(result.isError, false, resultText(result));
@@ -186,7 +193,7 @@ test("generic context has only block-shape validation, not the package's input l
   assert.equal(call.context.input[0].text.length, 32001);
   assert.equal(call.context.input.length, 7);
   assert.equal(call.context.save, "custom", "Unknown context keys pass through; they are NOT supported controls");
-  assert.equal(call.metadata, undefined, "Codemode's API does not forward a third options argument");
+  assert.equal(call.metadata, undefined);
   assert.deepEqual(await h.imageFiles(), []);
 });
 

@@ -9,6 +9,7 @@ import type { FetchProviderName, WebKitConfig } from "./types.js";
 import { canonicalWebUrl, normalizeWebUrl } from "./urls.js";
 import { parseInteger } from "./validation.js";
 import { shareFetch } from "./coordinator.js";
+import { dispatchPolicy } from "./http.js";
 
 export type FetchProgressEvent = { status: "current" | "done" | "error"; url: string; note?: string; error?: string };
 
@@ -96,7 +97,8 @@ export async function fetchWithCache(providerName: FetchProviderName, params: Re
           cancel();
           controller.signal.throwIfAborted();
           const requested = eligible.map(item => item.url);
-          const result = await provider.fetch({ ...params, url: undefined, urls: requested }, controller.signal);
+          const urlSignals = new Map(eligible.map(item => [item.url, item.signal]));
+          const result = await provider.fetch({ ...params, url: undefined, urls: requested, urlSignals }, controller.signal);
           controller.signal.throwIfAborted();
           const mapped = mapFetchResults(requested, result);
           for (const item of eligible) item.resolve(mapped.has(item.url) ? [mapped.get(item.url)] : []);
@@ -104,8 +106,10 @@ export async function fetchWithCache(providerName: FetchProviderName, params: Re
         finally { for (const item of eligible) item.signal.removeEventListener("abort", cancel); }
       });
     });
+    // Share in-flight requests only within the same live tool registration.
+    const scope = dispatchPolicy.getStore()?.scope ?? "library";
     const fetched = { provider: providerName, results: (await Promise.all(missing.map(url =>
-      shareFetch(cacheKeys.get(url)! + `\0refresh:${refresh}`, signal, async sharedSignal => {
+      shareFetch(cacheKeys.get(url)! + `\0refresh:${refresh}\0${scope}`, signal, async sharedSignal => {
         return batch(url, sharedSignal);
       })))).flat() };
     signal?.throwIfAborted();

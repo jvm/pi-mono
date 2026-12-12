@@ -68,7 +68,11 @@ export interface PatchPreview {
 export function scanPatchPreview(input: string): PatchPreview {
   // Bound per-render work: cap the bytes we split and walk so a large patch (up to 1 MiB at apply
   // time) cannot make streaming re-renders quadratic. Anything past the cap is reported truncated.
-  const capped = input.length > MAX_PREVIEW_BYTES + 1 ? input.slice(0, MAX_PREVIEW_BYTES + 1) : input;
+  let capped = input;
+  if (input.length > MAX_PREVIEW_BYTES / 3) {
+    const buffer = Buffer.allocUnsafe(MAX_PREVIEW_BYTES);
+    capped = buffer.toString("utf8", 0, buffer.write(input, "utf8"));
+  }
   const lines = capped.split("\n");
 
   const filesByPath = new Map<string, PatchPreviewFile>();
@@ -102,7 +106,7 @@ export function scanPatchPreview(input: string): PatchPreview {
       // coalesce and render the same way execution sees them.
       const path = line.slice(prefix.length).trim();
       const existing = filesByPath.get(path);
-      if (existing) {
+      if (existing && (existing.kind === kind || (existing.kind === "add" && kind === "update"))) {
         // Execution coalesces multiple hunks for the same path; the preview must too, otherwise
         // the roster shows duplicate rows and an inflated file count.
         current = existing;

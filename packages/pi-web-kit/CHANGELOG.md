@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Recheck hard disables at HTTP dispatch, restore selections conservatively, cancel individual page requests and distinguish paths and queries ending in `/`.
+
 ## [0.5.0] - 2026-10-30
 
 ### Changed

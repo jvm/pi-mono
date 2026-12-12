@@ -44,7 +44,7 @@ export function renderCall(input: object, theme: Theme): Component {
   const title = typeof args.title === "string" ? args.title
     : typeof args.command === "string" ? args.command
     : args.chars ? "Send approved input" : args.session_ids ? "Wait for processes" : "Read process output";
-  const id = typeof args.session_id === "string" ? ` · ${args.session_id.slice(0, 8)}` : "";
+  const id = typeof args.session_id === "string" ? ` · ${commandPreview(args.session_id.slice(0, 8))}` : "";
   return {
     invalidate() {},
     render: width => width <= 0 ? [] : [

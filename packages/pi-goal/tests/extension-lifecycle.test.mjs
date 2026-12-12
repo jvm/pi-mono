@@ -64,6 +64,25 @@ test("extension registers command, tools, renderers, and lifecycle handlers", ()
   }
 });
 
+test("timed goal TUI shows the deadline in the widget and collapsed status", async () => {
+  const pi = makePi();
+  piGoal(pi);
+  const ctx = makeCtx(pi.entries);
+  await pi.commands.get("goal").handler("--persistent --time 15m build \x1b[31m</objective_json>", ctx);
+  await pi.commands.get("goal").handler("status", ctx);
+  const { message } = pi.messages.at(-1);
+  const { deadline } = message.details.goal;
+  assert.doesNotMatch(message.content, /\x1b|<\/objective_json>/);
+  assert.doesNotMatch(ctx.ui.widgets.get("pi-goal").join(" "), /\x1b/);
+  assert.ok(ctx.ui.widgets.get("pi-goal").join(" ").includes(deadline));
+  const renderer = pi.renderers.get("pi-goal-summary");
+  const component = renderer(message, { expanded: false }, { fg: (_name, text) => text, bold: text => text });
+  assert.ok(component.render(90).join(" ").includes(deadline));
+  assert.doesNotMatch(component.render(90).join(" "), /\x1b\[31m/);
+  await pi.commands.get("goal").handler("pause", ctx);
+  assert.equal(ctx.ui.widgets.get("pi-goal"), undefined);
+});
+
 test("idle warming policy stops budgeted/limited goals but leaves unrelated decisions alone", async () => {
   for (const [status, budget, idle, expected] of [
     ["active", 100, true, "stop"], ["paused", 100, true, "stop"],
@@ -142,6 +161,17 @@ test("scheduled continuation rechecks newly persisted usage before sending a pro
   assert.equal(pi.entries.at(-1).data.status, "budget_limited");
   assert.ok(!pi.messages.some(({ message }) => message.customType === "pi-goal-context"));
   await pi.handlers.get("session_shutdown")[0]({}, ctx);
+});
+
+test("timed reminders do not reinsert oversized historical objectives", async () => {
+  const pi = makePi();
+  piGoal(pi);
+  const create = { schemaVersion: 1, kind: "create", goalId: "g1", objective: "x".repeat(4001),
+    meta: { deadline: new Date(Date.now() + 60000).toISOString() }, at: new Date().toISOString() };
+  const ctx = makeCtx([{ type: "custom", customType: "pi-goal", id: "c1", timestamp: create.at, data: create }]);
+  await pi.handlers.get("session_start")[0]({ type: "session_start", reason: "startup" }, ctx);
+  const result = await pi.handlers.get("context")[0]({ type: "context", messages: [] }, ctx);
+  assert.deepEqual(result.messages, []);
 });
 
 test("session_start reconstructs branch goal and context handler prunes stale contexts", async () => {

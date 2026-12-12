@@ -150,6 +150,7 @@ test("visibility preserves package skills, earlier restrictions, and explicit pr
 test("untrusted projects expose only global settings in the menu", async () => {
   const cwd = await mkdtemp(join(home, "menu-untrusted-"));
   const loadedSkill = skill("menu-skill");
+  loadedSkill.description = "demo\u001b[31m\u202etext";
   const projectPath = join(cwd, ".pi", "settings.json");
   const projectSettings = { skillful: { hiddenSkills: [loadedSkill.name] } };
   await writeSettings(globalSettingsPath, { skillful: {} });
@@ -171,6 +172,7 @@ test("untrusted projects expose only global settings in the menu", async () => {
 
   await registeredCommands.get("skillful").handler("", ctx);
   assert.ok(menu.render(120).join("\n").includes("Global"));
+  assert.doesNotMatch(menu.render(120).join("\n"), /\u001b\[31m|\u202e/);
   assert.ok(!menu.render(120).join("\n").includes("Project"));
 
   menu.handleInput("\t");

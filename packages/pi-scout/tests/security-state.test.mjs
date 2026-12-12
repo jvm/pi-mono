@@ -12,6 +12,7 @@ const {
   ensurePrivateCloneRoot,
   getScoutCloneRoot,
   registerRepo,
+  removeRepo,
 } = await import("../src/repo.ts");
 const {
   getScoutStatePath,
@@ -60,6 +61,14 @@ test("concurrent state mutations preserve every repository", async () => {
 
   const state = await loadState();
   assert.equal(state.repos.length, 20);
+  await mutateState(state => {
+    state.repos[0].name = state.repos[1].name = "duplicate";
+    state.repos[2].name = state.repos[3].id;
+  });
+  await assert.rejects(removeRepo("duplicate"), /Ambiguous/);
+  const selected = (await loadState()).repos[3];
+  assert.equal((await removeRepo(selected.id)).id, selected.id);
+  await mutateState(state => state.repos.push(selected));
   assert.deepEqual(state.repos.map((repo) => repo.id).sort(), Array.from({ length: 20 }, (_, index) => String(index)).sort());
 });
 

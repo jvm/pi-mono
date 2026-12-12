@@ -7,6 +7,24 @@ import extension, { buildCacheKey, buildCodeSearchSchema, buildFetchSchema, buil
 
 const propNames = (schema) => Object.keys(schema.properties ?? {}).sort();
 
+test("a restored branch without metadata does not inherit another branch's selection", () => {
+  const handlers = new Map();
+  let active = [];
+  extension({
+    registerFlag() {}, getFlag() {}, registerTool() {}, getActiveTools: () => active,
+    setActiveTools: tools => { active = tools; },
+    on(name, fn) { handlers.set(name, fn); },
+  });
+  const ctx = { cwd: tmpdir(), sessionManager: { getBranch: () => [] } };
+  handlers.get("session_start")({ reason: "startup" }, ctx);
+  assert.ok(active.includes("web_search"));
+  for (const reason of ["fork", "resume", "tree"]) {
+    active = ["web_fetch"];
+    handlers.get(reason === "tree" ? "session_tree" : "session_start")({ reason }, ctx);
+    assert.deepEqual(active, ["web_fetch"]);
+  }
+});
+
 test("active search schemas are provider-tailored", () => {
   assert.equal(buildSearchSchema("exa").properties.numResults.maximum, undefined);
   assert.equal(buildSearchSchema("exa").properties.contextTokens.maximum, undefined);

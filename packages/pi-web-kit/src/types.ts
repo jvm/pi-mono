@@ -51,6 +51,8 @@ export interface ExaDiagnostic {
 export type ExaDiagnosticSink = (diagnostic: ExaDiagnostic) => void;
 
 export interface FetchInput {
+  /** Internal per-URL lifetimes for providers that dispatch separate requests. */
+  urlSignals?: ReadonlyMap<string, AbortSignal>;
   url?: string;
   urls?: string[];
   offset?: number;

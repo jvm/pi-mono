@@ -138,7 +138,7 @@ export class UsageMonitor {
   }
 
   private async poll(ctx: ExtensionContext, signal: AbortSignal, generation: number): Promise<void> {
-    const current = () => generation === this.generation;
+    const current = () => generation === this.generation && !isOffline();
     const requests = new Map<string, Promise<FetchedUsage>>();
     try {
       const groups = new Map<UsageProvider, Target[]>();
@@ -176,6 +176,7 @@ export class UsageMonitor {
             }
             let pending = requests.get(identity);
             if (!pending) {
+              if (!current()) return;
               pending = abortable(fetchUsageJson(request, signal), signal)
                 .then(payload => ({ payload, fetchedAt: Date.now() }));
               requests.set(identity, pending);

@@ -54,6 +54,25 @@ async function harness(t, { budget = 22, before = [], after = [], retry, create 
   return h;
 }
 
+test("timed goal adds a clock and interruptible wait without changing provider reasoning", async t => {
+  const h = await harness(t, { create: false });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    requests.push(requestBody(init));
+    return requests.length === 1 ? toolResponse("goal_sleep", { duration_ms: 1 }) : textResponse();
+  });
+  assert.ok(!h.api.getActiveTools().includes("goal_sleep"));
+  await h.session.prompt("/goal --persistent --time 5m --budget 22 fixture");
+  await h.session.prompt("Proceed.");
+  assert.ok(requests[0].tools.some(tool => tool.name === "goal_sleep"));
+  assert.match(JSON.stringify(requests[0].input), /wall_deadline/);
+  assert.equal(requests[0].reasoning?.experimental, undefined);
+  assert.match(JSON.stringify(requests[1].input), /elapsed_ms/);
+  assert.equal(state(h).status, "budget_limited");
+  assert.ok(!h.api.getActiveTools().includes("goal_sleep"));
+  assert.deepEqual(h.errors, []);
+});
+
 for (const recovery of ["success", "failure", "cancel"]) {
   test(`overflow ${recovery} finishes before goal continuation sees the canonical projection`, { timeout: 10_000 }, async (t) => {
     const order = [];

@@ -17,7 +17,7 @@ export class MarkdownNewProvider implements FetchProvider {
             method: input.method ?? this.config.markdownNew.method,
             retain_images: input.retainImages ?? this.config.markdownNew.retainImages,
           }),
-          signal,
+          signal: input.urlSignals?.get(url) ?? signal,
           timeoutMs: 45_000,
         });
         return {

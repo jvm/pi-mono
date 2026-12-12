@@ -13,6 +13,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
  */
 export default function progressiveSkills(pi: ExtensionAPI) {
   pi.on("resources_discover", async (event) => {
+    // Pi 1.10 treats extension-provided paths as explicit even with discovery
+    // disabled. Built-in CLI flags are not available through pi.getFlag().
+    for (const arg of process.argv.slice(2)) {
+      if (arg === "--") break;
+      if (arg === "--no-skills" || arg === "-ns") return;
+    }
     const gitRoot = findGitRoot(event.cwd);
 
     // No git repo — Pi already walks to filesystem root, nothing to add.

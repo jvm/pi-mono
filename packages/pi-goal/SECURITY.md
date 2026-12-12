@@ -19,13 +19,15 @@ The maintainer will acknowledge reports as soon as practical and coordinate disc
 
 ## Security model
 
+Only a user command starts or renews a timed goal. The branch stores the absolute UTC deadline in creation/replacement or renewal metadata. Time checks use the local wall clock, not a provider-enforced limit. Changing the system clock can affect deadlines. `goal_sleep` waits in the current Pi process; it cannot start commands, create an independent wake-up or grant approvals. Goals do not waive tool permissions. Use a token budget as an additional limit.
+
 `pi-goal` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.
 
 `pi-goal` stores goal state as custom entries in the current Pi session branch. Goal objectives and usage summaries may appear in local Pi session files and in hidden continuation context sent to the active model. Do not put secrets, credentials, tokens, or private data into goal objectives.
 
 The package does not require API keys and does not read provider credentials. Its model tools can only inspect the current goal, create a new explicitly requested goal when none exists, or mark the current goal `complete`/`blocked`.
 
-On the supported Pi 1.6.0 runtime, `update_goal` uses Pi's
+On the supported Pi 1.10.0 runtime, `update_goal` uses Pi's
 `model-only` exposure. Codemode discovery and nested dispatch through
 `ctx.executeTool()` cannot reach it. A direct update must be the only tool call
 in its assistant turn, after the model has inspected verification results.
@@ -67,9 +69,9 @@ Cancelled outcomes and failed automatic compaction do not request more goal
 work. An error outcome requests at most two delayed goal continuations (after
 30 seconds and 2 minutes) per provider/model before the goal pauses; a new run,
 pause, or session change cancels them. Budget, provider-limit, and provider-error notices are context-only
-and do not request a wrap-up turn. A provider-error notice quotes the last
-provider error message, JSON-encoded and truncated to 200 characters, in visible
-model context. Provider-limit classification reads only the error text and HTTP
+and do not request a wrap-up turn. Goal notices use fixed error categories and
+bounded reset durations rather than copying provider diagnostics. This does not
+redact Pi's own transcript. Provider-limit classification reads only the error text and HTTP
 status; it never inspects response headers beyond `retry-after`. These checks control the goal extension's requests, not Pi's own
 recovery, user input, or another trusted extension's continuation.
 

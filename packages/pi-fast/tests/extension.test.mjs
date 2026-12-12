@@ -62,6 +62,12 @@ function makeContext(model, hasUI = true, mode = hasUI ? "tui" : "print", isUsin
   };
 }
 
+test("Astra leaves experimental persistent requests alone", () => {
+  const model = { provider: "openai", api: "openai-responses", id: "gpt-6.3-astra" };
+  const payload = { reasoning: { experimental: { persistent: { deadline: "24h" } } } };
+  assert.equal(applyFastMode(payload, model), payload);
+});
+
 test("recognizes only allowlisted models on supported OpenAI provider/API pairs", () => {
   assert.equal(supportsFastMode({ provider: "openai-codex", id: "gpt-6.1-sol" }), true);
   assert.equal(supportsFastMode({ provider: "openai-codex", id: "gpt-6-astra" }), true);
@@ -88,6 +94,8 @@ test("recognizes only allowlisted models on supported OpenAI provider/API pairs"
 // catalog service_tiers, OpenAI Fast documentation). A new catalog model must be
 // classified here or in OPENAI_FAST_MODELS when the development Pi is upgraded.
 const KNOWN_NON_FAST = new Set([
+  // Separate healthcare endpoints: no verified Fast contract.
+  "gpt-6-astra-healthcare", "gpt-6.1-sol-healthcare", "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare",
   "gpt-6-cyber",
   "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5-pro", "gpt-5.6-cyber",
   "gpt-daybreak-blue-latest", "gpt-daybreak-red-latest",
@@ -314,7 +322,7 @@ test("does not enable Fast for unsupported models", async () => {
   assert.equal(await pi.handlers.get("before_provider_request")[0]({ payload: {} }, context), undefined);
 });
 
-for (const id of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]) {
+for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]) {
   test(`${id} sends the Fast tier through the real Pi provider pipeline`, async (t) => {
     const requests = [];
     t.mock.method(globalThis, "fetch", async (_url, init) => {
@@ -377,7 +385,7 @@ for (const id of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra"
   });
 }
 
-for (const id of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.4"]) {
+for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.4"]) {
   test(`${id} sends Fast through OpenAI Responses with OAuth and API-key auth`, async (t) => {
     const requests = [];
     t.mock.method(globalThis, "fetch", async (_url, init) => {
@@ -412,7 +420,7 @@ for (const id of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra"
       });
       await modelRuntime.refresh({ allowNetwork: false });
       h = await codexHarness([piFast], { modelRuntime });
-      await h.session.setModel({ ...modelRuntime.getModel("openai", "gpt-6-astra"), id });
+      await h.session.setModel(modelRuntime.getModel("openai", id));
       assert.equal(h.ctx.modelRegistry.isUsingOAuth(h.ctx.model), true);
       await h.session.prompt("Reply OK", { expandPromptTemplates: false });
       assert.equal(requests[0].service_tier, undefined);

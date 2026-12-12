@@ -12,7 +12,7 @@ The old adapter's allowlist and wire format described below do not apply.
 ## Legacy adapter (stable Pi before 1.6)
 
 If you still use Pi 1.5.2 with an existing `openai-codex` OAuth login, the
-package retains its previous behavior. Development and host tests target 1.6.0.
+package retains its previous behavior. Development and host tests target 1.10.0.
 
 ```bash
 pi install npm:pi-openai-reasoning

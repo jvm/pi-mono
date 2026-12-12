@@ -1,5 +1,5 @@
 import type { AgentBeforeSettleEvent, BoundaryResult, CustomMessageEntryDraft, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { buildGoalContextMessage } from "./prompts.js";
+import { buildGoalContextMessage, safeJsonStringify } from "./prompts.js";
 import { PI_GOAL_VERSION } from "./metadata.js";
 import { GOAL_CONTEXT_TYPE, MAX_OBJECTIVE_CHARS } from "./types.js";
 import type { GoalContextReason, GoalState } from "./types.js";
@@ -113,8 +113,14 @@ export function filterGoalContextMessages(messages: any[], goal: GoalState | nul
     const m = messages[i];
     if (m?.role === "custom" && m.customType === GOAL_CONTEXT_TYPE && m.details?.goalId === goal.goalId) lastIndex = i;
   }
-  return messages.filter((m, i) => {
+  const filtered = messages.filter((m, i) => {
     if (!(m?.role === "custom" && m.customType === GOAL_CONTEXT_TYPE)) return true;
     return i === lastIndex && m.details?.goalId === goal.goalId;
   });
+  if (goal.objective?.length > MAX_OBJECTIVE_CHARS) return filtered.filter(m => m !== messages[lastIndex]);
+  const latest = messages[lastIndex];
+  if (typeof latest?.content === "string" && !latest.content.includes(`<objective_json>${safeJsonStringify(goal.objective)}</objective_json>`)) {
+    return filtered.map(m => m === latest ? { ...m, content: buildGoalContextMessage(goal, "objective_updated") } : m);
+  }
+  return filtered;
 }

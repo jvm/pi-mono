@@ -33,6 +33,7 @@ export async function applyExaFetchFallbacks(
   const maxAgeMs = hours == null ? input.maxAgeMs : hours * 3_600_000;
 
   for (const { name, provider } of fallbackProviders(config)) {
+    missing = missing.filter(url => !input.urlSignals?.get(url)?.aborted);
     if (missing.length === 0) break;
     signal?.throwIfAborted();
     // markdown.new exposes no freshness control. Do not weaken an explicit
@@ -40,7 +41,7 @@ export async function applyExaFetchFallbacks(
     if (name === "markdown_new" && maxAgeMs != null) continue;
     let fetched: WebFetchResult;
     try {
-      fetched = await provider.fetch({ urls: missing, maxAgeMs, refresh: input.refresh }, signal);
+      fetched = await provider.fetch({ urls: missing, maxAgeMs, refresh: input.refresh, urlSignals: input.urlSignals }, signal);
     } catch {
       signal?.throwIfAborted();
       continue;

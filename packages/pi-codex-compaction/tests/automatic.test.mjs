@@ -7,7 +7,10 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createToolSearchExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import extension from "../extensions/index.ts";
 import fast from "../../pi-fast/extensions/index.ts";
+import piGoal from "../../pi-goal/extensions/index.ts";
+import { reconstructGoalState } from "../../pi-goal/src/state.ts";
 import codexTools from "../../pi-codex-tools/extensions/index.ts";
+import { simulate } from "./astra-context.mjs";
 
 process.env.CI = "1";
 process.env.PI_OFFLINE = "1";
@@ -357,6 +360,16 @@ const rejected = () => new Response(JSON.stringify({ error: {
   type: "invalid_request_error", param: "input[2].type", code: "unsupported_value" } }),
 { status: 400, headers: { "content-type": "application/json" } });
 
+test("matching diagnostic text without a 400 does not retry the turn", async t => {
+  const requests = mockResponses(t, [new Response(await rejected().text(), {
+    status: 403, headers: { "content-type": "application/json" },
+  }), [text("msg_1", "unexpected repeat")]]);
+  const h = await harness();
+  t.after(() => h.close());
+  await h.session.prompt("first turn");
+  assert.equal(requests.length, 1);
+});
+
 // Defense in depth: a later extension can add an update after this package ran.
 test("the configuration_update 400 is retried once without compaction and the turn succeeds", async t => {
   const requests = mockResponses(t, [rejected(), [text("msg_1", "recovered")], [text("msg_2", "next")]]);
@@ -529,11 +542,13 @@ test("credential rotation uses readable fallback, never the old opaque checkpoin
   const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
   const h = await harness();
   try {
+    h.manager.appendCustomMessageEntry("pi-goal-context", "obsolete-continuation-marker", false);
     await h.session.prompt("old");
     await h.runtime.setRuntimeApiKey("openai", "sk-other-fixture");
     await h.session.prompt("new");
     assert.equal(requests[1].input.some((i) => i.type === "compaction"), false);
     assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
+    assert.doesNotMatch(JSON.stringify(requests[1].input), /obsolete-continuation-marker/);
   } finally { await h.close(); }
 });
 
@@ -567,13 +582,65 @@ test("context edits to the retained assistant prevent stale raw replay", async (
 });
 
 // Pi dispatches transforms by extension load order, not registration time.
+test("Astra's offline window comparison matches the real default threshold", async t => {
+  const requests = mockResponses(t, [[text("msg_1", "answer")]]);
+  const h = await harness({ modelId: "gpt-6.3-astra", enabled: null,
+    settings: { compaction: { enabled: false, reserveTokens: 16_384 } } });
+  try {
+    await h.session.prompt("test");
+    const baseline = simulate(h.model.contextWindow, false);
+    assert.equal(requests[0].context_management[0].compact_threshold, baseline.threshold);
+    assert.equal(baseline.longRequests, 0);
+    assert.ok(simulate(872_000, false).longRequests > 0);
+    assert.ok(simulate(1_050_000, true).modeledUSD < simulate(1_050_000, false).modeledUSD);
+  } finally { await h.close(); }
+});
+
+test("local timed goals retain their original deadline across an automatic Astra checkpoint", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "first")], [text("msg_2", "second")]]);
+  const h = await harness({ modelId: "gpt-6.3-astra", factories: [piGoal] });
+  try {
+    await h.session.prompt("/goal --persistent --time 1h --budget 2000 check fixture");
+    const initial = reconstructGoalState(h.manager.getBranch());
+    await h.session.prompt("Proceed.");
+    assert.equal(requests.length, 2);
+    assert.ok(requests[1].input.some(i => i.type === "compaction"));
+    assert.ok(JSON.stringify(requests[1].input).includes(initial.deadline));
+    const final = reconstructGoalState(h.manager.getBranch());
+    assert.equal(final.deadline, initial.deadline);
+    assert.equal(final.status, "budget_limited");
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a persistent turn skips even a saved ordinary checkpoint", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "first")], [text("msg_2", "second")]]);
+  let turn = 0;
+  const h = await harness({ modelId: "gpt-6.3-astra", extensionLast: true, factories: [
+    pi => pi.on("before_provider_request", event => {
+      if (++turn === 2) event.payload.reasoning = { experimental: { persistent: { deadline: "24h" } } };
+    }),
+  ] });
+  try {
+    await h.session.prompt("ordinary");
+    assert.ok(h.manager.getBranch().some(e => e.details?.kind === kind));
+    await h.session.prompt("different protocol");
+    assert.equal(requests[1].reasoning.experimental.persistent.deadline, "24h");
+    assert.equal(requests[1].context_management, undefined);
+    assert.equal(requests[1].input.some(i => i.type === "compaction"), false);
+  } finally { await h.close(); }
+});
+
 // The documented contract requires this package after incompatible transforms.
-for (const field of ["configuration_update", "previous_response_id", "truncation", "context_management"]) {
+for (const field of ["persistent", "persistent_effort", "reasoning_deadline", "configuration_update", "previous_response_id", "truncation", "context_management"]) {
     test(`does not enable automatic compaction with ${field} from an earlier transformer`, async (t) => {
       const requests = mockResponses(t, [[text("msg_1", "answer")]]);
       const h = await harness({ extensionLast: true, factories: [(pi) => pi.on("before_provider_request", (event) => {
         const payload = event.payload;
         if (field === "configuration_update") payload.input.push({ type: field, reasoning: { effort: "low" }, unsupported: true });
+        else if (field === "persistent") payload.reasoning = { experimental: { persistent: { deadline: "24h" } } };
+        else if (field === "persistent_effort") payload.input.push({ type: "configuration_update", reasoning: { effort: "persistent" } });
+        else if (field === "reasoning_deadline") payload.input.push({ type: field, reason: "activated" });
         else payload[field] = field === "context_management" ? [{ type: "compaction", compact_threshold: 5555 }] : "fixture";
       })] });
       try {
@@ -587,7 +654,7 @@ for (const field of ["configuration_update", "previous_response_id", "truncation
 for (const mode of ["off", "on", "only"]) {
   test(`automatic requests preserve Pi's effective ${mode} codemode loadout and Fast`, async (t) => {
     const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-    const h = await harness({ modelId: "gpt-6.2-sol", settings: {
+    const h = await harness({ modelId: "gpt-6.3-astra", thinkingLevel: "max", settings: {
       defaultTools: ["read", "bash", "edit", "write", ...(mode === "off" ? [] : ["codemode"])],
     }, factories: [fast, ...(mode === "off" ? [] : [createCodemodeExtension({ mode })]), codexTools] });
     try {
@@ -1003,7 +1070,7 @@ test("conflicting turn-end context edits take precedence over automatic adoption
   } finally { await h.close(); }
 });
 
-for (const fault of ["gap", "duplicate", "terminal-mismatch"]) {
+for (const fault of ["gap", "duplicate", "terminal-mismatch", "oversized-terminal"]) {
   test(`stream ${fault} leaves the original history intact`, async (t) => {
     const cp = checkpoint();
     const done = { type: "response.output_item.done", output_index: fault === "gap" ? 1 : 0, item: cp };
@@ -1011,7 +1078,8 @@ for (const fault of ["gap", "duplicate", "terminal-mismatch"]) {
       { type: "response.created", response: { id: "resp_1", status: "in_progress" } }, done,
       ...(fault === "duplicate" ? [done] : []),
       { type: "response.completed", response: { id: "resp_1", status: "completed", usage,
-        output: fault === "terminal-mismatch" ? [checkpoint("cmp_other")] : [] } },
+        output: fault === "terminal-mismatch" ? [checkpoint("cmp_other")] :
+          fault === "oversized-terminal" ? Array(1025).fill(cp) : [] } },
     ];
     mockResponses(t, [new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
       { headers: { "content-type": "text/event-stream" } })]);

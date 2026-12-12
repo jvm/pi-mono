@@ -80,7 +80,7 @@ export async function codexHarness(factories, options = {}) {
   const modelRuntime = options.modelRuntime ?? await ModelRuntime.create({
     credentials, modelsPath: null, modelsStorePath: join(dir, "models-store.json"),
   });
-  const model = modelRuntime.getModel("openai-codex", "gpt-6-astra");
+  const model = modelRuntime.getModel("openai-codex", options.modelId ?? "gpt-6-astra");
   if (!model) throw new Error("Pi catalog has no Astra");
   const settingsManager = SettingsManager.inMemory({
     // Fixtures mock fetch, not WebSocket. Never attempt the live WS transport

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Prefer exact IDs and reject ambiguous names during removal. Check clone directories for links on Windows too.
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

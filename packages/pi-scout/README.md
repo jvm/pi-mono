@@ -70,7 +70,7 @@ pi -e /path/to/pi-mono/packages/pi-scout --print "list your tools"
 ```
 
 This is an npm-compatible TypeScript Pi package. There is no runtime build step.
-Use Pi 1.6.0 and Node.js >=22.19.0 for the supported structured tool contracts.
+Use Pi 1.10.0 and Node.js >=22.19.0 for the supported structured tool contracts.
 
 ## Configuration
 
@@ -105,7 +105,7 @@ After a repository is registered, the agent sees its local path in the system pr
 
 ### Prompt updates
 
-Pi Scout targets Pi 1.6.0's structured prompt API. It owns the `scout_repos` section and updates that section without replacing the full system prompt or other extensions' sections. When the last reference is removed or its directory disappears, the section is removed on the next prompt.
+Pi Scout targets Pi 1.10.0's structured prompt API. It owns the `scout_repos` section and updates that section without replacing the full system prompt or other extensions' sections. When the last reference is removed or its directory disappears, the section is removed on the next prompt.
 
 The section contains only repository names, local paths, and read-only usage guidance. Origin URLs, credentials, branch names, and other record metadata are not included.
 
@@ -159,7 +159,7 @@ exploration. `/scout` still accepts an optional friendly name.
 Both tools declare output schemas and return objects, not strings, in codemode:
 
 - `scout_add`: `{ repo, status }`, where `status` is `cloned`, `reused`, or `refreshed`.
-- `scout_rm`: `{ removed: repo | null, deletedClone: boolean }`.
+- `scout_rm`: `{ removed: repo | null, deletedClone: boolean }`. Exact IDs take precedence over names. Use an ID when more than one repository has the same name.
 - `repo`: `{ id, name, path, branch?, createdAt, lastSeenAt }`. Origin/source
   metadata is deliberately excluded from text, structured results, and renderer
   details. Pi still records caller arguments; use Git's credential mechanisms,

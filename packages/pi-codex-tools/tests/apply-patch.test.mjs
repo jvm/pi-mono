@@ -562,6 +562,10 @@ applyTest("keeps untouched endings byte-for-byte in a mixed-ending file", () =>
     { "f.txt": "lf1\ncrlf1\r\nchanged\ninserted\ncrlf2\r\nlf3\nlone\rcr\n" },
   ));
 
+applyTest("lenient matching preserves original context text", () =>
+  lineEndingCase({ "f.txt": "  context  \nold\n" }, "*** Update File: f.txt\n@@\n context\n-old\n+new",
+    { "f.txt": "  context  \nnew\n" }));
+
 applyTest("gives replaced lines the first removed line's ending and keeps interior context", () =>
   lineEndingCase(
     { "f.txt": "one\ntwo\r\nkeep\nthree\r\nfour\n" },

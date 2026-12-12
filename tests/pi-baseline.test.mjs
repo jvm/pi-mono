@@ -8,7 +8,7 @@ import test from "node:test";
 import { listWorkspacePackages } from "../scripts/workspace-packages.mjs";
 
 const root = new URL("../", import.meta.url);
-const version = "1.6.0";
+const version = "1.10.0";
 const peers = [
   "@earendil-works/pi-coding-agent",
   "@earendil-works/pi-ai",

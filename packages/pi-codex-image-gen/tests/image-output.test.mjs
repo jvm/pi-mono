@@ -9,6 +9,14 @@ const JPEG = Buffer.from(image.get_bytes_jpeg(90));
 const WEBP = Buffer.from(image.get_bytes_webp());
 image.free();
 
+test("WebP signatures must match all eight bits", () => {
+  for (const index of [0, 8]) {
+    const invalid = Buffer.from(WEBP);
+    invalid[index] |= 128;
+    assert.throws(() => detectOutputFormat(invalid), /unsupported image/);
+  }
+});
+
 for (const [format, bytes] of [["png", PNG], ["jpeg", JPEG], ["webp", WEBP]]) {
   test(`pixel inspection measures actual ${format} output`, async () => {
     assert.equal(detectOutputFormat(bytes), format);

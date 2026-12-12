@@ -41,7 +41,7 @@ terminal font.
 ## Requirements
 
 - Node.js 22.19.0 or newer
-- Pi 1.6.0, supplied by the host and used for development and contract tests
+- Pi 1.10.0, supplied by the host and used for development and contract tests
 - A separately installed `dcg` executable; dcg 0.6.8 or newer is recommended
 
 Install dcg using its [upstream installation instructions](https://github.com/Dicklesworthstone/destructive_command_guard#installation), review its release-verification guidance, and confirm that the binary is visible in the same environment as Pi:
@@ -82,7 +82,7 @@ Pi's separate RPC control-channel `{"type":"bash"}` command does not emit either
 
 For every non-empty command, the extension starts dcg directly without a shell, sends a Claude-compatible `PreToolUse` payload on stdin, and waits for dcg's decision before Pi executes the command.
 
-Pi allows `tool_call` handlers to rewrite tool arguments in sequence. `pi-dcg` checks **in-place** mutations made by earlier handlers, then seals the approved `command`, freezes all startup arguments, and seals their input reference. Changes during asynchronous checks or later changes to mode, cwd, or command block execution. Managed bash working directories are canonicalized before policy checks and execution, but only when the registered executor advertises the local `pi-processes.bash-workdir.v1` capability and the call uses an explicit managed mode. Ordinary bash ignores extra `workdir` arguments, so those arguments never select its policy directory. Pi 1.6.0 has a separate argument-identity limitation when an earlier handler replaces the entire input object; see [Limitations](#limitations).
+Pi allows `tool_call` handlers to rewrite tool arguments in sequence. `pi-dcg` checks **in-place** mutations made by earlier handlers, then seals the approved `command`, freezes all startup arguments, and seals their input reference. Changes during asynchronous checks or later changes to mode, cwd, or command block execution. Managed bash working directories are canonicalized before policy checks and execution, but only when the registered executor advertises the local `pi-processes.bash-workdir.v1` capability and the call uses an explicit managed mode. Ordinary bash ignores extra `workdir` arguments, so those arguments never select its policy directory. Pi 1.10.0 has a separate argument-identity limitation when an earlier handler replaces the entire input object; see [Limitations](#limitations).
 
 DCG does not replace the bash executor, activate excluded tools, or bypass another extension's approval hooks.
 
@@ -92,14 +92,16 @@ For `exec_command`, DCG canonicalizes `workdir`, checks `cmd` there, and seals a
 | --- | --- |
 | Empty stdout / explicit `allow` | Execute the command |
 | `permissionDecision: "deny"` | Block and show bounded rule/remediation details |
-| `permissionDecision: "ask"` | Ask for confirmation when UI is available; otherwise block |
+| `permissionDecision: "ask"` | Show the directory and escaped command for confirmation. Block without a UI. |
 | Bridge failure | Allow by default, warning when UI is available; configurable to block |
 
 Hard denials are never converted into one-click approvals. When dcg provides an allow-once code, `pi-dcg` shows the exact `dcg allow-once ...` command only in a user-facing UI notification. It is deliberately excluded from the model-visible blocked tool result so an agent cannot redeem the exception itself.
 
 DCG confirmation dialogs run one at a time per extension instance, so parallel bash calls cannot replace each other's DCG prompt. Policy checks and allowed commands remain concurrent. Turn cancellation dismisses the active confirmation and blocks queued confirmations; runtime shutdown, including reload or session replacement, also cancels pending checks and confirmations. Cancellation blocks even with `PI_DCG_ON_ERROR=allow`, and a late dialog response cannot approve a cancelled call.
 
-RPC extension UI can confirm `ask` decisions. Print/JSON sessions without UI block them. RPC **agent tool calls** are distinct from the excluded RPC control-channel `bash` command.
+Long TUI warnings open a scrollable review. Use ↑/↓ or Page Up/Page Down to read the full command and reason. Press **Y** on the last page to approve, or **N** or **Esc** anywhere to deny. Enter never approves a long warning.
+
+RPC extension UI receives the full warning in one confirmation. Print/JSON sessions without UI block `ask` decisions. RPC **agent tool calls** are distinct from the excluded RPC control-channel `bash` command.
 
 Terminal confirmation dialogs use a bold accent title and normal-weight command/policy details in the theme's text color. The selected Yes/No option keeps Pi's accent highlight; unselected options use its normal text color. RPC prompts remain plain text.
 
@@ -176,12 +178,12 @@ This extension intercepts Pi events, not operating-system process execution. It 
 
 `user_bash` handlers are first-result-wins in Pi. An earlier extension that fully handles `!` commands can prevent later handlers, including `pi-dcg`, from seeing them.
 
-Host composition characterization (Pi 1.6.0):
+Host composition characterization (Pi 1.10.0):
 
 - If an earlier `tool_call` handler assigns a new object to `event.input`, Pi can execute the original arguments while DCG checks the replacement. Integrations must mutate argument fields in place, not replace the input object. DCG cannot repair this host contract after the replacement has occurred.
-- The confirmation queue covers this DCG instance, not other extensions' dialogs. Pi 1.6.0 has a host-owned dialog stack: closing the top prompt restores the preceding prompt. Mixed DCG startup/process-input tests exercise this restoration and separate denials. No local scheduler or executor patch is installed.
+- The confirmation queue covers this DCG instance, not other extensions' dialogs. Pi 1.10.0 has a host-owned dialog stack: closing the top prompt restores the preceding prompt. Mixed DCG startup/process-input tests exercise this restoration and separate denials. No local scheduler or executor patch is installed.
 
-The earlier-input-object replacement defect remains reproduced on Pi 1.6.0.
+The earlier-input-object replacement defect remains reproduced on Pi 1.10.0.
 This is a known host limitation, not a passing safety guarantee. D4's approved
 outcome is to document/track it at the host ownership layer, not weaken the guard.
 

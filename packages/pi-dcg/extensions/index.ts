@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { loadDcgBridgeConfig, type DcgBridgeConfig } from "../src/config.js";
 import { ConfirmationQueue } from "../src/confirmation-queue.js";
+import { reviewCommand } from "../src/command-review.js";
 import {
   DcgClient,
   DcgProcessError,
@@ -24,7 +25,7 @@ const HEALTH_ICONS = {
   unknown: "\u{f0d9a}", // nf-md-shield_search
   degraded: "\u{f099e}", // nf-md-shield_off
 } as const;
-const MAX_COMMAND_PREVIEW_CHARS = 4_000;
+const LONG_WARNING_CHARS = 4_000;
 const CHECKED_BASH_SEAL = Symbol.for("pi-dcg.checked-bash-seal");
 const MANAGED_BASH_WORKDIR = Symbol.for("pi-processes.bash-workdir.v1");
 
@@ -36,9 +37,9 @@ export interface PiDcgDependencies {
   config?: DcgBridgeConfig;
 }
 
-function truncate(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  return `${value.slice(0, Math.max(0, maxChars - 1))}…`;
+function displayLiteral(value: string): string {
+  return JSON.stringify(value).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 function errorMessage(error: unknown): string {
@@ -169,9 +170,8 @@ export default function piDcg(
     command: string,
     cwd: string,
     ctx: ExtensionContext,
+    turnSignal: AbortSignal | undefined,
   ): Promise<GuardOutcome> => {
-    // Capture once: ctx.signal is a live getter and may change when a run ends.
-    const turnSignal = ctx.signal;
     const signal = turnSignal ? AbortSignal.any([turnSignal, lifetime.signal]) : lifetime.signal;
     const cancelled = (): GuardOutcome => ({
       block: true,
@@ -215,16 +215,21 @@ export default function piDcg(
 
     let approved = false;
     try {
-      const message = `Command:\n${truncate(command, MAX_COMMAND_PREVIEW_CHARS)}\n\n${reason}`;
-      approved = await confirmations.confirm(signal, () => ctx.ui.confirm(
-        "dcg requires confirmation",
-        // Pi combines the message with its bold accent title. Reset weight
-        // and set a body color without sending terminal escapes over RPC.
-        ctx.mode === "tui" && ctx.ui.theme
-          ? `\u001b[22m${ctx.ui.theme.fg("text", message)}`
-          : message,
-        { signal },
-      ));
+      const preview = displayLiteral(command);
+      const message = `Directory: ${displayLiteral(cwd)}\nCommand:\n${preview}\n\n${displayLiteral(reason)}`;
+      approved = await confirmations.confirm(signal, () => {
+        if (ctx.mode === "tui" && message.length > LONG_WARNING_CHARS) {
+          return reviewCommand(ctx, message, signal);
+        }
+        return ctx.ui.confirm(
+          "dcg requires confirmation",
+          // Reset Pi's bold title style without sending escapes over RPC.
+          ctx.mode === "tui" && ctx.ui.theme
+            ? `\u001b[22m${ctx.ui.theme.fg("text", message)}`
+            : message,
+          { signal },
+        );
+      });
     } catch {
       if (signal.aborted) return cancelled();
       return { block: true, reason: `${reason}\n\nThe confirmation dialog failed, so the command was blocked.` };
@@ -253,6 +258,8 @@ export default function piDcg(
   });
 
   pi.on("tool_call", async (event, ctx) => {
+    // The live getter can change while resolving a managed working directory.
+    const turnSignal = ctx.signal;
     if (event.toolName === "exec_command") {
       const input = event.input;
       if (typeof input.cmd !== "string" || (input.workdir !== undefined && typeof input.workdir !== "string")) {
@@ -264,7 +271,7 @@ export default function piDcg(
       const command = input.cmd;
       const cwd = await realpath(resolve(ctx.cwd, input.workdir as string | undefined ?? "."));
       if (!(await stat(cwd)).isDirectory()) return { block: true, reason: "Process workdir is not a directory" };
-      const outcome = await guard(command, cwd, ctx);
+      const outcome = await guard(command, cwd, ctx, turnSignal);
       if (outcome.block) return { block: true, reason: outcome.reason };
       // Detect any mutation while the policy check was pending.
       if (Object.keys(input).length !== Object.keys(snapshot).length ||
@@ -292,17 +299,29 @@ export default function piDcg(
     if (workdir !== undefined && typeof workdir !== "string") {
       return { block: true, reason: "dcg received invalid bash workdir" };
     }
-    const cwd = workdir === undefined ? ctx.cwd : await realpath(resolve(ctx.cwd, workdir));
-    if (workdir !== undefined && !(await stat(cwd)).isDirectory()) {
+    const cwd = managed ? await realpath(resolve(ctx.cwd, workdir ?? ".")) : ctx.cwd;
+    const directory = managed ? await stat(cwd, { bigint: true }) : undefined;
+    if (directory && !directory.isDirectory()) {
       return { block: true, reason: "Bash workdir is not a directory" };
     }
-    const outcome = await guard(command, cwd, ctx);
+    const outcome = await guard(command, cwd, ctx, turnSignal);
     if (outcome.block) return { block: true, reason: outcome.reason };
     if (event.input !== input || Object.keys(input).length !== Object.keys(snapshot).length ||
       Object.keys(snapshot).some(key => input[key] !== snapshot[key])) {
       return { block: true, reason: "dcg blocked bash arguments changed during the safety check" };
     }
     if (workdir !== undefined) input.workdir = cwd;
+    if (directory) {
+      // Only a cooperating managed executor consumes this non-serialized check.
+      Object.defineProperty(input, Symbol.for("pi-processes.check-workdir.v1"), {
+        value: async (resolved: string) => {
+          const current = await stat(resolved, { bigint: true });
+          if (resolved !== cwd || current.dev !== directory.dev || current.ino !== directory.ino) {
+            throw new Error("Managed working directory changed after the dcg check");
+          }
+        },
+      });
+    }
 
     // Seal against later mutations. Pi 1.1.0 cannot reconcile an input reference
     // replaced by an earlier handler; see the documented upstream limitation.
@@ -313,7 +332,7 @@ export default function piDcg(
 
   if (config.guardUserBash) {
     pi.on("user_bash", async (event, ctx) => {
-      const outcome = await guard(event.command, event.cwd, ctx);
+      const outcome = await guard(event.command, event.cwd, ctx, ctx.signal);
       if (!outcome.block) return undefined;
       return {
         result: {

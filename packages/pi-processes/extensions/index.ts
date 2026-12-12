@@ -120,9 +120,17 @@ export default function piProcesses(pi: ExtensionAPI): void {
   });
   const scheduleWake = (ctx: ExtensionContext) => {
     if (wakeTimer || !completion.armed) return;
+    const session = lifetime.signal;
     wakeTimer = setTimeout(() => {
       wakeTimer = undefined;
-      if (lifetime.signal.aborted || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+      if (session.aborted || !completion.armed) return;
+      try {
+        if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+      } catch {
+        // SDK dispose can invalidate the context without a session_shutdown event.
+        // Never take a result or start inference on a discarded session.
+        return;
+      }
       const processes = completion.take();
       if (processes.length) {
         const message = draft(processes);
@@ -297,6 +305,8 @@ export default function piProcesses(pi: ExtensionAPI): void {
       const op = operationSignal(signal);
       const task = completion.taskId;
       const cwd = await resolveWorkdir(workdir, ctx.cwd);
+      const checkDirectory = Reflect.get(args, Symbol.for("pi-processes.check-workdir.v1"));
+      if (typeof checkDirectory === "function") await checkDirectory(cwd);
       const wait = mode === "foreground" ? timeout_ms + 1000 : 0;
       let progress: ReturnType<typeof setInterval> | undefined;
       const attachment = waitSignal(ctx, signal);
@@ -312,7 +322,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
             }, 500);
           } });
       } finally { clearInterval(progress); attachment.dispose(); }
-      const armed = mode === "background" && completion.arm(data.session_id, task);
+      const armed = mode === "background" && rt.canArm(data.session_id) && completion.arm(data.session_id, task);
       if (armed) {
         completion.observe(_id, [data.session_id]);
         scheduleWake(ctx);

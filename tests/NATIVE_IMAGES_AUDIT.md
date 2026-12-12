@@ -51,7 +51,7 @@ existing backend transport/parser through mocked Responses SSE.
 | Script model references | Codemode resolves only provider/id against the typed catalog. Forged script base URLs/headers do not reach the native callback. |
 | SDK model objects | Trusted SDK callers can supply model objects with a different base URL. A Codex transport must keep its fixed endpoint and controlled headers rather than trusting that object. This is not a claimed SDK security-boundary bypass. |
 | Generic input | Scripts validate nonempty arrays and block shapes, not the package's 32,000-character/five-image/MIME/base64/byte limits. A 32,001-character prompt and six invalid image blocks reach the probe. |
-| Controls | Extra context keys pass through, but are not documented controls. Codemode does not forward a third options argument. SDK `ImagesOptions.metadata` is available; it is not a portable script API. |
+| Controls | Extra context keys pass through, but are not documented controls. Pi 1.10 codemode accepts `aspectRatio` and `size` in a third options argument and rejects `metadata`. SDK `ImagesOptions.metadata` is not a portable script API. |
 | Edits | Explicit image blocks from `read` and previous native outputs can be passed to another call. Each call is a separate operation. No path/recent-branch selector is inferred. |
 | Native results | Small results retain bytes, operation identity, response ID and reported usage. `image(block)` explicitly displays and saves a temp copy. It creates no package recovery entry. |
 | Undisplayed results | Returning from or failing a script before `image()` leaves a warning but no saved original or `/image-artifacts` entry, including after reload. |

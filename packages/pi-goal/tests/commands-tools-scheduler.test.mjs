@@ -150,6 +150,26 @@ test("/goal replacement requires confirmation for non-terminal goals", async () 
   assert.equal(runtime.getGoal().objective, "first");
 });
 
+test("an open editor cannot restore a goal that was cleared", async () => {
+  const pi = makePi();
+  const ctx = makeCtx();
+  const runtime = makeCommandRuntime();
+  await handleGoalCommand(pi, "first", ctx, runtime);
+  ctx.ui.editor = async () => { runtime.setGoal(null); return "replacement"; };
+  await handleGoalCommand(pi, "edit", ctx, runtime);
+  assert.equal(runtime.getGoal(), null);
+});
+
+test("old continuation does not retain an edited objective", () => {
+  const message = { role: "custom", customType: "pi-goal-context", details: { goalId: "g1" },
+    content: '<objective_json>"previous"</objective_json>' };
+  const goal = { goalId: "g1", objective: "current", status: "active", tokensUsed: 0, timeUsedSeconds: 0 };
+  const [next] = filterGoalContextMessages([message], goal);
+  assert.match(next.content, /"current"/);
+  assert.doesNotMatch(next.content, /"previous"/);
+  assert.match(message.content, /previous/);
+});
+
 test("/goal edit reactivates completed goals", async () => {
   const pi = makePi();
   const ctx = makeCtx();
@@ -240,6 +260,9 @@ test("update_goal rejects mixed verification and terminal tool calls in one turn
   registerGoalTools(pi, runtime);
   await pi.tools.get("create_goal").execute("create", { objective: "ship" }, undefined, undefined, makeCtx());
   const branch = [
+    { type: "message", id: "previous", message: { role: "assistant", content: [
+      { type: "toolCall", id: "finish", name: "update_goal", arguments: { status: "complete" } },
+    ] } },
     { type: "message", id: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [
       { type: "toolCall", id: "verify", name: "bash", arguments: { command: "npm test" } },
       { type: "toolCall", id: "finish", name: "update_goal", arguments: { status: "complete" } },

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Check terminal response bounds before comparison, require HTTP 400 for the unsupported combination retry and omit hidden goal continuation messages from readable fallbacks.
+
+- Leave experimental persistent reasoning requests and deadline histories untouched.
+
 ## [0.2.6] - 2026-11-12
 
 ### Fixed

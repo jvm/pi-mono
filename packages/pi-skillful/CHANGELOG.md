@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Respect Pi CLI `--no-skills` and `-ns` in progressive discovery. Sanitize terminal controls in skill labels and descriptions.
+
 ## [0.5.3] - 2026-11-24
 
 ### Fixed

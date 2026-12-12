@@ -191,6 +191,15 @@ test("tool defaults to GPT-6 Astra while leaving image model selection to Codex"
   assert.doesNotMatch(JSON.stringify([tool.description, tool.promptSnippet, updates, result]), /gpt-image-/);
 });
 
+test("unreadable HTTP errors never trigger another generation", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "imagegen-invalid-response-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    new Response("x".repeat(17000), { status: 503, headers: { "retry-after": "0" } }));
+  await assert.rejects(createTool().execute("call", { prompt: "test", save: "none" }, undefined, undefined, context(cwd)), /503/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("retry loop honors Retry-After and remains bounded", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "imagegen-retry-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -361,6 +370,8 @@ test("default routing model follows the running Pi openai-codex catalog and keep
   assert.deepEqual(await run([]), ["gpt-6-astra", "gpt-6-astra"]);
   assert.deepEqual(await run(() => { throw new Error("registry unavailable"); }), ["gpt-6-astra", "gpt-6-astra"]);
   // Explicit and trusted-config overrides are sent even when the catalog lacks them.
+  assert.deepEqual(await run(catalog(["gpt-6-astra"]), undefined, { model: "gpt-6.3-astra" }),
+    ["gpt-6.3-astra", "gpt-6.3-astra"]);
   assert.deepEqual(await run(catalog(["gpt-7-luna"]), undefined, { model: "gpt-5.5" }), ["gpt-5.5", "gpt-5.5"]);
   await mkdir(join(h.cwd, ".pi", "extensions"), { recursive: true });
   await writeFile(join(h.cwd, ".pi", "extensions", "codex-image-gen.json"), JSON.stringify({ model: "gpt-6-sol" }));

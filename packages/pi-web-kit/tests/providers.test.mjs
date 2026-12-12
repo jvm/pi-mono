@@ -177,6 +177,15 @@ test("TinyFish normalizes incompatible freshness filters before the request", as
   }
 });
 
+test("TinyFish does not merge paths or query values ending in slash", async t => {
+  const urls = ["https://a.test/p", "https://a.test/p/", "https://a.test/?q=p", "https://a.test/?q=p/"];
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    results: urls.map(url => ({ url, text: url })).reverse(),
+  }));
+  const response = await new TinyFishProvider(cfg({ tinyfish: "test-key" })).fetch({ urls });
+  assert.deepEqual(response.results.map(r => r.content), urls);
+});
+
 test("TinyFish fetch uses cache, intent, selector options, and exact per-URL errors", async () => {
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {

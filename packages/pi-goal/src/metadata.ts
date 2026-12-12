@@ -36,7 +36,8 @@ export interface ToolCallContext {
 }
 
 export function findToolCallContext(branchEntries: BranchEntry[], toolCallId: string): ToolCallContext | undefined {
-  for (const entry of branchEntries) {
+  for (let i = branchEntries.length - 1; i >= 0; i--) {
+    const entry = branchEntries[i];
     if (entry?.type !== "message" || entry?.message?.role !== "assistant") continue;
     const content = Array.isArray(entry.message.content) ? entry.message.content : [];
     const toolCalls = content.filter((part: any) => part?.type === "toolCall");
