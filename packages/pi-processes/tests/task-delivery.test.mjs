@@ -75,13 +75,16 @@ test("TUI monitors survive shell exit until automatic results reach model contex
   assert.deepEqual(h.errors, []);
 });
 
-test("disposing a session during a pending idle wake does not access a stale context uncaught", bounded, async t => {
+test("a pending idle wake cannot deliver after session disposal", bounded, async t => {
   const h = await fixture(t, { mode: "off", after: [piProcesses] });
   const result = await h.run("bash", { command: "printf done", mode: "background" });
   assert.equal(result.isError, false);
+  // The job can already have been delivered at the turn boundary. Only a
+  // subsequent idle delivery after disposal is incorrect.
+  const delivered = notices(h).length;
   h.session.dispose();
   await delay(200);
-  assert.equal(notices(h).length, 0);
+  assert.equal(notices(h).length, delivered);
 });
 
 test("background idle resumes once with bounded sanitized output, never a visible bookkeeping message", bounded, async t => {
