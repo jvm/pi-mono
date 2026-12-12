@@ -56,18 +56,17 @@ for (const [mode, Engine] of [["regular", TuiMainScreen], ["fullscreen", TuiAltS
     try {
       await h.run("bash", { command: "printf foreground", mode: "foreground" });
       assert.ok(!widgets.has(WIDGET_KEY), "foreground calls must not flash a background widget");
-      const first = dataOf(await h.run("bash", { command: "sleep 30", mode: "service" }));
+      const service = dataOf(await h.run("bash", { command: "sleep 30", mode: "service", title: "Preview docs" }));
+      assert.equal(updates.length, 0, "running services do not claim a row");
+      const first = dataOf(await h.run("bash", { command: "sleep 30", mode: "background", title: "Integration tests" }));
       const second = dataOf(await h.run("bash", {
-        command: "printf 'unread-output\\n'; read -r answer", tty: true, mode: "service",
+        command: "printf 'unread-output\\n'; read -r answer", tty: true, mode: "background", title: "Type checking",
       }));
       const widget = widgets.get(WIDGET_KEY);
       assert.ok(widget, "the extension must wire runtime events to setWidget");
       const lines = () => widget.render(120).join("\n");
-      assert.match(lines(), /Background processes · 2/);
-      assert.match(lines(), new RegExp(first.session_id.slice(0, 8)));
-      assert.match(lines(), /pipe/);
-      assert.match(lines(), /PTY/);
-      assert.doesNotMatch(lines(), /^unread-output$/m, "process output is not rendered");
+      assert.match(lines(), /^● Integration tests \d+s · Type checking \d+s$/);
+      assert.match(widget.render(40).join("\n"), /^● Integration tests \d+s · \+1$/);
       assert.equal(updates[0].options.placement, "aboveEditor");
       for (const palette of ["dark", "light", "system"]) {
         initTheme(palette, false);
@@ -91,18 +90,20 @@ for (const [mode, Engine] of [["regular", TuiMainScreen], ["fullscreen", TuiAltS
       const polled = dataOf(await h.run("write_stdin", { session_id: second.session_id, yield_time_ms: 0 }));
       assert.match(second.output + polled.output, /unread-output/, "rendering must not consume tool output");
       await h.run("process_kill", { session_id: first.session_id });
-      assert.match(lines(), /Background processes · 1/);
+      assert.match(lines(), /^● Type checking \d+s$/);
       await h.run("process_kill", { session_id: second.session_id });
       assert.ok(!widgets.has(WIDGET_KEY));
+      await h.run("process_kill", { session_id: service.session_id });
+      assert.ok(!widgets.has(WIDGET_KEY), "an intentional stop must not flash an alert");
       assert.equal(widgets.get("neighbor"), neighbor);
       const quiet = redraws;
       await delay(1100);
       assert.equal(redraws, quiet, "the last exit stops the widget clock");
 
-      await h.run("bash", { command: "sleep 0.3", mode: "service" });
+      await h.run("bash", { command: "sleep 0.3", mode: "background" });
       assert.ok(widgets.has(WIDGET_KEY));
       await until(redrawn.subscribe, () => !widgets.has(WIDGET_KEY)); // no polling or extra model turn
-      await h.run("bash", { command: "sleep 30", mode: "service" });
+      await h.run("bash", { command: "sleep 30", mode: "background" });
       await h.session.reload();
       assert.ok(!widgets.has(WIDGET_KEY));
       assert.equal(widgets.get("neighbor"), neighbor);
@@ -115,6 +116,51 @@ for (const [mode, Engine] of [["regular", TuiMainScreen], ["fullscreen", TuiAltS
   });
 }
 
+test("a service failure temporarily borrows the row and restores the current jobs", bounded, async t => {
+  let widget;
+  const updates = changeSignal();
+  const h = await fixture(t, { uiMode: "tui", after: [piProcesses], uiContext: {
+    setWidget(_key, content) {
+      widget?.dispose();
+      widget = content?.({ requestRender: updates.notify });
+      updates.notify();
+    },
+  } });
+  const job = dataOf(await h.run("bash", { command: "sleep 30", mode: "background", title: "Tests" }));
+  const row = () => widget?.render(80).join("\n");
+  await h.run("bash", { command: "printf hidden; exit 9", mode: "service", title: "Preview docs" });
+  await until(updates.subscribe, () => row() === "× Preview docs exited · /processes");
+  assert.equal(widget.render(40).length, 1);
+  await h.run("process_list", {});
+  assert.match(row(), /Preview docs exited/);
+  await until(updates.subscribe, () => /^● Tests \d+s$/.test(row()));
+  await h.run("process_kill", { session_id: job.session_id });
+  assert.equal(widget, undefined);
+  await h.run("bash", { command: "exit 2", mode: "service", title: "Another service" });
+  await until(updates.subscribe, () => !!widget);
+  await h.session.reload();
+  assert.equal(widget, undefined);
+  assert.deepEqual(h.notifications, []);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a pending service alert expires safely after direct SDK disposal", bounded, async t => {
+  const h = await fixture(t, { uiMode: "tui", after: [piProcesses], uiContext: {
+    setWidget(_key, content) { content?.({ requestRender() {} }); },
+  } });
+  const expiry = Promise.withResolvers();
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms !== 5000) return schedule(callback, ms, ...args);
+    expiry.resolve(callback);
+    return schedule(() => {}, 0);
+  });
+  await h.run("bash", { command: "exit 9", mode: "service", title: "Preview docs" });
+  const expire = await expiry.promise;
+  h.session.dispose();
+  assert.doesNotThrow(expire);
+});
+
 test("PTY background remains visible after rejecting input; approval still controls every write", bounded, async t => {
   let widget;
   let approve = false;
@@ -125,11 +171,11 @@ test("PTY background remains visible after rejecting input; approval still contr
     },
   } });
   const job = dataOf(await h.run("bash", {
-    command: "read -r answer; printf 'received:%s' \"$answer\"", tty: true, mode: "service",
+    command: "read -r answer; printf 'received:%s' \"$answer\"", tty: true, mode: "background", title: "Prompt",
   }));
   assert.ok(widget);
   assert.equal((await h.run("write_stdin", { session_id: job.session_id, chars: "rejected\n" })).isError, true);
-  assert.match(widget.render(100).join("\n"), /PTY/);
+  assert.match(widget.render(100).join("\n"), /^● Prompt \d+s$/);
   approve = true;
   const accepted = await h.run("write_stdin", { session_id: job.session_id, chars: "approved\n", yield_time_ms: 1000 });
   assert.equal(accepted.isError, false);
@@ -148,7 +194,8 @@ for (const uiMode of ["print", "json", "rpc"]) {
     const h = await fixture(t, { uiMode, after: [piProcesses], uiContext: {
       setWidget() { calls++; },
     } });
-    const job = dataOf(await h.run("bash", { command: "sleep 30", mode: "service" }));
+    const job = dataOf(await h.run("bash", { command: "sleep 30", mode: "background" }));
+    await h.run("bash", { command: "exit 1", mode: "service" });
     await h.run("process_kill", { session_id: job.session_id });
     await h.session.reload();
     assert.equal(calls, 0);
@@ -195,12 +242,23 @@ test("widget teardown failure does not prevent session-owned process cleanup", a
       widget = content({ requestRender() {} });
     },
   } });
-  const job = dataOf(await h.run("bash", { command: "sleep 30", mode: "service" }));
+  const job = dataOf(await h.run("bash", { command: "sleep 30", mode: "background" }));
   assert.ok(widget);
   await h.session.reload();
   assert.equal((await h.run("write_stdin", { session_id: job.session_id, yield_time_ms: 0 })).isError, true);
   assert.deepEqual(dataOf(await h.run("process_list", {})).processes, []);
   assert.deepEqual(h.errors, []);
+});
+
+test("five jobs use one row and preserve the overflow count when space runs out", t => {
+  const jobs = ["Integration tests", "Type checking", "Build", "Lint", "Unit tests"]
+    .map((command_preview, i) => ({ command_preview, started_at: i ? 8000 : 0 }));
+  const widget = new ProcessWidget(() => jobs, () => {}, () => 12000);
+  t.after(() => widget.dispose());
+  assert.deepEqual(widget.render(80), ["● Integration tests 12s · Type checking 4s · +3"]);
+  assert.deepEqual(widget.render(40), ["● Integration tests 12s · +4"]);
+  assert.match(stripVTControlCharacters(widget.render(21)[0]), /… 12s · \+4$/);
+  assert.deepEqual(widget.render(9), ["5 running"]);
 });
 
 test("command previews escape controls/bidi and fit narrow Unicode terminals", () => {

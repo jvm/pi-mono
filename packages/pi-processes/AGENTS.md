@@ -14,7 +14,8 @@
 - Never count a nested result as provider-visible without explicit acknowledgment. Expose execution modes, not host delivery mechanics.
 - Bound private temporary logs, completion tails, aggregate result batches, and every visible preview. Readers and UI must not consume each other's output. Never accept caller-supplied log paths.
 - Model completion messages are hidden in the visible conversation. Use renderers, lifecycle-driven status and `/processes` for human feedback; do not attach command/input arguments to completion context.
-- Keep the widget terminal-only, detached-process-only, and output-free. Drive membership from lifecycle events, not model/tool polling; stop its clock and clear only its own slot on teardown.
+- Keep the widget terminal-only and output-free: one temporary row for background jobs or a five-second service failure alert. Never claim footer space. Drive membership from lifecycle events, not model/tool polling; stop its clock and clear only its own slot on teardown.
+- Use the public self-rendered tool shell for command outcomes. Only expanded failure cards read bounded, non-consuming tails. Never change tool success, stored results or delivery to style a card.
 - Keep human attention separate from output inspection and model completion acknowledgment. Evict unacknowledged detached failures last, but never let pending attention block admission; intentional stops are not failures.
 - The live manager uses local, bounded reads. UI retention pins must not delay model delivery. Confirm stop/removal, delete only completed unpinned owned output, and release subscriptions/timers/pins on close.
 - This is local execution, not a sandbox. DCG startup coverage belongs in `pi-dcg`; never claim DCG validates incremental stdin.

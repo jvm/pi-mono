@@ -1,7 +1,7 @@
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { ProcessPanel } from "./process-panel.js";
-import { displayText, statusText } from "./render.js";
+import { displayText, failed, jobHeading, statusText } from "./render.js";
 import type { ProcessRuntime, ProcessView } from "./runtime.js";
 
 type Confirmation = { kind: "stop" | "remove"; ids: string[]; prompt: string };
@@ -30,6 +30,7 @@ export class ProcessManager implements Component {
     private readonly rows: () => number,
     private readonly keys?: Pick<KeybindingsManager, "matches">,
     private readonly theme?: Pick<Theme, "fg">,
+    private readonly deliveryPending: (id: string) => boolean = () => false,
   ) {
     this.refresh();
     this.unsubscribe = runtime.subscribe(() => this.schedule());
@@ -39,7 +40,7 @@ export class ProcessManager implements Component {
 
   invalidate(): void {}
 
-  private schedule(): void {
+  schedule(): void {
     if (this.disposed || this.refreshTimer) return;
     // Coalesce arbitrary output chunk rates into at most ten UI reads per second.
     this.refreshTimer = setTimeout(() => {
@@ -84,7 +85,7 @@ export class ProcessManager implements Component {
         "Enter: view output; Esc: output → list → close",
         "f: toggle live output follow; scrolling pauses follow",
         "←/→: pan output; n/p: next/previous log segment",
-        "t: latest output snapshot; r: refresh current segment",
+        "Home: start of log; t: latest snapshot; r: refresh",
         "a: acknowledge this failure; A: acknowledge all failures",
         "s: stop running process (confirm); retain its output",
         "d: remove completed record and output (confirm)",
@@ -105,8 +106,13 @@ export class ProcessManager implements Component {
       for (const job of this.jobs.slice(start, start + height)) {
         const marker = job.attention === "needs_attention" ? "!" : job.status === "running" ? "●" : job.stopped ? "■" : job.exit_code === 0 ? "✓" : "·";
         const seconds = Math.max(0, Math.floor(((job.finished_at ?? Date.now()) - job.started_at) / 1000));
-        const line = `${job.session_id === this.selected ? "> " : "  "}${marker} ${job.title} · ${job.mode ?? "process"} · ${statusText({ ...job, output: "", dropped_bytes: 0, unread_bytes: 0 })} · ${seconds}s · ${job.session_id.slice(0, 8)}`
-          + (job.attention === "acknowledged" ? " · acknowledged" : "");
+        const details = [
+          ...(this.deliveryPending(job.session_id) ? ["auto-result pending"] : []),
+          `${seconds}s`, job.mode ?? "process", job.session_id.slice(0, 8),
+          ...(job.attention === "acknowledged" ? ["reviewed"] : []),
+        ];
+        const heading = jobHeading(job.title, statusText(job), width - 4, details);
+        const line = `${job.session_id === this.selected ? "> " : "  "}${marker} ${heading}`;
         const safe = displayText(line);
         lines.push(this.theme ? this.theme.fg(job.session_id === this.selected ? "accent"
           : job.attention === "needs_attention" ? "warning" : "text", safe) : safe);
@@ -115,15 +121,15 @@ export class ProcessManager implements Component {
       else if (this.jobs.length > height) lines.push(`Showing ${start + 1}–${Math.min(start + height, this.jobs.length)} of ${this.jobs.length}`);
     }
     if (!this.help) {
-      lines.push(this.confirmation ? "y confirm · Esc cancel · " + this.confirmation.prompt
-        : this.busy ? "Stopping process…" : this.message || "Viewing output does not acknowledge failures.");
+      const notice = this.confirmation ? "y confirm · Esc cancel · " + this.confirmation.prompt
+        : this.busy ? "Stopping process…" : this.message;
+      if (notice) lines.push(notice);
       const job = this.current();
       lines.push([
-        "? help",
-        this.output ? "Esc list" : "↑↓ select · Enter output · Esc close",
-        ...(job?.attention === "needs_attention" ? ["a acknowledge"] : []),
+        ...(job?.attention === "needs_attention" ? ["a mark reviewed"] : []),
         ...(job?.status === "running" ? ["s stop"] : job ? ["d remove"] : []),
-        "A acknowledge all · D clear completed",
+        this.output ? "Esc list" : "↑↓ select · Enter output · Esc close",
+        "? help",
       ].join(" · "));
     }
     return lines.slice(0, Math.max(1, this.rows())).map(line => truncateToWidth(line, width));
@@ -131,6 +137,7 @@ export class ProcessManager implements Component {
 
   handleInput(input: string): void {
     if (this.disposed) return;
+    this.message = "";
     this.refresh();
     if (this.help) {
       if (this.match(input, "cancel") || input === "?") this.help = false;
@@ -174,8 +181,10 @@ export class ProcessManager implements Component {
       try {
         this.release = this.runtime.retain(this.selected);
         const id = this.selected;
-        this.output = new ProcessPanel((cursor, tail) => this.runtime.output(id, cursor, 64_000, tail),
-          () => this.leaveOutput(), this.redraw, () => this.rows() - 3);
+        const job = this.current()!;
+        this.output = new ProcessPanel((cursor, tail) => ({ ...this.runtime.output(id, cursor, 64_000, tail), title: job.title }),
+          () => this.leaveOutput(), this.redraw, () => this.rows() - 3,
+          job.status === "running" ? "follow" : failed(job) ? "tail" : "start");
       } catch {
         this.leaveOutput();
         this.message = "Output could not be opened.";

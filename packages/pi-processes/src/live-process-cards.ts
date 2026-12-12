@@ -1,4 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { failed } from "./render.js";
 import type { ProcessResult, ProcessRuntime } from "./runtime.js";
 
 type Status = Pick<ProcessResult, "status" | "exit_code" | "signal" | "timed_out" | "stopped">;
@@ -18,7 +19,7 @@ function statusOf(result: Status): Status {
   };
 }
 
-/** Live launch headings only. Never read output, pin records, or mutate tool results. */
+/** Live status snapshots never read output, pin records, or mutate tool results. */
 export class LiveProcessCards {
   private runtime?: ProcessRuntime;
   private unsubscribe?: () => void;
@@ -31,6 +32,23 @@ export class LiveProcessCards {
     this.dispose();
     this.runtime = runtime;
     this.unsubscribe = runtime.subscribe(() => this.refresh());
+  }
+
+  /** Resolve names only from the active TUI session, not arbitrary input arguments. */
+  target(id: string): string | undefined {
+    const jobs = this.runtime?.list() ?? [];
+    const title = jobs.find(job => job.session_id === id)?.title;
+    return title && jobs.some(job => job.session_id !== id && job.title === title)
+      ? `${title} · ${id.slice(0, 8)}` : title;
+  }
+
+  preview(job: ProcessResult, expanded: boolean): { seconds?: number; tail?: ProcessResult } {
+    const view = this.runtime?.views().find(p => p.session_id === job.session_id);
+    if (!view || view.finished_at === undefined) return {};
+    return {
+      seconds: Math.max(0, Math.floor((view.finished_at - view.started_at) / 1000)),
+      tail: expanded && failed(job) ? this.runtime?.output(job.session_id, 0, 4096, true) : undefined,
+    };
   }
 
   result(result: AgentToolResult<unknown>, context?: CardContext): AgentToolResult<unknown> {

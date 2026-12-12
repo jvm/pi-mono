@@ -1,11 +1,12 @@
-import { createBashToolDefinition, SettingsManager, type BashToolDetails, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, SettingsManager, type BashToolDetails, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type SessionBoundaryDraft, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
 import { ProcessRuntime, resolveWorkdir, type ProcessResult } from "../src/runtime.js";
 import { ConfirmationQueue } from "../src/confirmation-queue.js";
 import { ProcessDisplay } from "../src/process-widget.js";
 import { CompletionCoordinator } from "../src/completion.js";
-import { clean, renderCall, renderResult } from "../src/render.js";
+import { clean, frame, launchCard, renderCall, renderResult } from "../src/render.js";
+import { commandPreview } from "../src/display-text.js";
 import { ProcessManager } from "../src/process-manager.js";
 import { LiveProcessCards } from "../src/live-process-cards.js";
 
@@ -89,7 +90,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
   let display: ProcessDisplay | undefined;
   let panel: ProcessManager | undefined;
   let lifetime = new AbortController();
-  const completion = new CompletionCoordinator(() => display?.sync());
+  const completion = new CompletionCoordinator(() => panel?.schedule());
   const cards = new LiveProcessCards();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   let lastUserEntry: string | undefined;
@@ -222,9 +223,11 @@ export default function piProcesses(pi: ExtensionAPI): void {
         scheduleWake(ctx);
         return;
       }
-    }, undefined, () => display?.sync(), () => inputVersion, ctx.mode === "tui");
-    display = new ProcessDisplay(ctx, runtime, () => completion.armed);
-    if (ctx.mode === "tui") cards.attach(runtime);
+    }, undefined, exited => display?.sync(exited), () => inputVersion, ctx.mode === "tui");
+    if (ctx.mode === "tui") {
+      display = new ProcessDisplay(ctx, runtime);
+      cards.attach(runtime);
+    }
     process.on("exit", onExit);
   });
   pi.on("session_shutdown", async () => {
@@ -273,13 +276,27 @@ export default function piProcesses(pi: ExtensionAPI): void {
     executionMode: "parallel",
     parameters: bashParameters,
     outputSchema: Type.Union([builtin.outputSchema!, ResultSchema]),
-    renderCall,
+    renderShell: "self",
+    renderCall(args, theme, context) {
+      // The result slot owns the entire managed card once the first result arrives.
+      context.state.hasLaunch = false;
+      const call = frame(renderCall(args, theme), theme, context.outputPad,
+        context.isError ? "toolErrorBg" : context.isPartial ? "toolPendingBg" : "toolSuccessBg");
+      return { invalidate: () => call.invalidate(), render: width => context.state.hasLaunch ? [] : call.render(width) };
+    },
     renderResult(output, options, theme, context) {
       const data = output.structuredContent ?? output.details;
       if (data && typeof data === "object" && "session_id" in data) {
-        return renderResult(cards.result(output, context), options, theme);
+        const job = cards.result(output, context).details as ProcessResult;
+        const { tail, seconds } = cards.preview(job, options.expanded);
+        const args = context.args;
+        const title = commandPreview(args.title ?? args.command ?? "Bash");
+        context.state.hasLaunch = true;
+        return launchCard(job, title, options.expanded, theme, context.outputPad, tail, seconds);
       }
-      return builtin.renderResult!({ ...output, details: output.details as BashToolDetails | undefined }, options, theme, context);
+      const result = builtin.renderResult!({ ...output, details: output.details as BashToolDetails | undefined }, options, theme, context);
+      return frame(result, theme, context.outputPad,
+        context.isError ? "toolErrorBg" : options.isPartial ? "toolPendingBg" : "toolSuccessBg");
     },
     async execute(_id, args, signal, _update, ctx) {
       // Snapshot before any await; hook-approved arguments cannot change during execution.
@@ -340,6 +357,22 @@ export default function piProcesses(pi: ExtensionAPI): void {
     },
   });
 
+  function processTool(action?: string): Pick<ToolDefinition, "renderShell" | "renderCall" | "renderResult"> {
+    return {
+      renderShell: "self",
+      renderCall(input, theme, context) {
+        const { session_id: id } = input as { session_id?: string };
+        const target = id ? cards.target(id) : undefined;
+        return frame(renderCall(input as object, theme, action, target), theme, context.outputPad,
+          context.isError ? "toolErrorBg" : "toolPendingBg");
+      },
+      renderResult(output, options, theme, context) {
+        const body = renderResult(output, options, theme);
+        return frame(body, theme, context.outputPad, context.isError ? "toolErrorBg" : "toolPendingBg");
+      },
+    };
+  }
+
   pi.registerTool({
     name: "write_stdin", label: "Send process input", namespace: PROCESS_NAMESPACE,
     description: "Send approved text to a PTY process. Each non-empty write requires approval. Empty chars remain a legacy consuming poll; prefer process_output or one process_wait instead of repeated polls.",
@@ -351,7 +384,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
       yield_time_ms: Yield, max_output_tokens: Budget,
     }, { additionalProperties: false }),
     outputSchema: ResultSchema,
-    renderCall, renderResult,
+    ...processTool(),
     async execute(_id, args, signal, _update, ctx) {
       const { session_id, chars = "", yield_time_ms, max_output_tokens } = args;
       const rt = current();
@@ -391,7 +424,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
       max_output_tokens: Budget,
       acknowledge: Type.Optional(Type.Boolean({ description: "Explicitly consume automatic completion when handling a final result inside codemode. Status listing alone does not consume it." })),
     }, { additionalProperties: false }),
-    outputSchema: ResultSchema, renderCall, renderResult,
+    outputSchema: ResultSchema, ...processTool("Read process output"),
     async execute(id, { session_id, cursor = 0, max_output_tokens, acknowledge = false, tail = false }) {
       if (tail && cursor !== 0) throw new Error("Tail output cannot use a log cursor");
       completion.observe(id, [session_id]);
@@ -416,7 +449,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
       wait_status: Type.Union([Type.Literal("completed"), Type.Literal("deadline"), Type.Literal("interrupted_by_input")]),
       acknowledged: Type.Optional(Type.Boolean()),
     }),
-    renderCall, renderResult,
+    ...processTool("Wait for processes"),
     async execute(id, { session_ids, until = "all", timeout_ms = 1_800_000, max_output_tokens, acknowledge = false }, signal, _update, ctx) {
       const rt = current();
       completion.observe(id, session_ids);
@@ -442,7 +475,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
     executionMode: "parallel",
     parameters: Type.Object({ session_id: SessionId }, { additionalProperties: false }),
     outputSchema: ResultSchema,
-    renderCall, renderResult,
+    ...processTool("Stop process"),
     async execute(_id, { session_id }) {
       const rt = current();
       completion.acknowledge([session_id]);
@@ -460,7 +493,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
     executionMode: "parallel",
     parameters: Type.Object({}, { additionalProperties: false }),
     outputSchema: Type.Object({ processes: Type.Array(Type.Omit(ResultSchema, ["output", "dropped_bytes", "unread_bytes"])) }),
-    renderCall, renderResult,
+    ...processTool("List processes"),
     async execute() {
       const data = { processes: current().list() };
       return { content: [{ type: "text", text: JSON.stringify(data) }], details: data, structuredContent: data };
@@ -476,7 +509,8 @@ export default function piProcesses(pi: ExtensionAPI): void {
       try {
         await ctx.ui.custom((tui, theme, keys, done) => {
           opened = new ProcessManager(rt, ids => completion.acknowledge(ids),
-            () => done(undefined), () => tui.requestRender(), () => tui.terminal.rows, keys, theme);
+            () => done(undefined), () => tui.requestRender(), () => tui.terminal.rows, keys, theme,
+            id => completion.isArmed(id));
           panel = opened;
           return opened;
         });

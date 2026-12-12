@@ -101,7 +101,7 @@ export class ProcessRuntime {
   constructor(
     private readonly completed: (result: ProcessResult, notify: boolean, mode?: CompletionMode) => void = () => {},
     private readonly limits = { active: 8, retained: 32, outputBytes: 1024 * 1024, killGraceMs: 500 },
-    private readonly changed: () => void = () => {},
+    private readonly changed: (exited?: ProcessView) => void = () => {},
     private readonly version: () => number = () => 0,
     private readonly humanAttention = true,
   ) {}
@@ -156,7 +156,7 @@ export class ProcessRuntime {
           this.updateAttention(job);
           clearTimeout(job.timer);
           for (const listener of job.listeners) listener();
-          this.stateChanged();
+          this.stateChanged(job);
           this.maybeNotify(job);
         },
       });
@@ -339,11 +339,15 @@ export class ProcessRuntime {
 
   views(): ProcessView[] {
     if (this.closed) return [];
-    return [...this.jobs.values()].map(job => ({
+    return [...this.jobs.values()].map(job => this.view(job));
+  }
+
+  private view(job: Job): ProcessView {
+    return {
       ...this.metadata(job), title: job.title ?? job.commandPreview,
       tty: job.tty, started_at: job.startedAt, detached: job.detached, attention: job.attention,
       ...(job.finishedAt === undefined ? {} : { finished_at: job.finishedAt }),
-    }));
+    };
   }
 
   list(): Omit<ProcessResult, "output" | "dropped_bytes" | "unread_bytes">[] {
@@ -397,8 +401,9 @@ export class ProcessRuntime {
     };
   }
 
-  private stateChanged(): void {
-    try { this.changed(); } catch { /* display failures never alter process execution */ }
+  private stateChanged(exited?: Job): void {
+    try { this.changed(exited && !this.closed ? this.view(exited) : undefined); }
+    catch { /* display failures never alter process execution */ }
     this.emit();
   }
 
@@ -473,7 +478,7 @@ export class ProcessRuntime {
         job.signal = "SIGKILL";
         this.updateAttention(job);
         for (const listener of job.listeners) listener();
-        this.stateChanged();
+        this.stateChanged(job);
         this.maybeNotify(job);
       }
     })().finally(() => { job.stopping = undefined; });

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+### Changed
+
+- Replace the multi-line widget and footer counters with one temporary row for finite background work. Running services stay in `/processes`; a service failure borrows the row for five seconds.
+- Show the command outcome on the original launch card. Expand a failed card to see the last four lines of retained output. Listing, reading and stopping processes now have distinct labels.
+- Open failed logs at the end and follow running output until you scroll. Press Home to return to the start. Check pending automatic delivery in `/processes` instead of the footer.
+
 ## [0.4.4] - 2026-12-12
 
 - Ignore pending completion timers after Pi disposes the session.

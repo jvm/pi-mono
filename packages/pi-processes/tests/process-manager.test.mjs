@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { visibleWidth, TuiMainScreen, TuiAltScreen } from "@earendil-works/pi-tui";
 import { ProcessRuntime } from "../src/runtime.ts";
@@ -38,6 +40,10 @@ test("viewing/acknowledging running output cannot suppress a later failure", bou
   const h = setup(t);
   const job = await spawn(h.rt, "sleep 0.2; printf failure-output; exit 7", "service");
   h.manager.handleInput("\r");
+  assert.match(h.text(), /Following/);
+  h.manager.handleInput("\x1b[A");
+  assert.match(h.text(), /Paused/);
+  h.manager.handleInput("f");
   h.manager.handleInput("a");
   h.manager.handleInput("A");
   await lifecycle(h.rt, () => h.rt.views()[0]?.attention === "needs_attention");
@@ -210,7 +216,7 @@ test("service and background failures during the startup read are evicted last",
   assert.ok(has(service) && has(background) && !has(success));
   h.manager.handleInput("r");
   assert.match(h.text(), /2 need attention/);
-  assert.match(h.text(), /! printf service-startup-error; exit 3 · service · exit 3/);
+  assert.match(h.text(), /! printf service-startup-error; exit 3 · failed \(exit 3\).*service/);
   assert.equal(h.rt.output(service, 0, 1024).output, "service-startup-error");
   // When only failures remain, the oldest one still makes room for new work.
   await spawn(h.rt, "printf three");
@@ -308,10 +314,14 @@ for (const key of ["t", "f"]) {
 
 test("live screen coalesces output updates, honors selection keys, bounds rows and releases timers", bounded, async t => {
   const h = setup(t);
-  const job = await spawn(h.rt, "printf first; sleep 0.2; printf latest", "service");
+  const cwd = await mkdtemp(join(tmpdir(), "pi-processes-follow-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const job = await h.rt.start("printf first; while ! test -f go; do sleep 0.02; done; printf latest",
+    cwd, false, 15_000, false, 0, 1024, undefined, undefined, { mode: "service", title: "Preview docs" });
   h.manager.handleInput("\r");
-  h.manager.handleInput("f");
-  await h.redrawn(() => h.text().includes("latest"));
+  assert.match(h.text(), /Following/);
+  await writeFile(join(cwd, "go"), "");
+  await h.redrawn(() => h.text().includes("\nfirstlatest\n") && h.text().includes("End of log"));
   assert.ok(h.redraws() > 0);
   for (const width of [1, 4, 20, 80]) {
     assert.ok(h.manager.render(width).length <= 20);
@@ -358,7 +368,7 @@ test("custom selection keybindings work in the list, output, and help", async t 
   manager.handleInput("j");
   assert.match(manager.render(100).join("\n"), /> ✓ First/);
   manager.handleInput("v");
-  assert.match(manager.render(100).join("\n"), /Follow: off/);
+  assert.match(manager.render(100).join("\n"), /End of log/);
   manager.handleInput("q");
   assert.equal(closed, false);
   manager.handleInput("?");

@@ -47,27 +47,33 @@ async function scripted(t, steps, extra = {}) {
 const command = (command, mode = "background", extra = {}) => [{ name: "bash", args: { command, mode, ...extra } }];
 const lastJob = h => dataOf(h.session.messages.findLast(m => m.role === "toolResult" && m.toolName === "bash")).session_id;
 
-test("TUI monitors survive shell exit until automatic results reach model context", bounded, async t => {
-  let status;
-  const statusChanged = changes();
-  const statusIs = expected => until(statusChanged.subscribe, () => status === expected);
+test("the row clears before pending results reach model context, without touching the footer", bounded, async t => {
+  let widget;
+  const updates = changes();
+  const statuses = [];
+  const row = () => widget?.render(100).join("\n") ?? "";
   const h = await scripted(t, [[
-    ...command("while ! test -f first; do sleep 0.02; done; printf first-result"),
-    ...command("while ! test -f second; do sleep 0.02; done; printf second-result; exit 7"),
+    ...command("while ! test -f first; do sleep 0.02; done; printf first-result", "background", { title: "First" }),
+    ...command("while ! test -f second; do sleep 0.02; done; printf second-result; exit 7", "background", { title: "Second" }),
     ...command("while ! test -f release; do sleep 0.02; done", "foreground"),
   ]], { uiMode: "tui", uiContext: {
-    setStatus(key, value) { if (key === "pi-processes-results") { status = value; statusChanged.notify(); } },
+    setStatus(key) { if (key === "pi-processes-results") statuses.push(key); },
+    setWidget(_key, content) {
+      widget?.dispose();
+      widget = content?.({ requestRender: updates.notify });
+      updates.notify();
+    },
   } });
   const run = h.session.prompt("Run two validations and independent work.");
-  await statusIs("2 shells · 2 monitors · /processes");
+  await until(updates.subscribe, () => row().includes("First") && row().includes("Second"));
   await writeFile(join(h.ctx.cwd, "first"), "");
-  await statusIs("1 shell · 2 monitors · /processes");
+  await until(updates.subscribe, () => /^● Second \d+s$/.test(row()));
   await writeFile(join(h.ctx.cwd, "second"), "");
-  await statusIs("2 monitors · /processes");
+  await until(updates.subscribe, () => !widget);
   assert.equal(notices(h).length, 0, "results wait for the safe continuation");
   await writeFile(join(h.ctx.cwd, "release"), "");
   await run;
-  assert.equal(status, undefined, "projected results clear the last monitors without manual action");
+  assert.deepEqual(statuses, []);
   assert.equal(notices(h).length, 1);
   assert.equal(notices(h)[0].details.processes.length, 2);
   assert.match(JSON.stringify(h.requests.at(-1).input), /first-result/);
@@ -122,9 +128,7 @@ test("background idle resumes once with bounded sanitized output, never a visibl
   assert.doesNotMatch(JSON.stringify(message.details), /\\u001b|\\u0007|sleep/);
   assert.match(JSON.stringify(h.requests.at(-1).input), /final-result/);
   assert.equal(h.checks.length, 1);
-  assert.ok(statuses.includes("1 shell · 1 monitor · /processes"));
-  assert.ok(statuses.includes("1 monitor · /processes"));
-  assert.equal(statuses.at(-1), undefined);
+  assert.deepEqual(statuses, []);
   assert.deepEqual(h.errors, []);
 });
 
@@ -196,28 +200,33 @@ test("one direct dependency wait consumes completion without a duplicate push", 
   const waited = dataOf(h.session.messages.findLast(m => m.role === "toolResult"));
   assert.equal(waited.wait_status, "completed");
   assert.equal(waited.processes[0].output, "awaited-result");
-  assert.ok(statuses.includes("1 shell · 1 monitor · /processes"));
-  assert.equal(statuses.at(-1), undefined);
+  assert.deepEqual(statuses, []);
   assert.deepEqual(h.errors, []);
 });
 
 test("new user task disarms old auto-resume but retains output", async t => {
-  let status;
+  let widget;
+  const updates = changes();
   const h = await scripted(t, [command("while ! test -f finish; do sleep 0.02; done; printf old-result")],
     { uiMode: "tui", uiContext: {
-      setStatus(key, value) { if (key === "pi-processes-results") status = value; },
+      setWidget(_key, content) {
+        widget?.dispose();
+        widget = content?.({ requestRender: updates.notify });
+        updates.notify();
+      },
     } });
   await h.session.prompt("Old task.");
-  assert.equal(status, "1 shell · 1 monitor · /processes");
+  assert.ok(widget);
   const id = lastJob(h);
   await h.session.prompt("Different task.");
-  assert.equal(status, "1 shell · /processes", "disarming delivery does not stop the shell");
+  assert.ok(widget, "disarming delivery does not stop the shell");
   const before = h.requests.length;
   await writeFile(join(h.ctx.cwd, "finish"), "");
+  await until(updates.subscribe, () => !widget);
   await delay(300);
   assert.equal(h.requests.length, before);
   assert.equal(notices(h).length, 0);
-  assert.equal(status, undefined);
+  assert.equal(widget, undefined);
   // A non-consuming output read is still available through the real tool path.
   const tool = h.api.getAllTools().find(t => t.name === "process_output");
   assert.ok(tool);
@@ -332,8 +341,7 @@ for (const acknowledge of [false, true]) {
     await h.script(code);
     await delay(200);
     assert.equal(notices(h).length, acknowledge ? 0 : 1);
-    assert.ok(statuses.includes("1 shell · 1 monitor · /processes"));
-    assert.equal(statuses.at(-1), undefined);
+    assert.deepEqual(statuses, []);
     assert.deepEqual(h.errors, []);
   });
 }
