@@ -120,9 +120,17 @@ export default function piProcesses(pi: ExtensionAPI): void {
   });
   const scheduleWake = (ctx: ExtensionContext) => {
     if (wakeTimer || !completion.armed) return;
+    const session = lifetime.signal;
     wakeTimer = setTimeout(() => {
       wakeTimer = undefined;
-      if (lifetime.signal.aborted || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+      if (session.aborted || !completion.armed) return;
+      try {
+        if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+      } catch {
+        // SDK dispose can invalidate the context without a session_shutdown event.
+        // Never take a result or start inference on a discarded session.
+        return;
+      }
       const processes = completion.take();
       if (processes.length) {
         const message = draft(processes);

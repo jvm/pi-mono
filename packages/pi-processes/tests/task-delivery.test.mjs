@@ -75,6 +75,15 @@ test("TUI monitors survive shell exit until automatic results reach model contex
   assert.deepEqual(h.errors, []);
 });
 
+test("disposing a session during a pending idle wake does not access a stale context uncaught", bounded, async t => {
+  const h = await fixture(t, { mode: "off", after: [piProcesses] });
+  const result = await h.run("bash", { command: "printf done", mode: "background" });
+  assert.equal(result.isError, false);
+  h.session.dispose();
+  await delay(200);
+  assert.equal(notices(h).length, 0);
+});
+
 test("background idle resumes once with bounded sanitized output, never a visible bookkeeping message", bounded, async t => {
   const statuses = [];
   const h = await scripted(t, [command("sleep 0.25; printf '\\033[31mfinal-result\\033[0m\\007'; exit 7")],

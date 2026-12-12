@@ -76,7 +76,9 @@ export async function snapshot(cwd: string, path: string, signal: AbortSignal) {
       const [n, d] = video.avg_frame_rate.split("/").map(Number);
       if (!(n / d > 0 && n / d <= 240 && video.width > 0 && video.height > 0 &&
         video.width * video.height <= 4096 * 2160)) throw new Error("Unsupported video");
-      Object.assign(metadata, { width: video.width, height: video.height, source_fps: n / d });
+      metadata.width = video.width;
+      metadata.height = video.height;
+      metadata.source_fps = n / d;
     }
     async function extract(start: number, output: string[], limit: number, mime: string) {
       const data = await decode("ffmpeg", [
