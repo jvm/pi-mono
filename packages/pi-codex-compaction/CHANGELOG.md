@@ -6,9 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Added
 
-- Enable automatic in-stream compaction on Pi's official `openai-codex` route, including WebSocket and SSE, without switching providers or restoring RemoteCompactionV2. Existing `openai` checkpoints remain compatible. Switching routes uses the readable fallback, even for the same model.
+- Enable automatic in-stream compaction by default on Pi's official `openai-codex` route over WebSocket and SSE. No provider switch or separate summary request is needed.
+- Keep existing `openai` checkpoints compatible. Switching between `openai` and `openai-codex` uses the readable fallback instead of sending encrypted checkpoints across providers, even for the same model.
 
 ## [0.2.7] - 2026-12-12
 
