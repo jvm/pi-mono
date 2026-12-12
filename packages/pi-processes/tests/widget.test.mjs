@@ -144,6 +144,23 @@ test("a service failure temporarily borrows the row and restores the current job
   assert.deepEqual(h.errors, []);
 });
 
+test("a pending service alert expires safely after direct SDK disposal", bounded, async t => {
+  const h = await fixture(t, { uiMode: "tui", after: [piProcesses], uiContext: {
+    setWidget(_key, content) { content?.({ requestRender() {} }); },
+  } });
+  const expiry = Promise.withResolvers();
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms !== 5000) return schedule(callback, ms, ...args);
+    expiry.resolve(callback);
+    return schedule(() => {}, 0);
+  });
+  await h.run("bash", { command: "exit 9", mode: "service", title: "Preview docs" });
+  const expire = await expiry.promise;
+  h.session.dispose();
+  assert.doesNotThrow(expire);
+});
+
 test("PTY background remains visible after rejecting input; approval still controls every write", bounded, async t => {
   let widget;
   let approve = false;

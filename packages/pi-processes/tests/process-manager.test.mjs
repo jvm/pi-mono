@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { visibleWidth, TuiMainScreen, TuiAltScreen } from "@earendil-works/pi-tui";
 import { ProcessRuntime } from "../src/runtime.ts";
@@ -312,10 +314,14 @@ for (const key of ["t", "f"]) {
 
 test("live screen coalesces output updates, honors selection keys, bounds rows and releases timers", bounded, async t => {
   const h = setup(t);
-  const job = await spawn(h.rt, "printf first; sleep 0.2; printf latest", "service");
+  const cwd = await mkdtemp(join(tmpdir(), "pi-processes-follow-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const job = await h.rt.start("printf first; while ! test -f go; do sleep 0.02; done; printf latest",
+    cwd, false, 15_000, false, 0, 1024, undefined, undefined, { mode: "service", title: "Preview docs" });
   h.manager.handleInput("\r");
-  h.manager.handleInput("f");
-  await h.redrawn(() => h.text().includes("latest"));
+  assert.match(h.text(), /Following/);
+  await writeFile(join(cwd, "go"), "");
+  await h.redrawn(() => h.text().includes("\nfirstlatest\n") && h.text().includes("End of log"));
   assert.ok(h.redraws() > 0);
   for (const width of [1, 4, 20, 80]) {
     assert.ok(h.manager.render(width).length <= 20);

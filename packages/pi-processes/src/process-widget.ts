@@ -70,7 +70,14 @@ export class ProcessDisplay {
   }
 
   sync(exited?: ProcessView): void {
-    if (this.disposed || this.ctx.mode !== "tui") return;
+    if (this.disposed) return;
+    try {
+      if (this.ctx.mode !== "tui") return;
+    } catch {
+      // SDK disposal can invalidate the context without a session_shutdown event.
+      this.dispose();
+      return;
+    }
     // Only the exit event starts the clock, never a later read or acknowledgment.
     if (exited?.mode === "service" && exited.attention === "needs_attention") {
       this.alert = exited.title;
