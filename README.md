@@ -22,7 +22,7 @@ Each package installs independently. Pick the capability you need, then follow i
 | Use supported provider fast modes on demand | [pi-fast](./packages/pi-fast) | Session-local Fast toggles for provider/model pairs that advertise faster processing. |
 | Watch the active subscription's limits | [pi-subs-usage](./packages/pi-subs-usage) | Provider-aware quota bars, reset times, and credit usage using Pi's credentials. |
 | Give grammar-capable Codex models their native patch tool | [pi-codex-tools](./packages/pi-codex-tools) | Raw `apply_patch` grammar tooling with Pi-style filesystem access and model-aware activation. |
-| Keep long OpenAI sessions flowing | [pi-codex-compaction](./packages/pi-codex-compaction) | Default-on server compaction with cache-preserving inline tool updates on public OpenAI Responses. |
+| Keep long OpenAI sessions flowing | [pi-codex-compaction](./packages/pi-codex-compaction) | Automatic server-side compaction on `openai` and `openai-codex` without a separate summary request. |
 | Keep Codex effort updates on older hosts | [pi-openai-reasoning](./packages/pi-openai-reasoning) | Compatibility adapter. Pi 1.6 and later handle effort updates natively; no extension is needed. |
 
 ### Research and create

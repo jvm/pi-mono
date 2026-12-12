@@ -196,7 +196,7 @@ test("resume, fork and branch traversal use only surviving Pi entries", async (t
 });
 
 for (const factories of [[reasoning, compaction, fast, tools], [tools, fast, compaction, reasoning]]) {
-  test(`public-only compaction leaves legacy inference and standard summaries intact (${factories[0].name} first)`, async (t) => {
+  test(`Codex automatic compaction preserves effort, grammar, Fast and manual summaries (${factories[0].name} first)`, async (t) => {
     const requests = [];
     t.mock.method(globalThis, "fetch", async (_url, init) => {
       const next = requestBody(init); requests.push(next);
@@ -210,13 +210,23 @@ for (const factories of [[reasoning, compaction, fast, tools], [tools, fast, com
       await h.session.prompt("second");
       h.session.setThinkingLevel("max");
       const before = structuredClone(h.sessionManager.getBranch().filter((e) => e.customType === STATE_TYPE));
-      assert.equal(requests.at(-1).service_tier, "priority");
-      assert.equal(requests.at(-1).tools.find((t) => t.name === "apply_patch").type, "custom");
+      assert.equal(requests.length, 2);
+      for (const request of requests) {
+        assert.equal(request.context_management?.[0]?.type, "compaction");
+        assert.deepEqual(updates(request), []);
+        assert.equal(request.service_tier, "priority");
+        const declarations = request.tools.flatMap(tool => tool.type === "namespace" ? tool.tools : [tool]);
+        assert.equal(declarations.find(t => t.name === "apply_patch")?.type, "custom");
+      }
+      assert.equal(requests[1].reasoning.effort, "high");
       const result = await h.session.compact();
-      assert.notEqual(result.details?.kind, "pi-codex-compaction");
-      assert.equal(requests.some((r) => r.context_management || r.input.some((i) => i.type === "compaction_trigger")), false);
+      assert.notEqual(result.details?.kind, "pi-codex-compaction:automatic:v1");
+      assert.ok(requests.length > 2);
+      assert.ok(requests.slice(2).every(r => r.context_management === undefined));
+      assert.ok(requests.every(r => !r.input.some(i => i.type === "compaction_trigger")));
       assert.deepEqual(h.sessionManager.getBranch().filter((e) => e.customType === STATE_TYPE), before);
       await h.session.prompt("after checkpoint");
+      assert.equal(requests.at(-1).context_management?.[0]?.type, "compaction");
       assert.equal(effectiveEffort(requests.at(-1)), "max");
       assert.notEqual(requests.at(-1).input[0].type, "compaction");
       const input = requests.at(-1).input;
@@ -225,6 +235,7 @@ for (const factories of [[reasoning, compaction, fast, tools], [tools, fast, com
       assert.ok(summaryIndex >= 0, "Pi's summary must be retained after its inline declarations");
       h.session.setThinkingLevel("low");
       await h.session.prompt("after checkpoint change");
+      assert.equal(requests.at(-1).context_management?.[0]?.type, "compaction");
       assert.equal(effectiveEffort(requests.at(-1)), "low");
       assert.deepEqual(h.sessionManager.getBranch().filter(e => e.customType === STATE_TYPE), []);
       assert.deepEqual(h.errors, []);

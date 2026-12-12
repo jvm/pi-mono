@@ -103,8 +103,55 @@ test("default-on registration uses only the public request pipeline", async () =
     });
   }
 
+const codex = { provider: "openai-codex", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" };
+
+test("Codex uses the ordinary payload hook, honors off and only stops warming its own requests", async () => {
+  const h = fixture(codex);
+  const original = h.ctx.model;
+  await h.toggle("status");
+  assert.doesNotMatch(h.notices.at(-1), /unavailable|Public OpenAI Responses only/);
+  assert.equal(h.handlers.has("before_provider_headers"), false);
+  assert.deepEqual((await h.request(h.payload())).context_management, [{ type: "compaction", compact_threshold: 55084 }]);
+  assert.deepEqual(h.warm(), { action: "stop" });
+  h.ctx.model = fixture().ctx.model;
+  assert.equal(h.warm(), undefined);
+  h.ctx.model = original;
+  await h.toggle("off");
+  assert.equal(await h.request(h.payload()), undefined);
+  assert.equal(h.authCalls(), 1);
+  assert.equal(h.warm(), undefined);
+});
+
+test("changing provider during auth resolution cancels the rewrite even with the same model ID", async () => {
+  const h = fixture(codex);
+  h.ctx.modelRegistry.getApiKeyAndHeaders = async () => {
+    h.ctx.model = fixture().ctx.model;
+    return { ok: true, apiKey: "test" };
+  };
+  assert.equal(await h.request(h.payload()), undefined);
+  assert.equal(h.warm(), undefined);
+});
+
+for (const model of [{}, codex]) {
+  test(`auth cannot redirect compaction to another endpoint: ${model.provider ?? "openai"}`, async () => {
+    const h = fixture(model);
+    h.ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: "test",
+      baseUrl: model === codex ? "https://api.openai.com/v1" : codex.baseUrl });
+    assert.equal(await h.request(h.payload()), undefined);
+    assert.equal(h.warm(), undefined);
+  });
+}
+
 for (const modelChanges of [
-  { provider: "openai-codex", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" },
+  { ...codex, baseUrl: "https://api.openai.com/v1" },
+  { ...codex, baseUrl: "https://chatgpt.com/backend-api/other" },
+  { ...codex, baseUrl: "https://chatgpt.com.example.org/backend-api" },
+  { ...codex, api: "openai-responses" },
+  { ...codex, provider: "openai" },
+  { ...codex, id: "gpt-4o" },
+  { provider: "azure", api: "azure-openai-responses" },
+  { provider: "github-copilot" },
+  { api: "openai-decisions" },
   { provider: "anthropic", api: "anthropic-messages" },
   { baseUrl: "https://example.com/v1" },
   { api: "openai-completions" },

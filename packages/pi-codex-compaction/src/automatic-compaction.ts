@@ -13,7 +13,12 @@ const KIND = "pi-codex-compaction:automatic:v1";
 const CONFIG = `${KIND}:config`;
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_ITEMS = 1024;
-const ENDPOINT = "https://api.openai.com/v1";
+// Pi's Codex serializer requires an account claim even before onPayload.
+// This unsigned placeholder is local only. It cannot authenticate a request.
+const CODEX_PLACEHOLDER = `local.${Buffer.from(JSON.stringify({
+  "https://api.openai.com/auth": { chatgpt_account_id: "serialization-only" },
+})).toString("base64url")}.local`;
+type ResponsesModel = Model<"openai-responses" | "openai-codex-responses">;
 type Item = Record<string, unknown>;
 
 interface Checkpoint {
@@ -32,6 +37,8 @@ interface Checkpoint {
 interface Attempt {
   httpStatus?: number;
   sessionId: string;
+  provider: string;
+  api: string;
   model: string;
   identity: string;
   leafId: string | null;
@@ -113,24 +120,28 @@ function activeCheckpoint(ctx: ExtensionContext): Checkpoint | undefined {
   return d as unknown as Checkpoint;
 }
 
-function supports(model: Model<any> | undefined): model is Model<"openai-responses"> {
-  return model?.provider === "openai" && model.api === "openai-responses" &&
-    model.baseUrl === ENDPOINT && /^gpt-(5|6)([.-]|$)/.test(model.id);
+function supports(model: Model<any> | undefined): model is ResponsesModel {
+  if (!model || !/^gpt-(5|6)([.-]|$)/.test(model.id)) return false;
+  return (model.provider === "openai" && model.api === "openai-responses" &&
+      model.baseUrl === "https://api.openai.com/v1") ||
+    (model.provider === "openai-codex" && model.api === "openai-codex-responses" &&
+      model.baseUrl === "https://chatgpt.com/backend-api");
 }
 
-async function identity(ctx: ExtensionContext): Promise<string | undefined> {
-  if (!supports(ctx.model)) return undefined;
-  const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
-  if (!auth.ok || !auth.apiKey || (auth.baseUrl !== undefined && auth.baseUrl !== ENDPOINT)) return undefined;
+async function identity(ctx: ExtensionContext, model: ResponsesModel): Promise<string | undefined> {
+  const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+  if (!auth.ok || !auth.apiKey || (auth.baseUrl !== undefined && auth.baseUrl !== model.baseUrl)) return undefined;
   // These are provider-issued, high-entropy bearer credentials, not passwords.
   // Use credential material (including potentially secret headers) as the HMAC
   // key, and only non-secret routing/auth-mode metadata as its message.
   // Rotation invalidates replay, including OAuth refresh. Never persist the key
   // or infer account identity from unverified JWT claims.
-  const key = JSON.stringify([auth.apiKey, sorted(auth.headers ?? {}), sorted(ctx.model.headers ?? {})]);
-  const authMode = ctx.modelRegistry.isUsingOAuth(ctx.model) ? "oauth" : "api-key";
+  const key = JSON.stringify([auth.apiKey, sorted(auth.headers ?? {}), sorted(model.headers ?? {})]);
+  const authMode = ctx.modelRegistry.isUsingOAuth(model) ? "oauth" : "api-key";
+  // Each allowed endpoint identifies exactly one provider/API pair. Retain the
+  // original public route's v1 binding so saved checkpoints still replay.
   return createHmac("sha256", key)
-    .update(JSON.stringify([KIND, ctx.model.id, ENDPOINT, authMode])).digest("hex");
+    .update(JSON.stringify([KIND, model.id, model.baseUrl, authMode])).digest("hex");
 }
 
 function summaryText(item: unknown): string | undefined {
@@ -262,7 +273,8 @@ async function serializedAssistant(ctx: ExtensionContext, message: AssistantMess
     messages: [...(system ? [system] : []), message],
   }), {
     // Not an API key. No real credential is resolved or sent by this dry run.
-    apiKey: "serialization-only",
+    apiKey: ctx.model.api === "openai-codex-responses" ? CODEX_PLACEHOLDER : "serialization-only",
+    transport: "sse", // Keep even a missing payload callback behind the throwing fetch.
     signal: controller.signal,
     cacheRetention: "none",
     maxRetries: 0,
@@ -281,7 +293,7 @@ async function serializedAssistant(ctx: ExtensionContext, message: AssistantMess
 /** Public Pi hooks only. No provider replacement, synthetic model turn, or private registry access. */
 export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   pi.registerFlag("server-compaction", { type: "boolean", default: true,
-    description: "Server-side compaction on eligible public OpenAI Responses requests (default: on)" });
+    description: "Server-side compaction on eligible OpenAI and Codex Responses requests (default: on)" });
   pi.registerFlag("server-compaction-threshold", { type: "string",
     description: "Server compaction threshold in tokens (>=1000; default: 60% of Pi's trigger)" });
   let override: { enabled: boolean; threshold?: number } | undefined;
@@ -352,13 +364,14 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       }
       const note = !supports(ctx.model) ? " (unavailable for the current provider/model)"
         : blocked ? " (paused after an unsuccessful request)" : "";
-      if (ctx.hasUI) ctx.ui.notify(`Server compaction: ${enabled() ? "on" : "off"}${note}. Public OpenAI Responses only; Pi compaction remains the safety net.`, "info");
+      if (ctx.hasUI) ctx.ui.notify(`Server compaction: ${enabled() ? "on" : "off"}${note}. Pi compaction remains the safety net.`, "info");
     },
   });
 
   pi.on("before_provider_request", async (event, ctx) => {
     if (inTurn && !compacting) warmingModel = undefined;
-    if (!supports(ctx.model) || !record(event.payload) || event.payload.model !== ctx.model.id) return;
+    const model = ctx.model;
+    if (!supports(model) || !record(event.payload) || event.payload.model !== model.id) return;
     let payload = event.payload;
     if (payload.previous_response_id != null || payload.conversation != null) return;
     // Never splice a conventional checkpoint into a deadline-bearing history.
@@ -366,9 +379,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       record(item) && (item.type === "reasoning_deadline" || (item.type === "configuration_update" && persistent(item)))))) return;
     const checkpoint = activeCheckpoint(ctx);
     const settings = pi.getSettings().compaction;
-    const perModel = settings?.modelOverrides?.[`${ctx.model.provider}/${ctx.model.id}`];
+    const perModel = settings?.modelOverrides?.[`${model.provider}/${model.id}`];
     const reserve = perModel?.reserveTokens ?? settings?.reserveTokens ?? 16_384;
-    const trigger = ctx.model.contextWindow - reserve;
+    const trigger = model.contextWindow - reserve;
     const raw = override?.threshold ?? pi.getFlag("server-compaction-threshold");
     const threshold = raw === undefined ? Math.floor(trigger * 0.6) : Number(raw);
     const validThreshold = Number.isSafeInteger(threshold) && threshold >= 1000 && threshold < trigger;
@@ -377,10 +390,10 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       : undefined;
     // Disabled mode with no saved checkpoint must not cause extra auth resolution.
     if (!checkpoint && (!enabled() || blocked || !inTurn || compacting || incompatible(payload, !!snapshot))) return;
-    const credential = await identity(ctx);
-    if (!credential) return;
+    const credential = await identity(ctx, model);
+    if (!credential || !ctx.model || modelKey(ctx.model) !== modelKey(model)) return;
     if (snapshot) payload = snapshot;
-    if (checkpoint && checkpoint.identity === credential && checkpoint.model === ctx.model.id) {
+    if (checkpoint && checkpoint.identity === credential && checkpoint.model === model.id) {
       payload = replay(payload, checkpoint, ctx, !!snapshot) ?? payload;
     }
     // Do not configure standalone summarization, cache warming, or foreign nested calls.
@@ -388,10 +401,11 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     const hoisted = hoistEffort(payload);
     if (!hoisted) return payload;
     payload = hoisted;
-    attempt = { sessionId: ctx.sessionManager.getSessionId(), model: ctx.model.id, identity: credential,
+    attempt = { sessionId: ctx.sessionManager.getSessionId(), provider: model.provider, api: model.api,
+      model: model.id, identity: credential,
       leafId: ctx.sessionManager.getLeafId(), invalid: false, completed: false,
       items: new Map(), itemBytes: 0, started: performance.now() };
-    warmingModel = modelKey(ctx.model);
+    warmingModel = modelKey(model);
     return { ...payload, store: false, stream: true,
       context_management: [{ type: "compaction", compact_threshold: threshold }] };
   });
@@ -418,7 +432,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   });
 
   pi.on("provider_stream_event", (event) => {
-    if (!attempt || event.provider !== "openai" || event.api !== "openai-responses" ||
+    if (!attempt || event.provider !== attempt.provider || event.api !== attempt.api ||
         event.model !== attempt.model || !record(event.data)) return;
     const data = event.data;
     if (attempt.invalid) return;
@@ -443,7 +457,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       }
       attempt.items.set(Number(index), structuredClone(data.item as Item));
     }
-    if (data.type !== "response.completed") return;
+    // Pi emits the raw Codex event here, before normalizing its terminal alias.
+    if (data.type !== "response.completed" &&
+        !(attempt.api === "openai-codex-responses" && data.type === "response.done")) return;
     const response = data.response;
     if (!record(response) || response.status !== "completed" || typeof response.id !== "string" ||
         (attempt.responseId !== undefined && response.id !== attempt.responseId) || attempt.completed ||
@@ -489,8 +505,10 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       return;
     }
     if (ctx.sessionManager.getSessionId() !== current.sessionId || !supports(ctx.model) ||
-        ctx.model.id !== current.model ||
-        event.message.role !== "assistant" || !["stop", "toolUse"].includes(event.message.stopReason)) return;
+        ctx.model.provider !== current.provider || ctx.model.api !== current.api || ctx.model.id !== current.model ||
+        event.message.role !== "assistant" || event.message.provider !== current.provider ||
+        event.message.api !== current.api || event.message.model !== current.model ||
+        !["stop", "toolUse"].includes(event.message.stopReason)) return;
     if (event.message.responseId && event.message.responseId !== current.responseId) return;
     const output = current.output;
     let last = -1;

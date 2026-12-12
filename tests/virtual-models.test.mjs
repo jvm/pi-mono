@@ -33,8 +33,11 @@ for (const target of ["public", "codex", "foreign"]) {
     assert.equal(h.requests.length, 2);
     assert.equal(h.requests[0].service_tier, target === "public" ? "fast" : target === "codex" ? "priority" : undefined);
     assert.equal(patch(h.requests[0])?.type, target === "foreign" ? undefined : "custom", JSON.stringify(h.requests[0].tools));
-    assert.equal(Boolean(h.requests[0].context_management), target === "public");
-    assert.equal(hasUpdate(h.requests[1]), target === "codex");
+    for (const body of h.requests) {
+      assert.equal(body.context_management?.[0]?.type, target === "foreign" ? undefined : "compaction");
+      assert.equal(hasUpdate(body), false);
+    }
+    if (target !== "foreign") assert.equal(h.requests[1].reasoning.effort, "high");
     assert.equal(lastAssistant(h).provider, h.physical(target).provider);
     assert.equal(lastAssistant(h).api, h.physical(target).api);
     assert.equal(goalState(h).tokensUsed, 22);
@@ -93,8 +96,9 @@ for (const identity of [{ provider: "fixture-router", modelId: "auto" }, { provi
   }
 }
 
-test("physical checkpoints become readable fallback, never opaque replay, behind a virtual selection", async (t) => {
+for (const from of ["public", "codex"]) test(`${from} checkpoints use readable fallback behind a virtual selection`, async (t) => {
   const h = await virtualHarness(t, packages);
+  await h.session.setModel(h.physical(from));
   h.replies.push(() => eventsResponse([
     { type: "response.created", response: { id: "resp_checkpoint", status: "in_progress" } },
     { type: "response.output_item.done", output_index: 0, item: { id: "cmp_fixture", type: "compaction", encrypted_content: "fixture-checkpoint" } },

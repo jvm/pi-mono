@@ -234,7 +234,7 @@ async function enableFastFixtureWarming(h) {
 }
 
 for (const reverse of [false, true]) {
-  test(`mocked idle warming counts usage without changing compaction/reasoning state (reverse=${reverse})`, async (t) => {
+  test(`idle warming skips Codex compaction requests and accounts for ordinary refreshes (reverse=${reverse})`, async (t) => {
     const { default: reasoning } = await import("../../pi-openai-reasoning/extensions/index.ts");
     const { default: compaction } = await import("../../pi-codex-compaction/extensions/index.ts");
     const { STATE_TYPE } = await import("../../pi-openai-reasoning/src/reasoning.ts");
@@ -246,12 +246,17 @@ for (const reverse of [false, true]) {
       return textResponse();
     });
     await h.session.prompt("Old fixture context.");
+    await enableFastFixtureWarming(h);
     h.session.setThinkingLevel("high");
     await h.session.prompt("Kept fixture context.");
+    assert.equal(requests.at(-1).context_management?.[0]?.type, "compaction");
+    await waitFor(() => h.session.cacheWarmingStatus?.reason === "stopped by extension");
+    assert.equal(requests.length, 2, "do not warm a request that could produce an uncommitted checkpoint");
     assert.equal(goalState(h).tokensUsed, 22);
-    await enableFastFixtureWarming(h);
+    await h.session.prompt("/server-compaction off");
     await h.session.prompt("Warm fixture with cooperating hooks loaded.");
     const lastRequest = requests.at(-1);
+    assert.equal(lastRequest.context_management, undefined);
     const before = structuredClone(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE));
     const tokensBefore = goalState(h).tokensUsed;
     h.session.setThinkingLevel("low");
@@ -263,7 +268,7 @@ for (const reverse of [false, true]) {
     assert.deepEqual(requests.at(-1).reasoning, lastRequest.reasoning);
     assert.deepEqual(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE), before);
     const compacted = await h.session.compact();
-    assert.notEqual(compacted.details?.kind, "pi-codex-compaction");
+    assert.notEqual(compacted.details?.kind, "pi-codex-compaction:automatic:v1");
     assert.equal(requests.some((r) => r.input.some((item) => item.type === "compaction_trigger")), false);
     assert.equal(goalState(h).tokensUsed, tokensBefore + 11 + compacted.usage.totalTokens);
     assert.deepEqual(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE), before);
