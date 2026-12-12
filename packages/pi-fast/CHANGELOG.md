@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-12
+
 - Support GPT-6.3 Astra and skip requests already marked for persistent reasoning.
 
 ## [0.4.3] - 2026-11-24

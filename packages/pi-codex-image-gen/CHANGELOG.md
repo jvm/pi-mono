@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-12
+
 - Check WebP signatures byte-for-byte. The standalone edit CLI enforces input limits and creates outputs exclusively unless `--force` is set.
 
 - Prevent an unresolved stored image credential on Pi 1.10 from silently selecting another account's legacy OAuth.

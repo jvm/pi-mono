@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-12
+
 - Recheck offline mode after asynchronous authentication before sending quota requests.
 
 ## [0.1.2] - 2026-10-30

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+- Keep in-flight requests separate across independent tool registrations.
+
 - Recheck hard disables at HTTP dispatch, restore selections conservatively, cancel individual page requests and distinguish paths and queries ending in `/`.
 
 ## [0.5.0] - 2026-10-30
