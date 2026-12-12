@@ -1,12 +1,45 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const script = fileURLToPath(new URL("../skills/imagegen/scripts/image_gen.py", import.meta.url));
+
+test("edit rejects non-file masks and excess references before upload", t => {
+  const dir = mkdtempSync(join(tmpdir(), "image-limit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mask = join(dir, "mask.png");
+  writeFileSync(mask, "");
+  truncateSync(mask, 50 * 1024 * 1024);
+  const args = ["edit", "--prompt", "test", "--image", script];
+  assert.match(cli([...args, "--mask", mask]).stderr, /under 50MB/);
+  assert.match(cli([...args, "--mask", tmpdir()]).stderr, /regular image file/);
+  assert.match(cli([...args, ...Array(16).fill(["--image", script]).flat()]).stderr, /16 input images/);
+});
+
+test("batch retries require opt-in", () => {
+  assert.match(cli(["generate-batch", "--help"]).stdout, /default 1/);
+});
+
+test("CLI refuses output collisions even at file creation", () => {
+  const result = spawnSync("python3", ["-c", `
+import runpy, sys, tempfile
+from pathlib import Path
+m = runpy.run_path(sys.argv[1])
+with tempfile.TemporaryDirectory() as d:
+    path = Path(d) / 'test.png'
+    path.write_bytes(b'old')
+    try: m['_write_output'](path, b'new', False)
+    except SystemExit: pass
+    assert path.read_bytes() == b'old'
+    m['_write_output'](path, b'new', True)
+    assert path.read_bytes() == b'new'
+`, script], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 // Standard-library-only dry runs: no SDK, API key, or network access needed.
 // Use python3 directly so the package test also runs on CI without uv installed.
