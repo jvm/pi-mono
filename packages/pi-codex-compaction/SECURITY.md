@@ -24,12 +24,18 @@ description, reproduction steps, and any suggested mitigation.
 ## Security model
 
 Pi extensions execute with the permissions of the local user. Install only
-trusted packages. This extension enables automatic compaction by default only
-for eligible `openai` GPT-5/GPT-6 models on `openai-responses` at the exact
-official endpoint `https://api.openai.com/v1`.
+trusted packages. Automatic compaction defaults on only for eligible GPT-5/GPT-6
+models with these exact combinations of provider, API and base URL:
 
-It transforms ordinary Pi requests; it does not make direct HTTP inference
-requests, register a provider, or use ChatGPT's legacy backend endpoints.
+- `openai` / `openai-responses` / `https://api.openai.com/v1`
+- `openai-codex` / `openai-codex-responses` / `https://chatgpt.com/backend-api`
+
+An auth override must resolve to the same endpoint. Stream events and the
+retained assistant must match the request's provider, API and model. The two
+endpoints have distinct replay bindings even with identical credentials.
+
+The extension transforms ordinary Pi requests. It does not open a connection,
+register a provider, add beta headers or send private compaction requests.
 Pi owns TLS, transport limits, cancellation, provider retries, authentication,
 and credential refresh. The extension does not copy credentials between
 providers or fall back from subscription authentication to API-key billing.
@@ -60,7 +66,9 @@ fallback remain subject to the user's Pi session-file permissions and retention.
 Replay checks the canonical retained assistant and serialized output
 fingerprints. Before adoption, serialization uses the configured provider's
 public payload hook and aborts before transport. It uses a non-credential
-placeholder, a fetch function that always throws, and zero retries; it does not
+placeholder (an unsigned synthetic account claim for the Codex serializer),
+SSE-only transport to prevent WebSocket connections, a fetch function that
+always throws, and zero retries; it does not
 resolve real authentication or send an additional inference request. Missing
 hooks, serialization errors, or an attempted fetch prevent adoption. No host
 filesystem lookup or private serializer imports are required. Omitted, edited,
@@ -72,8 +80,10 @@ not migrated or replayed across provider/authentication boundaries.
 
 Load this extension after request transformers. Its compatibility check cannot
 constrain a later trusted extension that changes the payload. It skips observed
-reasoning configuration updates, stateful continuation, truncation, multi-agent
+unsupported configuration updates, explicit stateful continuation, truncation, multi-agent
 requests, and preexisting compaction policies.
+Pi may subsequently encode a matching input prefix as a cached WebSocket
+continuation. After checkpoint adoption the new input no longer matches that prefix.
 
 For Pi's inline declarations, the adapter derives a namespace base exclusively
 from the provider-serialized, currently visible function/custom tools. It does

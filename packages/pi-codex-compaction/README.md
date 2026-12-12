@@ -4,7 +4,7 @@ Keep long Pi sessions flowing with **automatic server-side compaction** inside
 ordinary OpenAI Responses requests. The server can emit an encrypted checkpoint
 and continue inference without Pi stopping for a separate summary request.
 
-- **On by default** for eligible public `openai` GPT-5/GPT-6 requests.
+- **On by default** for eligible GPT-5/GPT-6 requests on `openai` and `openai-codex`.
 - Uses your existing ChatGPT subscription login or API-key authentication without
   changing providers, models, credentials, or billing mode.
 - Preserves Pi's effective tools, streamed text, tool continuations, and Fast tier.
@@ -20,9 +20,8 @@ checkpoint replay. Consumed structured intermediates do not enter conversation
 history unless the script prints them. Hidden/model-only tools stay outside
 nested discovery.
 
-**Reasoning effort with compaction:** on GPT-6 models with an API key, Pi
-sends the thinking level as `configuration_update` input items, even at the
-default level and on the first request. The public API rejects any request that
+**Reasoning effort with compaction:** Pi can send the thinking level as
+`configuration_update` input items on both routes. The public API rejects any request that
 contains both such an item and `context_management` (HTTP 400, "The
 'configuration_update' item type is not supported with compaction"; verified
 live). On every request where this package adds `context_management`, it removes
@@ -57,8 +56,8 @@ updates retain their original positions and preserve cached prefixes. Each
 compaction starts a fresh base from Pi's current tool state. There is no
 tool-strategy setting or opt-in.
 
-Targets **Pi 1.10.0**. The package name is unchanged, but the legacy
-`openai-codex` provider is no longer supported.
+Targets **Pi 1.10.0**. Both providers use the same in-stream protocol, not
+the old Codex RemoteCompactionV2 integration.
 
 ## Installation
 
@@ -82,9 +81,10 @@ Pi supplies the host packages through its extension loader; this package does
 not install or resolve a separate physical copy of Pi AI. No manual dependency
 installation is required. See Pi's [package dependency contract](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/packages.md#declare-dependencies).
 
-Select a GPT-5/GPT-6 model on provider `openai`, API `openai-responses`, at
-`https://api.openai.com/v1`. No enable command is needed. A previously saved
-`off` setting on the current session branch remains respected.
+Select a GPT-5/GPT-6 model on `openai` or `openai-codex` with its standard
+endpoint. No provider switch or enable command is needed. Use
+`/server-compaction status` to check the current selection. A saved `off`
+setting on the current session branch still takes precedence.
 
 Load this package **after extensions that transform provider requests**. Pi
 orders handlers by extension load order. The compatibility check cannot prevent
@@ -168,21 +168,21 @@ inference during the server's compaction pass. It does not set `background: true
 
 ## Support and recovery
 
-Authentication stays with Pi: `/login openai` with **Sign in with ChatGPT**
-uses plan quota; an OpenAI API key uses separate API billing. Neither path
-falls back to the other. This is automatic `context_management` in ordinary
+Authentication stays with Pi. `openai-codex` uses its own ChatGPT login.
+On `openai`, **Sign in with ChatGPT** uses plan quota; an OpenAI API key
+uses separate API billing. The extension never switches credentials or providers.
+This is automatic `context_management` in ordinary
 `/responses`, not the standalone `/responses/compact` API or the removed private
 RemoteCompactionV2 protocol.
 
 | Route | Behavior |
 | --- | --- |
-| `openai` + `openai-responses`, official endpoint, GPT-5/GPT-6 | Automatic compaction on by default, including safely mapped Pi inline declarations |
-| Same route with ChatGPT sign-in | Live protocol checks on Astra and Sol; exact-model and repeated-compaction measurements are recorded in the benchmark |
-| Same route with an API key | Mocked contract coverage; no live billing test |
-| Legacy `openai-codex`, custom endpoints, other providers, routed model mismatch | Left unchanged; no compaction or auth hooks for those routes |
+| `openai` + `openai-responses` at `https://api.openai.com/v1` | ChatGPT sign-in or API key. Existing live checks and their model coverage are recorded in the benchmark. |
+| `openai-codex` + `openai-codex-responses` at `https://chatgpt.com/backend-api` | ChatGPT login. Live `gpt-6.3-astra` checks cover WebSocket tool continuation, cached turns, SSE, reload and recall. |
+| Custom endpoints, Azure, third-party providers, other APIs, routed model mismatch | Left unchanged. Sharing an API name or model ID is not sufficient. |
 
 Virtual-model selections are also ineligible, including when their physical
-dispatch returns to the same public OpenAI model. Pi 1.10.0 request hooks expose
+dispatch returns to the same OpenAI model. Pi 1.10.0 request hooks expose
 the selected virtual model, not a complete physical request/auth identity.
 Existing checkpoints use their bounded readable fallback rather than opaque
 replay. Pi's ordinary routed context-limit checks and standard compaction remain
@@ -210,7 +210,7 @@ for the separate reasoning-update limitation.
   not issue an extra paid retry or switch credentials; Pi owns its own retries.
 - Adoption supports reasoning, single-text assistant messages, function/custom
   calls, and compaction items. Other output shapes leave history intact.
-- Replay requires the same model, endpoint, auth mode, credential and relevant
+- Replay requires the same provider, model, endpoint, auth mode, credential and relevant
   headers. Credential rotation, including OAuth refresh, conservatively uses
   the readable excerpt rather than an unverified checkpoint.
 - Edits or transforms of the retained assistant prevent stale raw replay. The
@@ -245,18 +245,16 @@ with server compaction off, or navigate to an entry before the faulty checkpoint
 turn server compaction off on that branch, and use standard `/compact`.
 Do not delete or edit the original session file.
 
-## Migration from the legacy provider
+## Compatibility with older checkpoints
 
-Legacy RemoteCompactionV2 requests, `chatgpt.com/backend-api` transport, beta
-headers, the temporary `pi-ai/compat` serializer, old transport helper exports,
-and the `pi-codex-compaction:tools:v1` / `:request:v1` event-bus contracts have
-been removed. Fast and grammar integrations now use the ordinary Pi pipeline.
+Existing `openai` automatic checkpoints retain their original credential
+binding. Switching to `openai-codex` or back uses the readable fallback,
+not the other provider's encrypted content. Old RemoteCompactionV2 checkpoints
+are not migrated. Session files are not rewritten.
 
-Existing legacy session files are not modified or deleted. Old encrypted
-checkpoints are not migrated or replayed across providers; their readable
-fallback remains available. Use compatible package versions together.
-`pi-fast` and `pi-codex-tools` still support their own legacy-provider use cases;
-this change removes only their obsolete direct-compaction adapters.
+Pi owns the Codex connection. This extension does not restore direct backend
+requests, beta headers, private serializers or event-bus adapters. Fast and
+grammar integrations use the ordinary Pi pipeline on both routes.
 
 Pi 1.6 owns native Codex reasoning updates. `pi-openai-reasoning` only rewrites
 requests on older hosts and never on the public route.

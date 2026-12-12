@@ -103,11 +103,10 @@ the saved pin.
 Pi 1.4's leading inline tool declarations stay in their original positions and
 remain fingerprinted; the checkpoint after them is the effort-reset boundary.
 
-Current `pi-codex-compaction` releases target only the public `openai` route and
-no longer provide legacy RemoteCompactionV2 or its event-bus adapters. This
-reasoning extension remains legacy-provider-only and is inactive on that public
-route. On its supported legacy route, manual compaction uses Pi's standard
-summarizer. This change does not migrate the reasoning-update feature.
+`pi-codex-compaction` handles automatic in-stream compaction separately on
+`openai` and `openai-codex`. It does not restore RemoteCompactionV2 or its
+event-bus adapters. This reasoning extension remains inactive on the public
+route and on Pi 1.6+. Manual compaction uses Pi's standard summarizer.
 
 If history changes outside normal append/branch/compaction operations, the package
 starts a new baseline rather than placing an update at an unchecked position.

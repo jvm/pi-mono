@@ -1,7 +1,7 @@
 {
   "name": "pi-codex-compaction",
   "version": "0.2.7",
-  "description": "Keep Pi sessions flowing with automatic server-side compaction on public OpenAI Responses.",
+  "description": "Keep Pi sessions flowing with automatic server-side compaction on OpenAI and Codex Responses.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",

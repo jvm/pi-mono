@@ -30,15 +30,17 @@ Use public Pi request, stream, and turn-end APIs. Preserve normal streaming and
 the effective request rather than constructing a separate compaction request.
 Do not restore legacy provider transport or the temporary compat serializer.
 
-Automatic mode defaults on only for eligible public OpenAI requests. Preserve
+Automatic mode defaults on only for eligible `openai` and `openai-codex` requests. Preserve
 off overrides, safe checkpoint bounds, cancellation, credential binding, ordinary
 usage accounting, and standard Pi recovery. Never infer model-token counts from
 ciphertext length or equate request count with cost.
 
 ## Regression and smoke tests
 
-`tests/automatic.test.mjs` exercises real Pi sessions, serializer, tool loops and
-session projection with fake credentials and mocked Responses streams.
+`tests/automatic.test.mjs` exercises real Pi sessions, serializers, tool loops and
+session projection with fake credentials, mocked SSE on both routes and a
+mocked Codex WebSocket. Test switches in both directions with identical model
+and credential fixtures to isolate endpoint binding.
 `tests/default-mode.test.mjs` checks default policy, unsupported routes and
 cache-warming decisions. No live requests are needed for ordinary validation.
 

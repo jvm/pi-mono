@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Enable automatic in-stream compaction on Pi's official `openai-codex` route, including WebSocket and SSE, without switching providers or restoring RemoteCompactionV2. Existing `openai` checkpoints remain compatible. Switching routes uses the readable fallback, even for the same model.
+
 ## [0.2.7] - 2026-12-12
 
 - Check terminal response bounds before comparison, require HTTP 400 for the unsupported combination retry and omit hidden goal continuation messages from readable fallbacks.

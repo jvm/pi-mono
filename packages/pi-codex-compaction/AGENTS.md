@@ -5,7 +5,7 @@ Root `AGENTS.md` applies.
 ## Invariants
 
 - Default automatic `context_management` on for eligible requests; preserve explicit off settings and Pi's standard recovery compactor.
-- Enable it only on the official public `openai`/`openai-responses` route for GPT-5/GPT-6 candidates. Do not change providers, credentials, or billing mode.
+- Allow only the exact official `openai`/`openai-responses` and `openai-codex`/`openai-codex-responses` routes for GPT-5/GPT-6 candidates. Bind capture and replay to the selected route. Do not change providers, credentials, or billing mode.
 - Do not restore legacy backend transport, beta headers, compat serializers, or direct-compaction event-bus adapters.
 - Stop cache warming only when the actual cached request used automatic compaction. Leave unrelated providers and skipped requests unchanged.
 - Adopt only completed, bounded, ordered output. Use `output_item.done`, not `output_item.added`; the terminal output array can be empty.
@@ -15,7 +15,7 @@ Root `AGENTS.md` applies.
 - Preserve hidden tools and exact function/grammar schemas. Fail closed on ambiguous or unsupported declarations; keep Pi's standard recovery available.
 - When automatic adaptation is unavailable or off, replay saved checkpoints with current inline declarations after the checkpoint so existing sessions can recover.
 - Keep ordinary response usage on the assistant entry, never duplicate it on the checkpoint.
-- Verify retained output through the public provider payload boundary with transport disabled. Do not resolve physical Pi AI files or import its serializer subpaths; packed-load tests must not install or link host peers.
+- Verify retained output through the public provider payload boundary with transport disabled. Keep the local dry run off WebSockets and behind a throwing fetch. Do not resolve physical Pi AI files or import its serializer subpaths; packed-load tests must not install or link host peers.
 - Bound captured and persisted output, honor cancellation, and never log prompts, credentials, headers, or encrypted content.
 - Preserve Pi's standard compactor as a safety net. Do not claim lower cost or latency without measured evidence.
 

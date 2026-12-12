@@ -59,11 +59,11 @@ export function textResponse(text = "OK") {
     content: [{ type: "output_text", text, annotations: [] }],
   };
   return new Response([
-    { type: "response.output_item.added", item: { ...item, content: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
     { type: "response.content_part.added", part: { type: "output_text", text: "" } },
     { type: "response.output_text.delta", delta: text },
-    { type: "response.output_item.done", item },
-    { type: "response.completed", response: { status: "completed", output: [item], usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11 } } },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { id: "resp_fixture", status: "completed", output: [item], usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11 } } },
   ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
     headers: { "content-type": "text/event-stream" },
   });

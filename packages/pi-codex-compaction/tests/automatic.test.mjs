@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { beforeEach } from "node:test";
+import { zstdDecompressSync } from "node:zlib";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createToolSearchExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import extension from "../extensions/index.ts";
@@ -16,6 +17,10 @@ process.env.CI = "1";
 process.env.PI_OFFLINE = "1";
 beforeEach((t) => t.mock.method(globalThis, "fetch", async () => { throw new Error("Unmocked network blocked"); }));
 const kind = "pi-codex-compaction:automatic:v1";
+const codex = "openai-codex";
+const codexToken = `fixture.${Buffer.from(JSON.stringify({
+  "https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" },
+})).toString("base64url")}.fixture`;
 const checkpoint = (id = "cmp_1") => ({ id, type: "compaction", encrypted_content: `opaque-${id}` });
 const text = (id, value) => ({ type: "message", id, role: "assistant", status: "completed",
   content: [{ type: "output_text", text: value, annotations: [] }] });
@@ -23,7 +28,7 @@ const usage = { input_tokens: 900, output_tokens: 100, total_tokens: 1000,
   input_tokens_details: { cached_tokens: 200, cache_write_tokens: 50 },
   output_tokens_details: { reasoning_tokens: 30 } };
 
-function response(output, { id = "resp_1", status = "completed", malformed = false, terminalOutput = [],
+function responseEvents(output, { id = "resp_1", status = "completed", malformed = false, terminalOutput = [],
   usage: reportedUsage = usage } = {}) {
   const events = [{ type: "response.created", response: { id, status: "in_progress" } }];
   output.forEach((item, output_index) => {
@@ -32,21 +37,29 @@ function response(output, { id = "resp_1", status = "completed", malformed = fal
     events.push({ type: "response.output_item.done", output_index, item });
   });
   if (!malformed) events.push({ type: `response.${status}`, response: { id, status, output: terminalOutput, usage: reportedUsage } });
+  return events;
+}
+
+function response(output, options) {
+  const events = responseEvents(output, options);
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
     { headers: { "content-type": "text/event-stream" } });
 }
 
-async function harness({ factories = [], enabled = true, settings = {}, sessionManager, modelId = "gpt-6-astra",
+async function harness({ factories = [], enabled = true, settings = {}, sessionManager, modelId = "gpt-6-astra", provider = "openai",
   extensionLast = false, thinkingLevel = "low" } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pi-auto-compact-"));
   const credentials = new InMemoryCredentialStore();
   await credentials.modify("openai", async () => ({ type: "api_key", key: "sk-fixture-not-a-real-key" }));
+  await credentials.modify(codex, async () => ({
+    type: "oauth", access: codexToken, refresh: "fixture", expires: Date.now() + 3600000,
+  }));
   const runtime = await ModelRuntime.create({ credentials, modelsPath: null, modelsStorePath: join(dir, "models.json") });
-  const model = runtime.getModel("openai", modelId);
+  const model = runtime.getModel(provider, modelId);
   assert.ok(model);
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false, reserveTokens: 8192, keepRecentTokens: 1 },
-    retry: { enabled: false }, ...settings,
+    retry: { enabled: false }, transport: "sse", ...settings,
   });
   const manager = sessionManager ?? SessionManager.inMemory(dir);
   const errors = [];
@@ -67,11 +80,13 @@ async function harness({ factories = [], enabled = true, settings = {}, sessionM
     async close() { session.dispose(); await rm(dir, { recursive: true, force: true }); } };
 }
 
-function mockResponses(t, outputs) {
+function mockResponses(t, outputs, provider = "openai") {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(String(url), "https://api.openai.com/v1/responses");
-    requests.push(JSON.parse(init.body));
+    const route = Array.isArray(provider) ? provider[requests.length] : provider;
+    assert.equal(String(url), route === codex ? "https://chatgpt.com/backend-api/codex/responses" : "https://api.openai.com/v1/responses");
+    const raw = new Headers(init.headers).get("content-encoding") === "zstd" ? zstdDecompressSync(init.body) : init.body;
+    requests.push(JSON.parse(raw));
     assert.ok(outputs.length, "unexpected additional request");
     const next = outputs.shift();
     return next instanceof Response ? next : response(next, { id: `resp_${requests.length}` });
@@ -400,21 +415,129 @@ test("other 400 responses are not retried", async t => {
   assert.equal(h.session.messages.at(-1).stopReason, "error");
 });
 
-test("every installed public GPT-5/GPT-6 Responses model is eligible for server compaction", async t => {
+for (const provider of ["openai", codex]) test(`default-on for installed ${provider} GPT-5/GPT-6 Responses models`, async t => {
   const h = await harness({ enabled: null });
-  const ids = h.runtime.getModels("openai")
-    .filter(model => model.api === "openai-responses" && /^gpt-[56]/.test(model.id)).map(model => model.id);
+  const ids = h.runtime.getModels(provider)
+    .filter(model => model.api === `${provider}-responses` && /^gpt-[56]/.test(model.id)).map(model => model.id);
   await h.close();
   assert.ok(ids.includes("gpt-6-sol") && ids.includes("gpt-5.6-sol"), `unexpected catalog: ${ids}`);
   for (const modelId of ids) {
-    const requests = mockResponses(t, [[text("msg_1", "answer")]]);
-    const m = await harness({ enabled: null, modelId });
+    const requests = mockResponses(t, [[text("msg_1", "answer")]], provider);
+    const m = await harness({ enabled: null, modelId, provider });
     try {
       await m.session.prompt("test");
       assert.equal(requests[0].context_management?.[0]?.type, "compaction", modelId);
     } finally { await m.close(); }
   }
 });
+
+test("Codex auto transport crosses the threshold on a cached WebSocket and resets to full checkpoint input", async t => {
+  const requests = [];
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  globalThis.WebSocket = class extends EventTarget {
+    constructor(url) {
+      super();
+      assert.equal(String(url), "wss://chatgpt.com/backend-api/codex/responses");
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(data) {
+      requests.push(JSON.parse(data));
+      const id = `resp_${requests.length}`;
+      const output = [text(`msg_${requests.length}`, "answer")];
+      if (requests.length === 2) output.push(checkpoint());
+      const events = responseEvents(output, { id, terminalOutput: output });
+      // Pi exposes the raw Codex event before normalizing this terminal alias.
+      if (requests.length === 2) events.at(-1).type = "response.done";
+      setImmediate(() => {
+        for (const event of events) this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(event) }));
+      });
+    }
+    close() {}
+  };
+  const h = await harness({ provider: codex, modelId: "gpt-6.3-astra", settings: { transport: "auto" } });
+  t.after(() => h.close());
+  await h.session.prompt("short");
+  await h.session.prompt("cross threshold");
+  await h.session.prompt("continue");
+  assert.deepEqual(h.errors, []);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(r => r.type === "response.create" && r.context_management?.[0].compact_threshold === 1000));
+  assert.equal(requests[1].previous_response_id, "resp_1");
+  assert.equal(requests[2].previous_response_id, undefined);
+  assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint()]);
+  assert.doesNotMatch(JSON.stringify(requests[2].input), /cross threshold/);
+});
+
+test("Codex SSE adopts only the last checkpoint, replays after reload and preserves a tool continuation", async t => {
+  const call = { type: "function_call", id: "fc_check", call_id: "call_check", name: "check_fixture",
+    arguments: "{}", status: "completed", namespace: "functions" };
+  const first = [checkpoint("cmp_early"), text("msg_1", "ready"), checkpoint("cmp_last")];
+  const requests = mockResponses(t, [
+    response(first, { terminalOutput: first }),
+    [checkpoint("cmp_tool"), call], [text("msg_2", "done")],
+  ], codex);
+  let executions = 0;
+  const h = await harness({ provider: codex, modelId: "gpt-6.3-astra", enabled: null, extensionLast: true,
+    factories: [fast, pi => pi.registerTool({
+      name: "check_fixture", label: "Fixture", description: "Synthetic fixture",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        executions++;
+        return { content: [{ type: "text", text: "checked" }], details: undefined };
+      },
+    })] });
+  t.after(() => h.close());
+  await h.session.prompt("/fast on");
+  await h.session.prompt("preserve these facts");
+  assert.equal(requests[0].context_management?.[0].compact_threshold, Math.floor((h.model.contextWindow - 8192) * 0.6));
+  assert.deepEqual(h.manager.getBranch().find(e => e.type === "compaction")?.details.replay, [checkpoint("cmp_last")]);
+  await h.session.reload();
+  await h.session.prompt("/fast on");
+  await h.session.setThinkingLevel("high");
+  await h.session.prompt("use the fixture");
+  assert.deepEqual(h.errors, []);
+  assert.equal(requests.length, 3);
+  assert.equal(executions, 1);
+  assert.equal(requests[1].reasoning.effort, "high");
+  for (const payload of requests) {
+    assert.ok(payload.context_management);
+    assert.equal(payload.store, false);
+    assert.equal(payload.service_tier, "priority");
+    assert.match(JSON.stringify(payload.tools), /check_fixture/);
+    assert.ok(!payload.input.some(item => item.type === "configuration_update"));
+  }
+  assert.deepEqual(requests[1].input.filter(i => i.type === "compaction"), [checkpoint("cmp_last")]);
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /preserve these facts|msg_1/);
+  const suffix = requests[2].input.slice(requests[2].input.findIndex(i => i.type === "compaction"));
+  assert.deepEqual(suffix.slice(0, 2), [checkpoint("cmp_tool"), call]);
+  assert.equal(suffix[2].type, "function_call_output");
+  assert.equal(suffix[2].output, "checked");
+  assert.equal(h.session.getSessionStats().tokens.total, 3000);
+});
+
+for (const [from, to] of [["openai", codex], [codex, "openai"]]) {
+  test(`switching ${from} to ${to} with the same model never replays the other route's checkpoint`, async t => {
+    const requests = mockResponses(t, [
+      [checkpoint("cmp_private"), text("msg_1", "one")], [checkpoint("cmp_new"), text("msg_2", "two")],
+      [text("msg_3", "three")],
+    ], [from, to, to]);
+    const h = await harness({ provider: from });
+    t.after(() => h.close());
+    // Isolate endpoint binding: neither the key, headers, nor auth mode changes.
+    t.mock.method(h.runtime, "getAuth", async () => ({ auth: { apiKey: codexToken } }));
+    t.mock.method(h.runtime, "isUsingOAuth", () => true);
+    await h.session.prompt("first");
+    assert.ok(h.manager.getBranch().some(e => e.type === "compaction"));
+    await h.session.setModel(h.runtime.getModel(to, h.model.id));
+    await h.session.prompt("second");
+    assert.doesNotMatch(JSON.stringify(requests[1]), /opaque-cmp_private/);
+    assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
+    await h.session.prompt("third");
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint("cmp_new")]);
+    assert.deepEqual(h.errors, []);
+  });
+}
 
 test("inline tool declarations automatically gain a stable namespace base and adopt checkpoints", async (t) => {
   const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")]]);
@@ -524,9 +647,9 @@ for (const variant of ["disabled", "incomplete", "malformed", "oversized", "unkn
   });
 }
 
-test("reload restores checkpoint replay even with automatic mode turned off", async (t) => {
-  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-  const h = await harness();
+for (const provider of ["openai", codex]) test(`${provider}: reload restores replay even with automatic mode off`, async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]], provider);
+  const h = await harness({ provider });
   try {
     await h.session.prompt("old");
     await h.session.prompt("/server-compaction off");
@@ -538,13 +661,15 @@ test("reload restores checkpoint replay even with automatic mode turned off", as
   } finally { await h.close(); }
 });
 
-test("credential rotation uses readable fallback, never the old opaque checkpoint", async (t) => {
-  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-  const h = await harness();
+for (const provider of ["openai", codex]) test(`${provider}: credential rotation uses readable fallback`, async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]], provider);
+  const h = await harness({ provider });
   try {
     h.manager.appendCustomMessageEntry("pi-goal-context", "obsolete-continuation-marker", false);
     await h.session.prompt("old");
-    await h.runtime.setRuntimeApiKey("openai", "sk-other-fixture");
+    if (provider === codex) {
+      await h.credentials.modify(codex, async previous => ({ ...previous, access: `${codexToken}-rotated` }));
+    } else await h.runtime.setRuntimeApiKey("openai", "sk-other-fixture");
     await h.session.prompt("new");
     assert.equal(requests[1].input.some((i) => i.type === "compaction"), false);
     assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
@@ -651,10 +776,10 @@ for (const field of ["persistent", "persistent_effort", "reasoning_deadline", "c
     });
 }
 
-for (const mode of ["off", "on", "only"]) {
-  test(`automatic requests preserve Pi's effective ${mode} codemode loadout and Fast`, async (t) => {
-    const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-    const h = await harness({ modelId: "gpt-6.3-astra", thinkingLevel: "max", settings: {
+for (const provider of ["openai", codex]) for (const mode of ["off", "on", "only"]) {
+  test(`${provider}: automatic requests preserve Pi's effective ${mode} codemode loadout and Fast`, async (t) => {
+    const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]], provider);
+    const h = await harness({ provider, modelId: "gpt-6.3-astra", thinkingLevel: "max", settings: {
       defaultTools: ["read", "bash", "edit", "write", ...(mode === "off" ? [] : ["codemode"])],
     }, factories: [fast, ...(mode === "off" ? [] : [createCodemodeExtension({ mode })]), codexTools] });
     try {
@@ -663,7 +788,7 @@ for (const mode of ["off", "on", "only"]) {
       await h.session.prompt("new");
       assert.deepEqual(requests[1].tools, requests[0].tools);
       assert.equal(requests[1].service_tier, requests[0].service_tier);
-      assert.equal(requests[1].service_tier, "fast");
+      assert.equal(requests[1].service_tier, provider === codex ? "priority" : "fast");
       const wire = JSON.stringify(requests[0].tools);
       if (mode !== "off") assert.match(wire, /codemode/);
       if (mode === "only") assert.equal(requests[0].tools.some((tool) => tool.name === "read"), false);
@@ -986,15 +1111,17 @@ test("message_end redaction prevents adopting an unredacted raw suffix", async (
   } finally { await h.close(); }
 });
 
-test("checkpoint verification uses only the public provider payload boundary and no real credential", async (t) => {
-  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-  const h = await harness();
-  const provider = h.runtime.getProvider("openai");
+for (const route of ["openai", codex]) test(`${route}: local verification uses the payload hook without a credential`, async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]], route);
+  const h = await harness({ provider: route });
+  const provider = h.runtime.getProvider(route);
   let serializations = 0;
   t.mock.method(h.runtime, "getProvider", () => ({ ...provider,
     streamSimple(model, context, options) {
       serializations++;
-      assert.equal(options.apiKey, "serialization-only");
+      if (route === codex) assert.notEqual(options.apiKey, codexToken);
+      else assert.equal(options.apiKey, "serialization-only");
+      assert.equal(options.transport, "sse");
       assert.equal(options.maxRetries, 0);
       assert.equal(options.cacheRetention, "none");
       assert.equal(options.signal.aborted, false);
@@ -1020,15 +1147,16 @@ test("checkpoint verification uses only the public provider payload boundary and
   } finally { await h.close(); }
 });
 
-for (const fault of ["missing-provider", "missing-payload-hook", "serialization-error"]) {
-  test(`serialization ${fault} fails closed without extra inference`, async (t) => {
-    const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
-    const h = await harness();
-    const provider = h.runtime.getProvider("openai");
+for (const route of ["openai", codex]) for (const fault of ["missing-provider", "missing-payload-hook", "serialization-error"]) {
+  test(`${route}: serialization ${fault} fails closed without extra inference`, async (t) => {
+    const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]], route);
+    const h = await harness({ provider: route });
+    const provider = h.runtime.getProvider(route);
     let blockedFetches = 0;
     t.mock.method(h.runtime, "getProvider", () => fault === "missing-provider" ? undefined : ({ ...provider,
       streamSimple(model, context, options) {
         if (fault === "serialization-error") throw new Error("Synthetic serialization failure");
+        assert.equal(options.transport, "sse");
         return provider.streamSimple(model, context, { ...options, onPayload: undefined,
           fetch(...args) { blockedFetches++; return options.fetch(...args); },
         });
