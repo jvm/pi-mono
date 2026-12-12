@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-12
+
+- Ignore pending completion timers after Pi disposes the session.
+
 - Stop signalling pipe groups after leader cleanup, retain timeout attention on late stops, avoid arming stopped jobs and escape session IDs in call previews.
 
 ## [0.4.3] - 2026-11-12

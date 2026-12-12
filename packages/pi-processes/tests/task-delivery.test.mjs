@@ -76,15 +76,30 @@ test("TUI monitors survive shell exit until automatic results reach model contex
 });
 
 test("a pending idle wake cannot deliver after session disposal", bounded, async t => {
-  const h = await fixture(t, { mode: "off", after: [piProcesses] });
-  const result = await h.run("bash", { command: "printf done", mode: "background" });
-  assert.equal(result.isError, false);
-  // The job can already have been delivered at the turn boundary. Only a
-  // subsequent idle delivery after disposal is incorrect.
-  const delivered = notices(h).length;
+  const h = await scripted(t, [command("while ! test -f finish; do sleep 0.02; done; printf done")]);
+  const completed = Promise.withResolvers();
+  const complete = CompletionCoordinator.prototype.complete;
+  t.mock.method(CompletionCoordinator.prototype, "complete", function (result) {
+    const value = complete.call(this, result);
+    completed.resolve();
+    return value;
+  });
+  const schedule = globalThis.setTimeout;
+  const wakes = [];
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms !== 100) return schedule(callback, ms, ...args);
+    wakes.push(callback);
+    return schedule(() => {}, 0);
+  });
+  await h.session.prompt("Run validation.");
+  await writeFile(join(h.ctx.cwd, "finish"), "");
+  await completed.promise;
+  assert.equal(wakes.length, 1);
+  assert.equal(notices(h).length, 0);
   h.session.dispose();
-  await delay(200);
-  assert.equal(notices(h).length, delivered);
+  assert.doesNotThrow(wakes[0]);
+  assert.equal(notices(h).length, 0);
+  assert.equal(h.requests.length, 2);
 });
 
 test("background idle resumes once with bounded sanitized output, never a visible bookkeeping message", bounded, async t => {

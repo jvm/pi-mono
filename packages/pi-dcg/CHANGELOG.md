@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-12
+
 - Show the working directory and escaped command in warning dialogs. Review long commands in a scrollable TUI or receive the full warning over RPC.
 
 ## [0.4.2] - 2026-10-30

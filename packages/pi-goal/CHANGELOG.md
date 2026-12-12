@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 - Keep provider diagnostics out of goal notices, count usage components when totals are zero, reject stale edits and bound timed reminders.
 
 - Add opt-in `/goal --persistent` with a branch-local UTC deadline, explicit renewal, clock reminders and interruptible `goal_sleep`. Preserve normal reasoning and existing goal controls.
