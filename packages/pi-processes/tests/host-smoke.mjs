@@ -69,7 +69,7 @@ try {
   });
   await loader.reload();
   const created = await host.createAgentSession({
-    cwd: dir, agentDir: dir, modelRuntime, model: modelRuntime.getModel("openai-codex", "gpt-6-astra"),
+    cwd: dir, agentDir: dir, modelRuntime, model: modelRuntime.getModel("openai-codex", "gpt-6.3-astra"),
     settingsManager, sessionManager: host.SessionManager.inMemory(dir), resourceLoader: loader,
   });
   session = created.session;

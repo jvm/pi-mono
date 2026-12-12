@@ -66,7 +66,14 @@ export const executeProcess: ProcessExecutor = (request) => new Promise((resolve
     if (settled) return;
     settled = true;
     cleanup();
-    if (kill && child.exitCode === null) child.kill();
+    if (kill && child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      const force = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 250);
+      force.unref();
+      child.once("exit", () => clearTimeout(force));
+    }
     reject(error);
   };
 

@@ -8,6 +8,36 @@ import { COMMAND, SECOND_COMMAND, deferred, fixture, hookResponse, onBash } from
 import piProcesses from "../../pi-processes/extensions/index.ts";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
+import { getKeybindings } from "@earendil-works/pi-tui";
+import { reviewCommand } from "../src/command-review.ts";
+
+test("Pi custom overlay keeps the full escaped command and closes on turn abort", async () => {
+  initTheme("dark", false);
+  let overlay;
+  const owner = Object.assign(Object.create(InteractiveMode.prototype), {
+    editor: { getText: () => "" }, keybindings: getKeybindings(), extensionOverlays: new Map(),
+    nextBlockingOverlayId: 0, programStatus: { setBlocked() {} },
+    ui: { terminal: { rows: 14 }, requestRender() {}, showOverlay(component) {
+      overlay = component;
+      return { hide() { overlay = undefined; } };
+    } },
+  });
+  const turn = new AbortController();
+  const message = `"${"test   ".repeat(600)}end"`;
+  const pending = reviewCommand({ ui: { custom: owner.showExtensionCustom.bind(owner) } }, message, turn.signal);
+  await tick();
+  assert.equal(owner.extensionOverlays.size, 1);
+  const first = overlay.render(35);
+  assert.equal(first[1], message.slice(0, 35));
+  overlay.handleInput("\x1b[6~");
+  assert.notEqual(overlay.render(35)[0], first[0]);
+  overlay.handleInput("\x1b[5~");
+  assert.equal(overlay.render(35)[0], first[0]);
+  turn.abort();
+  assert.equal(await pending, false);
+  assert.equal(owner.extensionOverlays.size, 0);
+  assert.equal(overlay, undefined);
+});
 
 /** Isolate private Pi TUI calls here; production DCG uses only public APIs. */
 function selectorHarness() {

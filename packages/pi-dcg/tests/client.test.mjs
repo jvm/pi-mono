@@ -3,9 +3,29 @@ import test from "node:test";
 
 import {
   DcgClient,
+  executeProcess,
   isRecommendedDcgVersion,
   MINIMUM_RECOMMENDED_DCG_VERSION,
 } from "../src/dcg-client.ts";
+
+test("a policy child ignoring TERM cannot outlive timeout cleanup", { skip: process.platform === "win32", timeout: 5000 }, async t => {
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { setTimeout: delay } = await import("node:timers/promises");
+  const cwd = await mkdtemp(join(tmpdir(), "dcg-timeout-"));
+  t.after(() => rm(cwd, { force: true, recursive: true }));
+  await assert.rejects(executeProcess({
+    command: process.execPath, cwd, env: process.env, timeoutMs: 1000, maxOutputBytes: 1024,
+    args: ["-e", `process.on("SIGTERM", () => {}); require("fs").writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 4000)`],
+  }), { code: "timed_out" });
+  const pid = Number(await readFile(join(cwd, "pid"), "utf8"));
+  for (let i = 0; i < 50; i++) {
+    try { process.kill(pid, 0); } catch (error) { assert.equal(error.code, "ESRCH"); return; }
+    await delay(25);
+  }
+  assert.fail("policy child still running");
+});
 
 function makeConfig(overrides = {}) {
   return {

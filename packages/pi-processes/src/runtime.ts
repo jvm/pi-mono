@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { OutputBuffer } from "./output.js";
-import { launch, signalGroup, type Transport } from "./transport.js";
+import { launch, type Transport } from "./transport.js";
 import { abortable } from "./confirmation-queue.js";
 import { commandPreview } from "./display-text.js";
 import { OutputLogs } from "./output-log.js";
@@ -155,10 +155,6 @@ export class ProcessRuntime {
           job.signal = exitSignal;
           this.updateAttention(job);
           clearTimeout(job.timer);
-          // Stop descendants left behind by a command whose shell has exited.
-          if (job.transport) {
-            try { signalGroup(job.transport.pid, "SIGKILL"); } catch { /* best effort on exit */ }
-          }
           for (const listener of job.listeners) listener();
           this.stateChanged();
           this.maybeNotify(job);
@@ -240,8 +236,13 @@ export class ProcessRuntime {
 
   async kill(id: string): Promise<void> {
     const job = this.get(id);
-    if (!job.exited) job.stopRequested = true;
+    if (!job.exited && !job.timedOut) job.stopRequested = true;
     await this.stop(job);
+  }
+
+  canArm(id: string): boolean {
+    const job = this.jobs.get(id);
+    return !!job && !job.stopRequested && !this.closed;
   }
 
   /** Human acknowledgment is independent of output reads and model delivery. */
@@ -373,7 +374,7 @@ export class ProcessRuntime {
   killAllSync(): void {
     for (const job of this.jobs.values()) {
       if (!job.exited && job.transport) {
-        try { signalGroup(job.transport.pid, "SIGKILL"); } catch { /* exit cleanup */ }
+        try { job.transport.signal("SIGKILL"); } catch { /* exit cleanup */ }
       }
     }
     this.logs.close();
@@ -458,12 +459,12 @@ export class ProcessRuntime {
     if (job.exited || !job.transport) return;
     job.stopping = (async () => {
       clearTimeout(job.timer);
-      signalGroup(job.transport!.pid, "SIGTERM");
+      job.transport!.signal("SIGTERM");
       // Always escalate the group, even if its leader exits first.
       await new Promise(resolve => setTimeout(resolve, this.limits.killGraceMs));
       // The exit callback already escalates the group. Avoid re-signalling a
       // dead leader's group after a PID could have been recycled.
-      if (!job.exited) signalGroup(job.transport!.pid, "SIGKILL");
+      if (!job.exited) job.transport!.signal("SIGKILL");
       // Close the parent's pipe/PTY listeners if a child escaped and keeps fds open.
       job.transport!.dispose();
       if (!job.exited) {

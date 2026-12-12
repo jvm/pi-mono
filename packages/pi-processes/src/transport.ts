@@ -3,6 +3,7 @@ import { StringDecoder } from "node:string_decoder";
 
 export interface Transport {
   pid: number;
+  signal(signal: NodeJS.Signals): void;
   write(chars: string): void;
   dispose(): void;
 }
@@ -34,8 +35,14 @@ export async function launch(options: TransportOptions): Promise<Transport> {
       name: "xterm-256color", cols: 120, rows: 40,
     });
     const data = term.onData(value => options.onData(Buffer.from(value)));
-    const exit = term.onExit(event => options.onExit(event.exitCode, event.signal ? String(event.signal) : null));
-    return { pid: term.pid, write: chars => term.write(chars), dispose: () => { data.dispose(); exit.dispose(); } };
+    let active = true;
+    const exit = term.onExit(event => {
+      active = false;
+      try { signalGroup(term.pid, "SIGKILL"); } catch { /* best effort descendant cleanup */ }
+      options.onExit(event.exitCode, event.signal ? String(event.signal) : null);
+    });
+    return { pid: term.pid, signal: signal => { if (active) signalGroup(term.pid, signal); },
+      write: chars => term.write(chars), dispose: () => { data.dispose(); exit.dispose(); } };
   }
   return new Promise((resolve, reject) => {
     const child = spawn(shell, args, {
@@ -47,12 +54,15 @@ export async function launch(options: TransportOptions): Promise<Transport> {
     child.stdout.on("data", data => options.onData(Buffer.from(out.write(data))));
     child.stderr.on("data", data => options.onData(Buffer.from(err.write(data))));
     child.once("error", reject);
+    let active = true;
     child.once("spawn", () => resolve({
       pid: child.pid!,
+      signal: signal => { if (active) signalGroup(child.pid!, signal); },
       write: () => { throw new Error("Input requires tty:true"); },
       dispose: () => { child.stdout.destroy(); child.stderr.destroy(); },
     }));
     child.once("exit", () => {
+      active = false;
       // A child keeping inherited fds open must not prevent the shell's close event.
       if (child.pid) {
         try { signalGroup(child.pid, "SIGKILL"); } catch { /* close will still drain output */ }

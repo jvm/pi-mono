@@ -77,6 +77,18 @@ test("attention sorts first; acknowledge all retains records and excludes future
   await h.rt.kill(running.session_id);
 });
 
+test("a stop during timeout escalation does not suppress failure attention", bounded, async t => {
+  const h = setup(t, { killGraceMs: 250 });
+  const job = await spawn(h.rt, "trap '' TERM; printf ready; sleep 30", "service", 200);
+  // Observe the timeout before the escalation timer runs, even under a busy test runner.
+  await delay(210);
+  await h.rt.kill(job.session_id);
+  const view = h.rt.views().find(p => p.session_id === job.session_id);
+  assert.equal(view.timed_out, true);
+  assert.equal(view.stopped, undefined);
+  assert.equal(view.attention, "needs_attention");
+});
+
 test("intentional stops are distinct from signals/timeouts and never clear an existing failure", bounded, async t => {
   const h = setup(t);
   const stopped = await spawn(h.rt, "sleep 30", "service");

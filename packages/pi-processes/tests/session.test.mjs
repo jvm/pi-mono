@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { access, mkdir, realpath } from "node:fs/promises";
+import { access, mkdir, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import piProcesses from "../extensions/index.ts";
@@ -44,6 +44,18 @@ test("DCG uses canonical command cwd and seals later cwd/command mutations", asy
   const result = await h.run("bash", { command: "pwd", mode: "foreground", workdir: "work" });
   assert.equal(h.checks[0].request.cwd, canonical);
   assert.equal(dataOf(result).output.trim(), canonical);
+});
+
+test("managed startup rejects a replaced working directory after policy approval", async t => {
+  const h = await processes(t, { after: [proc(async (_, ctx) => {
+    const dir = join(ctx.cwd, "work");
+    await rename(dir, join(ctx.cwd, "previous"));
+    await mkdir(dir);
+  })] });
+  await mkdir(join(h.ctx.cwd, "work"));
+  const result = await h.run("bash", { command: "pwd", mode: "foreground", workdir: "work" });
+  assert.equal(result.isError, true);
+  assert.match(textOf(result), /working directory changed/);
 });
 
 for (const field of ["command", "workdir", "tty", "input"]) {

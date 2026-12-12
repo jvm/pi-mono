@@ -16,6 +16,23 @@ function fixture(t, completion = () => {}, overrides = {}) {
 }
 const start = (rt, cmd, opts = {}) => rt.start(cmd, opts.cwd ?? cwd, opts.tty ?? false,
   opts.timeout ?? 5000, opts.notify ?? false, opts.wait ?? 1000, opts.bytes ?? 1024, opts.signal);
+test("pipe close after shell exit does not signal the group twice", async t => {
+  const kill = t.mock.method(process, "kill");
+  const rt = fixture(t);
+  const result = await start(rt, "printf done");
+  assert.equal(result.status, "exited");
+  assert.equal(kill.mock.calls.filter(({ arguments: [pid, sig] }) => pid < 0 && sig === "SIGKILL").length, 1);
+});
+
+test("stopped processes cannot arm a late completion", async t => {
+  const rt = fixture(t);
+  const { session_id: id } = await start(rt, "sleep 30", { wait: 0 });
+  assert.ok(rt.canArm(id));
+  const stopping = rt.kill(id);
+  assert.equal(rt.canArm(id), false);
+  await stopping;
+});
+
 async function exited(rt, id) {
   let result;
   for (let i = 0; i < 30; i++) {
