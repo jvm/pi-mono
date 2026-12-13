@@ -35,6 +35,28 @@ The maintainer will acknowledge reports as soon as practical and coordinate disc
 
 ## Security model
 
+`secondaryProviders` permits an explicitly requested second engine to receive
+the query and purpose. Its native filters can differ from the primary engine.
+Use `fallbackProviders: []` to disable Exa page fallback. `exaRegion: "eu"`
+requires an independent key and disables both routes. Region selection is
+not a compliance guarantee. Keyless markdown.new search uses Google results
+via Serper and Cloudflare conversion. `firecrawlAnonymous` sends requests to
+Firecrawl without credentials, not to a local service.
+
+Treat every returned excerpt, conversion, generated field, decision, index
+entry and URL as untrusted. No provider-suggested tool is executed. Do not
+send secrets in questions, library hints, locations, selectors or filters.
+Firecrawl host checks constrain explicit read targets, not provider-side
+network access or storage. Provider screening, redaction and retention
+settings are requests to that provider. They do not disable local caching
+or remove tool arguments from Pi history. Use account-side spending limits:
+one request may incur multiple charges.
+
+The local `pi-web-kit:diagnostics` event reports request origin, timing,
+counts, modes, output sizes, cache use and available usage figures. It does
+not include query text, target URLs, keys, request bodies or raw responses.
+Reported usage is not an invoice or a spending limit.
+
 `pi-web-kit` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.
 
 `pi-web-kit` sends search queries and fetched URLs to the configured third-party provider. A TinyFish search may send the same query in up to 11 paginated requests to satisfy the requested result limit. When `contextTokens` is explicit, TinyFish also receives the selected result URLs for batched extraction, while Firecrawl may scrape search results. Page content returned by providers is cached in memory for the lifetime of the Pi process, subject to TTL and size limits. API keys are read from environment variables or local config files and are used only for provider requests. Do not commit API keys, tokens, or config files containing secrets.
@@ -86,7 +108,8 @@ All provider API calls reject redirects to prevent forwarding
 API keys, custom credential headers or request bodies to another destination.
 Normal TLS certificate validation remains
 enabled. The manual Exa evaluation is opt-in and uses only fixed public queries;
-it sends the documented Dynamic Highlights beta header only in that experiment.
+the experiment and explicit `web_search` Dynamic Highlights requests send the
+documented beta header. Ordinary search and code search do not.
 Evaluation results also mask the configured key before context or excerpt cuts.
 
 Text and JSON bodies are streamed through an 8 MiB decoded-byte limit before

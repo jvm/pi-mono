@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
+- Fix Firecrawl target status and redirect handling, markdown.new JSON conversion, TinyFish pagination, Brave snippet limits, Exa citation labels and Context7 version reporting.
+- Add question-directed reading, source and cache provenance, conditional TinyFish reads, strict domain checks, separate discovery and extraction modes, and bounded parallel or opt-in secondary searches.
+- Add Brave verticals and local places, Firecrawl indexes and map, Context7 v3 search and fetch, markdown.new search, and explicit anonymous Firecrawl access.
+- Add Exa Dynamic Highlights, Deep fields and grounding, Decisions, structured page controls, subpages, EU routing and entitlement-gated snapshots. Keep `code_search` on fresh Auto.
+- Report sanitized failure categories and local diagnostics. Reject ambiguous freshness settings, reversed date ranges, overlong Brave queries and unsupported scrape options instead of silently changing them. Inline Firecrawl options now require `formats: ["markdown"]`.
+
 ## [0.5.1] - 2026-12-12
 
 - Keep in-flight requests separate across independent tool registrations.

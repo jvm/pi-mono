@@ -21,6 +21,29 @@ export function canonicalWebUrl(value: string): string {
   return parsed.toString();
 }
 
+export function safeUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  try { normalizeWebUrl(value); return value; } catch { return; }
+}
+
+export function domainFilter(include: string[] = [], exclude: string[] = []) {
+  const parse = (value: string) => {
+    if (!value || /[?#@\\\s*]/.test(value)) throw new Error("Invalid domain/path filter.");
+    const url = new URL(normalizeWebUrl(value.includes("://") ? value : `https://${value}`));
+    if (url.port) throw new Error("Domain filters do not accept ports.");
+    return { host: url.hostname, path: url.pathname.replace(/\/$/, "") };
+  };
+  const allow = include.map(parse), deny = exclude.map(parse);
+  return (value: string) => {
+    if (!safeUrl(value)) return false;
+    const url = new URL(value);
+    const matches = ({ host, path }: ReturnType<typeof parse>) =>
+      (url.hostname === host || url.hostname.endsWith(`.${host}`)) &&
+      (!path || url.pathname === path || url.pathname.startsWith(`${path}/`));
+    return (!allow.length || allow.some(matches)) && !deny.some(matches);
+  };
+}
+
 function isDefaultPort(url: URL): boolean {
   return (url.protocol === "https:" && url.port === "443") || (url.protocol === "http:" && url.port === "80");
 }

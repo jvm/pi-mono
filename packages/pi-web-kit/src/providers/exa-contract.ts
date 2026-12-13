@@ -1,5 +1,6 @@
 import { DEFAULT_NUM_RESULTS, EXA_DATE_PATTERN, MAX_EXA_AGE_HOURS, MAX_EXA_DATE_CHARACTERS, MAX_EXA_DOMAINS, MAX_EXA_HINT_CHARACTERS, MAX_EXA_MESSAGE_CHARACTERS, MAX_EXA_NOTICES, MAX_EXA_QUERY_CHARACTERS, MAX_URL_LENGTH, safePrefix } from "../limits.js";
 import { redactText } from "../output.js";
+import { checkOptions, searchOptions } from "../options.js";
 import type { ExaDiagnostic, ExaNotice, FetchInput, SearchInput } from "../types.js";
 
 function optionalString(value: unknown, name: string, maxLength: number): string | undefined {
@@ -33,7 +34,10 @@ export function exaFetchMaxAgeHours(input: FetchInput): number | undefined {
 
 /** The flat tool inputs deliberately do not expose arbitrary contents overrides. */
 export function buildExaSearchBody(input: SearchInput) {
+  const advanced = searchOptions("exa");
+  checkOptions(advanced,input);
   const allowed = new Set(["query", "queries", "numResults", "contextTokens", "purpose", "type", "category",
+    ...Object.keys(advanced),
     "includeDomains", "excludeDomains", "startPublishedDate", "endPublishedDate", "startCrawlDate", "endCrawlDate", "maxAgeHours", "contents"]);
   if (Object.entries(input).some(([key, value]) => value != null && !allowed.has(key))) {
     throw new Error("Unsupported Exa search parameter. Use only the exposed search controls.");
@@ -46,7 +50,10 @@ export function buildExaSearchBody(input: SearchInput) {
     throw new Error("Exa numResults must be an integer from 1 to 100.");
   }
   const type = optionalString(input.type, "type", MAX_EXA_HINT_CHARACTERS) ?? "auto";
-  const category = optionalString(input.category, "category", MAX_EXA_HINT_CHARACTERS);
+  if (input.preset && input.category) throw new Error("Use category or preset, not both.");
+  const category = optionalString(input.preset ?? input.category, "category", MAX_EXA_HINT_CHARACTERS);
+  if (input.additionalQueries && Array.isArray(input.queries) && input.queries.length > 1)
+    throw new Error("additionalQueries requires a single Deep investigation.");
   for (const field of ["startCrawlDate", "endCrawlDate"] as const) {
     if (input[field] != null) {
       throw new Error(`Exa ignores ${field}. Remove it; use publication-date filters only if publication time is intended.`);
@@ -76,12 +83,28 @@ export function buildExaSearchBody(input: SearchInput) {
   if (category === "people" && input.excludeDomains != null) {
     throw new Error("Exa people category does not support excludeDomains.");
   }
+  if (input.dynamic && input.highlightCharacters || input.highlightVerbosity && !input.dynamic)
+    throw new Error("Dynamic highlights require dynamic:true and no fixed highlightCharacters.");
+  if ((input.outputFields || input.additionalQueries) && !["deep","deep-lite","deep-reasoning"].includes(type))
+    throw new Error("outputFields and additionalQueries require Deep search.");
+  const names = input.outputFields as string[] | undefined;
+  const questions = input.decisions as Array<{name:string; type:string; instructions:string; criteria?:string[]}> | undefined;
+  const unsafeName = (s: string) => Object.hasOwn(Object.prototype,s) || s === "prototype";
+  if (names?.some(unsafeName) || questions?.some(q => unsafeName(q.name) ||
+    (q.type === "noul" ? q.criteria !== undefined : (q.criteria?.length ?? 0)<2))
+    || questions && new Set(questions.map(q => q.name)).size !== questions.length) throw new Error("Invalid Exa fields or decision criteria.");
+  const structured = names ? { outputSchema:{ type:"object",properties:Object.fromEntries(names.map(n => [n,{type:"string"}])),required:names } } : {};
+  const decisions = questions ? { decisions:{ questions:Object.fromEntries(questions.map(({name,type,instructions,criteria}) => [name,
+    { type,instructions,criteria:type === "choice" ? Object.fromEntries(criteria!.map((c,i) => [`option${i+1}`,c])) : criteria }])) } } : {};
+  const highlights = input.highlightQuery || input.highlightCharacters || input.dynamic ?
+    { query:input.highlightQuery,maxCharacters:input.highlightCharacters,dynamic:input.dynamic,verbosity:input.highlightVerbosity } : true;
   return {
     query,
     numResults: input.numResults ?? DEFAULT_NUM_RESULTS,
     type,
     objective,
-    contents: { highlights: true, ...(maxAgeHours != null ? { maxAgeHours } : {}) },
+    contents: { highlights, ...(maxAgeHours != null ? { maxAgeHours } : {}), ...(input.snapshotAsOf ? { snapshotAsOf:input.snapshotAsOf } : {}) },
+    ...structured, ...decisions, userLocation:input.userLocation, moderation:input.moderation, additionalQueries:input.additionalQueries,
     includeDomains: input.includeDomains,
     excludeDomains: input.excludeDomains,
     startPublishedDate: input.startPublishedDate,

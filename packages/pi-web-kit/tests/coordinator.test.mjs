@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shareFetch, coordinate, requestScope } from "../src/coordinator.ts";
+import { shareFetch, coordinate, requestScope, GLOBAL_HTTP_CONCURRENCY } from "../src/coordinator.ts";
 import { requestText, ProviderRequestError } from "../src/http.ts";
 
 test("shared fetch cancellation is waiter-local and all-cancelled requests are cleaned", async () => {
@@ -47,6 +47,32 @@ test("queued cancellation never dispatches and scope identity separates accounts
   pending.forEach(resolve => resolve());
   await Promise.all(running);
   assert.equal(dispatched, false);
+});
+
+test("GET and POST share a quota across paths and representation headers, not accounts", () => {
+  const headers = { "X-Subscription-Token":"account", "Api-Version":"2026-07-31" };
+  const key = requestScope("https://provider.test/search?q=test",headers);
+  assert.equal(key,requestScope("https://provider.test/other", {...headers,"content-type":"application/json","X-Loc-City":"London"}));
+  assert.notEqual(key,requestScope("https://provider.test/other", {"X-Subscription-Token":"other"}));
+  assert.notEqual(key,requestScope("https://other.test/search",headers));
+});
+
+test("global admission bounds distinct accounts and removes cancelled waiters", async () => {
+  const gate = Promise.withResolvers();
+  const started = [];
+  const run = (i, signal = new AbortController().signal) =>
+    coordinate(`global-test-${i}`,signal,async () => { started.push(i); await gate.promise; });
+  const jobs = Array.from({length:GLOBAL_HTTP_CONCURRENCY},(_,i) => run(i));
+  const cancel = new AbortController();
+  const cancelled = run(-1,cancel.signal);
+  jobs.push(run(-2));
+  cancel.abort();
+  await assert.rejects(cancelled);
+  assert.equal(started.length,GLOBAL_HTTP_CONCURRENCY);
+  gate.resolve();
+  await Promise.all(jobs);
+  assert.equal(started.at(-1),-2);
+  assert.ok(!started.includes(-1));
 });
 
 test("queue capacity and HTTP total deadline fail without late dispatch", async t => {

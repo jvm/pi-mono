@@ -1148,8 +1148,11 @@ test("errors reject, fetch failures remain data, and all output surfaces exclude
   const h = await fixture(t);
   h.setProvider(async (url) => {
     if (String(url) === "https://api.exa.ai/search") return json({ results: [{
-      title: "synthetic-EXA_API_KEY-secret",
+      title: "Rejected target",
       url: "https://origin-user:origin-password@fixture.invalid/page?token=origin-token",
+    }, {
+      title: "synthetic-EXA_API_KEY-secret",
+      url: "https://fixture.invalid/page?token=origin-token",
       text: "Authorization: Bearer auth-header-secret",
       arbitrary: { cacheKey: "private-cache", responseBody: "private-body" },
     }] });
@@ -1157,6 +1160,7 @@ test("errors reject, fetch failures remain data, and all output surfaces exclude
   });
   succeeds(await h.script(`
     const r = await tools.web_search({query:"fixture",purpose:"Find sources"});
+    if (r.queries[0].resultCount !== 1 || r.queries[0].omittedResultCount !== 1) throw new Error("Expected one rejected target");
     if (r.queries[0].results[0].title.includes("synthetic")) throw new Error("Secret leak");
     const failures = await tools.web_fetch({urls:["https://fixture.invalid/fail"]});
     if (!failures.results[0].error) throw new Error("Expected per-item failure");
@@ -1169,7 +1173,7 @@ test("errors reject, fetch failures remain data, and all output surfaces exclude
     text(results.map(r=>r.reason.message));
   `));
   const serialized = outputSurfaces(h);
-  assert.doesNotMatch(serialized, /raw-backend-secret|auth-header-secret|origin-user|origin-password|origin-token|private-cache|private-body|synthetic-EXA_API_KEY-secret/);
+  assert.doesNotMatch(serialized, /Rejected target|raw-backend-secret|auth-header-secret|origin-user|origin-password|origin-token|private-cache|private-body|synthetic-EXA_API_KEY-secret/);
   for (const event of h.events.filter(e => e.structuredContent)) validates(h, event);
 });
 

@@ -1,4 +1,4 @@
-import { applySearchContextBudget, DEFAULT_CODE_RESULTS, MAX_CODE_CONTEXT_TOKENS, MAX_CODE_RESULTS, MAX_OUTPUT_BYTES, safePrefix } from "./limits.js";
+import { applySearchContextBudget, clipPassageRanges, DEFAULT_CODE_RESULTS, MAX_CODE_CONTEXT_TOKENS, MAX_CODE_RESULTS, MAX_OUTPUT_BYTES, safePrefix } from "./limits.js";
 import type { ExaCodeInput, ExaCodeResult, WebSearchResult } from "./types.js";
 
 /** Code search has no mode, cache, synthesis, beta, or legacy API overrides. */
@@ -46,8 +46,10 @@ export function boundCodeResult(value: ExaCodeResult): ExaCodeResult | { truncat
   const candidate = (characters: number, count = sources.length): ExaCodeResult => {
     const results = sources.slice(0, count).map(r => ({ ...r,
       ...(r.content != null ? { content: safePrefix(r.content, characters) } : {}),
+      ...(r.content && r.content.length > characters ? { truncated: true } : {}),
       ...(r.snippet != null ? { snippet: safePrefix(r.snippet, characters) } : {}),
     }));
+    results.forEach(clipPassageRanges);
     const contextCharacters = results.reduce((sum, r) => sum + (r.content?.length ?? 0), 0);
     return { ...value, results, resultCount: results.length, contextCharacters,
       omittedContextCharacters: (value.omittedContextCharacters ?? 0) + originalCharacters - contextCharacters,

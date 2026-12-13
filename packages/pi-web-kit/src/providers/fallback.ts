@@ -4,11 +4,18 @@ import { FirecrawlProvider } from "./firecrawl.js";
 import { MarkdownNewProvider } from "./markdown-new.js";
 import { TinyFishProvider } from "./tinyfish.js";
 import { exaFetchMaxAgeHours } from "./exa-contract.js";
+import { ProviderRequestError } from "../http.js";
 
 type FetchPage = WebFetchResult["results"][number];
 
 export function isMissingExaCrawlResult(page: FetchPage | undefined): boolean {
   return !page || !!page.error || typeof page.content !== "string" || !page.content.trim();
+}
+
+function refusal(details?: FetchPage["details"]): string | undefined {
+  const reason = details?.reason;
+  if (reason === "policy" || reason === "unsafe_content" || reason === "login_required" || reason === "bot_blocked") return reason;
+  if (details?.statusCode === 401 || details?.statusCode === 403 || details?.statusCode === 451) return "policy";
 }
 
 export async function applyExaFetchFallbacks(
@@ -19,13 +26,16 @@ export async function applyExaFetchFallbacks(
   signal?: AbortSignal,
 ): Promise<WebFetchResult> {
   const mappedPrimary = mapFetchResults(urls, primary);
+  if (config.exaRegion === "eu" || input.question || input.snapshotAsOf || input.subpages || input.verbosity ||
+    input.includeSections || input.excludeSections || input.linkStyle || input.links || input.imageLinks || input.richImageLinks)
+    return primary;
   const results = urls.map(url => {
     const page = mappedPrimary.get(url);
     return isMissingExaCrawlResult(page)
-      ? { url, requestedUrl: url, error: page?.error || "No content returned by Exa." }
+      ? { url, requestedUrl: url, details:page?.details, error: page?.error || "No content returned by Exa." }
       : page!;
   });
-  let missing = urls.filter((url, i) => isMissingExaCrawlResult(results[i]));
+  let missing = urls.filter((url, i) => isMissingExaCrawlResult(results[i]) && !refusal(results[i].details));
   if (missing.length === 0) return { ...primary, results };
   const hours = exaFetchMaxAgeHours(input);
   // Other backends cannot enforce Exa's cached-only policy.
@@ -42,19 +52,32 @@ export async function applyExaFetchFallbacks(
     let fetched: WebFetchResult;
     try {
       fetched = await provider.fetch({ urls: missing, maxAgeMs, refresh: input.refresh, urlSignals: input.urlSignals }, signal);
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
-      continue;
+      if (!(error instanceof ProviderRequestError)) throw error;
+      if (!refusal({reason:error.reason})) continue;
+      fetched = { provider:name, results:missing.map(url => ({ url, error:error.message, details:{reason:error.reason} })) };
     }
     const mapped = mapFetchResults(missing, fetched);
     missing = missing.filter((url) => {
       const item = mapped.get(url);
+      const reason = refusal(item?.details);
+      if (reason) {
+        results[urls.indexOf(url)] = {
+          url, requestedUrl:url, error:"Target page failed.", servedBy:name,
+          details:{ ...item?.details, reason, fallbackReason:"missing_exa_content" },
+        };
+        return false;
+      }
       if (!hasUsableContent(item)) return true;
       const index = urls.findIndex((candidate) => candidate === url);
       results[index] = {
         ...item,
         url: item.url,
         requestedUrl: url,
+        servedBy: name,
+        details: { ...item.details, fallbackReason:"missing_exa_content",
+          freshness:maxAgeMs == null ? "provider_default" : name === "tinyfish" ? `ttl:${Math.floor(maxAgeMs/1000)}` : `maxAge:${maxAgeMs}` },
         metadata: {
           ...(isRecord(item?.metadata) ? item.metadata : {}),
           fallbackProvider: name,
@@ -72,9 +95,9 @@ export async function applyExaFetchFallbacks(
 function fallbackProviders(config: WebKitConfig): Array<{ name: FetchProviderName; provider: FetchProvider }> {
   const providers: Array<{ name: FetchProviderName; provider: FetchProvider }> = [];
   if (config.apiKeys.tinyfish) providers.push({ name: "tinyfish", provider: new TinyFishProvider(config) });
-  if (config.apiKeys.firecrawl) providers.push({ name: "firecrawl", provider: new FirecrawlProvider(config) });
+  if (config.apiKeys.firecrawl && !config.firecrawlAnonymous) providers.push({ name: "firecrawl", provider: new FirecrawlProvider(config) });
   providers.push({ name: "markdown_new", provider: new MarkdownNewProvider(config) });
-  return providers;
+  return config.fallbackProviders?.flatMap(name => providers.filter(p => p.name === name)) ?? providers;
 }
 
 export function mapFetchResults(requested: string[], fetched: WebFetchResult): Map<string, FetchPage> {

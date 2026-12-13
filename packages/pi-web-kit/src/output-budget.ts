@@ -1,5 +1,5 @@
 import { boundCodeResult } from "./code-output.js";
-import { MAX_FETCH_LINK_OUTPUT_BYTES, MAX_OUTPUT_BYTES, safePrefix } from "./limits.js";
+import { clipPassageRanges, MAX_FETCH_LINK_OUTPUT_BYTES, MAX_OUTPUT_BYTES, safePrefix } from "./limits.js";
 import type { ExaCodeResult } from "./types.js";
 
 const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= MAX_OUTPUT_BYTES;
@@ -14,12 +14,27 @@ export function boundStructuredResult(result: any): unknown {
     return boundFetchResult(result);
   }
   if (fits(result)) return result;
+  if (result?.results?.length === 1 && Array.isArray(result.results[0].passages)) {
+    const page = result.results[0];
+    const candidate = (characters:number) => {
+      let remaining = characters;
+      const passages = page.passages.flatMap((p:any) => {
+        const text = safePrefix(p.text,remaining);
+        remaining -= text.length;
+        return text ? [{...p,text}] : [];
+      });
+      return { ...result,results:[{...page,passages,fullPageText:undefined,fullPageTruncated:!!page.fullPageText,
+        omittedPassageCount:page.omittedPassageCount+page.passages.length-passages.length,
+        omittedPassageCharacters:page.omittedPassageCharacters+page.passages.reduce((n:number,p:any)=>n+p.text.length,0)-characters+remaining }] };
+    };
+    if (fits(candidate(0))) return maximize(20000,candidate);
+  }
   if (Array.isArray(result?.queries) && result.queries.every((group: any) => Array.isArray(group?.results))) {
     return boundSearchResult(result);
   }
   if (result?.provider === "context7") {
     if (Array.isArray(result.codeSnippets) && Array.isArray(result.infoSnippets)) return boundDocumentation(result);
-    if (Array.isArray(result.results)) return boundLibraries(result);
+    if (result.libraryName && Array.isArray(result.results)) return boundLibraries(result);
   }
   return retry("Structured result exceeded 50KB; refine the request or use smaller limits.");
 }
@@ -39,8 +54,12 @@ function boundSearchResult(value: SearchOutput) {
       const results = group.results.slice(0, count).map(item => {
         const bounded = { ...item };
         for (const field of ["snippet", "content"]) {
-          if (typeof bounded[field] === "string") bounded[field] = safePrefix(bounded[field], characters);
+          if (typeof bounded[field] === "string" && bounded[field].length > characters) {
+            bounded[field] = safePrefix(bounded[field], characters);
+            bounded.truncated = true;
+          }
         }
+        clipPassageRanges(bounded);
         return bounded;
       });
       const contextCharacters = results.reduce((sum, item) => sum + (item.content?.length ?? 0), 0);
@@ -49,14 +68,18 @@ function boundSearchResult(value: SearchOutput) {
         omittedResultCount: (group.omittedResultCount ?? 0) + group.results.length - results.length };
     }),
   });
-  const maxCharacters = Math.max(0, ...value.queries.flatMap(group =>
-    group.results.flatMap(item => [item.snippet?.length ?? 0, item.content?.length ?? 0])));
+  const maxCharacters = value.queries.reduce((max,group) =>
+    group.results.reduce((n,item) => Math.max(n,item.snippet?.length ?? 0,item.content?.length ?? 0),max),0);
   const maxCount = Math.max(0, ...value.queries.map(group => group.results.length));
-  for (let count = maxCount; count >= 0; count--) {
-    if (!fits(candidate(0, count))) continue;
-    return maximize(maxCharacters, characters => candidate(characters, count));
+  // Keep a useful preview for each source rather than filling the budget with empty rows.
+  let low = 0, high = maxCount, count = -1;
+  while (low <= high) {
+    const mid = Math.floor((low+high)/2);
+    if (fits(candidate(Math.min(64,maxCharacters),mid))) { count = mid; low = mid+1; }
+    else high = mid-1;
   }
-  return retry("Search metadata exceeded 50KB; retry with fewer queries or results.");
+  if (count < 0) return retry("Search metadata exceeded 50KB; retry with fewer queries or results.");
+  return maximize(maxCharacters, characters => candidate(characters,count));
 }
 
 function boundFetchResult(value: FetchOutput) {

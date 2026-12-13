@@ -10,6 +10,7 @@ import { TinyFishProvider } from "./tinyfish.js";
 export function createSearchProvider(config: WebKitConfig, onDiagnostic?: ExaDiagnosticSink): SearchProvider {
   validateSearchProvider(config.provider_search);
   switch (config.provider_search) {
+    case "markdown_new": return new MarkdownNewProvider(config);
     case "exa": return new ExaProvider(config, onDiagnostic);
     case "tinyfish": return new TinyFishProvider(config);
     case "brave": return new BraveProvider(config);
@@ -20,6 +21,7 @@ export function createSearchProvider(config: WebKitConfig, onDiagnostic?: ExaDia
 export function createFetchProvider(config: WebKitConfig): FetchProvider {
   validateFetchProvider(config.provider_fetch);
   switch (config.provider_fetch) {
+    case "context7": return new Context7Provider(config);
     case "exa": return new ExaProvider(config);
     case "tinyfish": return new TinyFishProvider(config);
     case "markdown_new": return new MarkdownNewProvider(config);

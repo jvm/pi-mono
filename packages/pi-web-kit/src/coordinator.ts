@@ -4,13 +4,28 @@ const key = randomBytes(32);
 const MAX_SCOPES = 128;
 const MAX_QUEUED = 100;
 export const HTTP_CONCURRENCY = 3;
+export const GLOBAL_HTTP_CONCURRENCY = 12;
 type Scope = { active: number; queue: Array<() => void>; cooldown: number };
 const scopes = new Map<string, Scope>();
+const ready = new Set<Scope>();
+let active = 0;
 export class AdmissionError extends Error {}
+
+// Rotate ready accounts so a busy provider cannot monopolize global slots.
+function dispatch() {
+  while (active < GLOBAL_HTTP_CONCURRENCY && ready.size) {
+    const state = ready.values().next().value!;
+    ready.delete(state);
+    state.queue.shift()!();
+    if (state.queue.length && state.active < HTTP_CONCURRENCY) ready.add(state);
+  }
+}
 
 /** Never retain or expose credentials as coordination keys. */
 export function requestScope(url: string, headers?: HeadersInit): string {
-  const normalized = [...new Headers(headers).entries()].sort(([a], [b]) => a.localeCompare(b));
+  const normalized = [...new Headers(headers).entries()]
+    .filter(([name]) => ["authorization", "x-api-key", "x-subscription-token"].includes(name))
+    .sort(([a], [b]) => a.localeCompare(b));
   return createHmac("sha256", key).update(JSON.stringify([new URL(url).origin, normalized])).digest("hex");
 }
 
@@ -32,17 +47,20 @@ export async function coordinate<T>(identity: string, signal: AbortSignal, work:
     const cancelled = () => {
       const index = state.queue.indexOf(admit);
       if (index !== -1) state.queue.splice(index, 1);
+      if (!state.queue.length) ready.delete(state);
       signal.removeEventListener("abort", cancelled);
       reject(signal.reason);
     };
     const admit = () => {
       signal.removeEventListener("abort", cancelled);
       state.active++;
+      active++;
       resolve();
     };
     signal.addEventListener("abort", cancelled, { once: true });
-    if (state.active < HTTP_CONCURRENCY) admit();
-    else state.queue.push(admit);
+    state.queue.push(admit);
+    if (state.active < HTTP_CONCURRENCY) ready.add(state);
+    dispatch();
   });
   try {
     // Another in-flight response can extend Retry-After while this timer is
@@ -60,7 +78,9 @@ export async function coordinate<T>(identity: string, signal: AbortSignal, work:
     return await work(ms => { state.cooldown = Math.max(state.cooldown, Date.now() + Math.min(30_000, Math.max(0, ms))); });
   } finally {
     state.active--;
-    state.queue.shift()?.();
+    active--;
+    if (state.queue.length) ready.add(state);
+    dispatch();
     if (!state.active && !state.queue.length && state.cooldown <= Date.now()) scopes.delete(identity);
   }
 }

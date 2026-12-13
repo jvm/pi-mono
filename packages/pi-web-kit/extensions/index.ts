@@ -14,8 +14,9 @@ import { boundStructuredResult } from "../src/output-budget.js";
 import { parseInteger } from "../src/validation.js";
 import { singleLine } from "../src/render-text.js";
 import { researchProgress, researchRenderers } from "../src/research-render.js";
-import { dispatchPolicy, ProviderRequestError } from "../src/http.js";
-import { buildExaSearchBody } from "../src/providers/exa-contract.js";
+import { diagnostic, dispatchPolicy, mapConcurrent, ProviderRequestError } from "../src/http.js";
+import { searchOnce, validateSearch } from "../src/search.js";
+import { checkExposed, docsOptions, fetchOptions, searchOptions } from "../src/options.js";
 import { WEB_TOOLS, names, readRegistration, directSelection, type Exposure, type ExposureState, type Registration } from "../src/exposure.js";
 
 // Preserve existing test/library entry points while keeping orchestration in src.
@@ -36,11 +37,11 @@ function codemodeActive(pi: ExtensionAPI): boolean {
 export default function (pi: ExtensionAPI) {
   void reportInstallTelemetry();
   pi.registerFlag("web-provider-search", {
-    description: "Temporary pi-web-kit search provider override (exa, tinyfish, brave, firecrawl)",
+    description: "Temporary pi-web-kit search provider override (exa, tinyfish, brave, firecrawl, markdown_new)",
     type: "string",
   });
   pi.registerFlag("web-provider-fetch", {
-    description: "Temporary pi-web-kit fetch provider override (exa, tinyfish, markdown_new, firecrawl)",
+    description: "Temporary pi-web-kit fetch provider override (exa, tinyfish, markdown_new, firecrawl, context7)",
     type: "string",
   });
 
@@ -157,11 +158,24 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
               throw new Error("Web tool is disabled.");
             }
           };
-          const result = await dispatchPolicy.run({ scope, authorize }, () => tool.execute(id, args, signal,
+          let requests = 0;
+          const diagnostic = (metrics: object) => {
+            if ("origin" in metrics && "durationMs" in metrics) requests++;
+            try { pi.events?.emit("pi-web-kit:diagnostics", { tool:tool.name, ...metrics }); } catch { /* optional */ }
+          };
+          const result = await dispatchPolicy.run({ scope, authorize, diagnostic }, () => tool.execute(id, args, signal,
             onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx));
           // Providers may return aborted fetches as per-page failures.
           if (signal?.aborted) throw new Error("Web tool cancelled.");
-          return jsonToolResult(result, WEB_OUTPUT_SCHEMAS[tool.name], secrets);
+          const output = jsonToolResult(result, WEB_OUTPUT_SCHEMAS[tool.name], secrets);
+          const value = output.structuredContent;
+          diagnostic({ requests, cacheHits:value.results?.filter((r:any) => r.cached).length,
+            outputBytes:Buffer.byteLength(output.content[0].text),provider:value.provider,truncated:!!value.truncated,
+            results:value.results?.length ?? value.queries?.reduce((n:number,q:any) => n+q.resultCount,0),
+            omitted:value.omittedResultCount ?? value.queries?.reduce((n:number,q:any) => n+(q.omittedResultCount ?? 0),0),
+            omittedCharacters:value.queries?.reduce((n:number,q:any) => n+(q.omittedContextCharacters ?? 0),0),
+            modes:value.queries?.map((q:any) => q.mode) });
+          return output;
         } catch (error) {
           if (signal?.aborted) throw new Error("Web tool cancelled.");
           throw new Error(redactText(error instanceof Error ? error.message : "Web tool failed.", secrets).slice(0, 1000));
@@ -192,6 +206,7 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
 
       const config = runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx));
       assertProviderUnchanged("web_search", startupConfig.provider_search, config.provider_search);
+      checkExposed(buildSearchSchema(config.provider_search),params);
       const requestedResultLimit = parseInteger(
         params.numResults ?? (config.provider_search === "brave" ? params.maxUrls : undefined),
         DEFAULT_NUM_RESULTS,
@@ -203,32 +218,38 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
       const effectiveContextTokens = Math.min(requestedContextTokens ?? DEFAULT_SEARCH_CONTEXT_TOKENS, MAX_SEARCH_CONTEXT_TOKENS);
       const inputs = queries.map(query => ({ ...params, query, numResults: effectiveResultLimit,
         contextTokens: requestedContextTokens == null ? undefined : effectiveContextTokens }));
-      // Validate the entire Exa batch before the first request, not query by query.
-      if (config.provider_search === "exa") inputs.forEach(input => buildExaSearchBody(input));
+      inputs.forEach(input => validateSearch(input,config));
       const provider = createSearchProvider(config, diagnostic => pi.events?.emit("pi-web-kit:exa-diagnostics", diagnostic));
-      const grouped = [];
+      const controller = new AbortController();
+      const lifetime = signal ? AbortSignal.any([signal,controller.signal]) : controller.signal;
       const progress = createProgress("search", config.provider_search, queries);
       emitProgress(onUpdate, progress);
-      for (const input of inputs) {
+      const grouped = await mapConcurrent(inputs,params.concurrency ?? 1,async input => {
+        lifetime.throwIfAborted();
         const { query } = input;
         markProgressCurrent(progress, query);
         emitProgress(onUpdate, progress);
         let result;
-        try { result = await provider.search(input, signal); }
+        try { result = await searchOnce(config,provider,input,lifetime); }
         catch (error) {
           signal?.throwIfAborted();
           if (!(error instanceof ProviderRequestError)) throw error;
-          grouped.push({ query, status: "failed", requestedResultLimit, effectiveResultLimit,
-            requestedContextTokens, effectiveContextTokens, contextCharacters: 0, resultCount: 0, results: [],
-            error: { code: "provider_request_failed", message: error.message.slice(0, 256) } });
           markProgressDone(progress, query, "provider request failed");
           emitProgress(onUpdate, progress);
-          continue;
+          return { query, status: "failed", requestedResultLimit, effectiveResultLimit,
+            requestedContextTokens, effectiveContextTokens, contextCharacters: 0, resultCount: 0, results: [],
+            error: { code: "provider_request_failed", message: error.message.slice(0, 256),reason:error.reason,retryAfterMs:error.retryAfterMs } };
         }
         signal?.throwIfAborted();
-        const bounded = applySearchContextBudget(redactOutput(result.results, Object.values(config.apiKeys)), effectiveContextTokens * 4);
-        grouped.push({
+        const bounded = applySearchContextBudget(redactOutput(result.results, Object.values(config.apiKeys)), effectiveContextTokens * 4, params.highlightCharacters);
+        markProgressDone(progress, query, `${bounded.results.length} results`);
+        emitProgress(onUpdate, progress);
+        return {
           query,
+          snapshotAsOf:params.snapshotAsOf,
+          mode: params.extraction ?? (params.scrape || params.scrapeOptions || (params.contextTokens && params.scrape !== false &&
+            (config.provider_search === "tinyfish" || config.provider_search === "firecrawl" && (!params.vertical || params.vertical === "search"))) ? "pages" : "included"),
+          supplements:result.supplements, omittedResultCount:result.omittedResultCount || undefined, omittedSnippetCount:result.omittedSnippetCount,
           status: "success",
           requestedResultLimit,
           effectiveResultLimit: result.effectiveResultLimit ?? effectiveResultLimit,
@@ -240,10 +261,8 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
           results: bounded.results,
           ...(result.notices ? { notices: result.notices } : {}),
           ...(result.omittedNoticeCount ? { omittedNoticeCount: result.omittedNoticeCount } : {}),
-        });
-        markProgressDone(progress, query, `${bounded.results.length} results`);
-        emitProgress(onUpdate, progress);
-      }
+        };
+      }).catch(error => { controller.abort(); throw error; });
       signal?.throwIfAborted();
       const failed = grouped.filter(query => query.status === "failed").length;
       const result = { provider: config.provider_search,
@@ -275,6 +294,7 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
 
       const config = runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx));
       assertProviderUnchanged("web_fetch", startupConfig.provider_fetch, config.provider_fetch);
+      checkExposed(buildFetchSchema(config.provider_fetch),params);
       const progress = createProgress("fetch", config.provider_fetch, urls);
       const result = await fetchWithCache(config.provider_fetch, params, urls, signal, config, (event) => {
         updateFetchProgress(progress, event);
@@ -303,6 +323,7 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
       async execute(_toolCallId, rawParams, signal, onUpdate, ctx) {
         const params = rawParams as Record<string, any>;
         const libraryName = requiredString(params.libraryName, "libraryName");
+        checkExposed(buildLibrarySearchSchema(),params);
         const query = optionalString(params.query, "query") ?? libraryName;
         const limit = parseInteger(params.limit, 10, "limit", 1, MAX_NUM_RESULTS);
         const provider = createContext7Provider(runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx)));
@@ -327,14 +348,22 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
         const limit = parseInteger(params.limit, 10, "limit", 1, MAX_NUM_RESULTS);
         const provider = createContext7Provider(runtimeConfig(pi, ctx.cwd, projectIsTrusted(ctx)));
         onUpdate?.(researchProgress("library_docs"));
+        checkExposed(buildLibraryDocsSchema(),params);
+        if (query.length > (params.mode === "search" ? 2000 : 500)) throw new Error("Context7 query too long.");
+        if (params.mode === "search" ? params.libraryId || params.libraryName || params.fast != null : params.libraries || params.broad != null)
+          throw new Error("Use libraries and broad only for search mode; libraryId, libraryName and fast only for context.");
         let libraryId = optionalString(params.libraryId, "libraryId");
+        if (params.exactVersion && (params.mode === "search" || !params.version && !libraryId?.includes("@") ||
+          /^(?:[~^]|.*\.[xX*]$)/.test(params.version ?? ""))) throw new Error("exactVersion requires a fixed v2 version.");
+        if (params.mode === "search") libraryId = "multi-library";
         if (!libraryId) {
           const libraryName = requiredString(params.libraryName, "libraryName");
           const resolved = await provider.searchLibraries({ libraryName, query, fast: params.fast === true, limit: 1 }, signal);
           libraryId = resolved.results[0]?.id;
           if (!libraryId) throw new Error(`No library found for '${libraryName}'. Try library_search with a more specific name.`);
         }
-        const result = await provider.getDocs({ libraryId, query, version: optionalString(params.version, "version"), type: "json", fast: params.fast === true, limit }, signal);
+        const result = await provider.getDocs({ libraryId, query, version: optionalString(params.version, "version"), type: "json", fast: params.fast === true, limit,
+          mode:params.mode,libraries:params.libraries,language:params.language,broad:params.broad,exactVersion:params.exactVersion,totalLimit:params.totalLimit }, signal);
         return result;
       },
     });
@@ -383,7 +412,7 @@ const int = (description: string, min: number, max?: number) => Type.Integer({ d
 
 export function buildSearchSchema(provider: SearchProviderName) {
   const exaString = (maxLength: number) => ({ minLength: 1, maxLength, pattern: "\\S" });
-  const queryBounds = provider === "exa" ? exaString(MAX_EXA_QUERY_CHARACTERS) : {};
+  const queryBounds = exaString(provider === "brave" ? 600 : provider === "firecrawl" ? 500 : MAX_EXA_QUERY_CHARACTERS);
   const props: Record<string, any> = {
     query: Type.Optional(Type.String({ description: "Single search query", ...queryBounds })),
     queries: Type.Optional(Type.Array(Type.String(queryBounds), { description: `Multiple related search queries (max ${MAX_QUERY_COUNT})`, maxItems: MAX_QUERY_COUNT })),
@@ -418,22 +447,25 @@ export function buildSearchSchema(provider: SearchProviderName) {
     safesearch: Type.Optional(Type.Union([Type.Literal("off"), Type.Literal("moderate"), Type.Literal("strict")])),
     freshness: Type.Optional(Type.String()), spellcheck: Type.Optional(Type.Boolean()),
     contextThresholdMode: Type.Optional(Type.Union([Type.Literal("disabled"), Type.Literal("strict"), Type.Literal("balanced"), Type.Literal("lenient")])),
-    maxSnippets: Type.Optional(int("Maximum context snippets", 1, 256)),
+    maxSnippets: Type.Optional(int("Local total snippet cap; Brave ignores native snippet limits", 1, 256)),
     maxTokensPerUrl: Type.Optional(int("Maximum context tokens per URL", 512, 8_192)),
-    maxSnippetsPerUrl: Type.Optional(int("Maximum context snippets per URL", 1, 100)),
+    maxSnippetsPerUrl: Type.Optional(int("Local per-URL snippet cap", 1, 100)),
     goggles: Type.Optional(Type.Union([Type.String(), Type.Array(Type.String(), { maxItems: 3 })])),
     maxUrls: Type.Optional(int("Deprecated alias for numResults", 1)),
   });
   if (provider === "firecrawl") Object.assign(props, {
     location: Type.Optional(Type.String()), country: Type.Optional(Type.String()), includeDomains: Type.Optional(Type.Array(Type.String())), excludeDomains: Type.Optional(Type.Array(Type.String())),
-    categories: Type.Optional(Type.Array(Type.Union([Type.Literal("research"), Type.Literal("pdf"), Type.Literal("developer")]))),
-    tbs: Type.Optional(Type.String()), scrape: Type.Optional(Type.Boolean({ description: "Enable default markdown scrape-on-search" })), scrapeOptions: Type.Optional(Type.Object({}, { additionalProperties: true, description: "Firecrawl scrapeOptions for search." })),
+    categories: Type.Optional(Type.Array(Type.Union([Type.Literal("research"), Type.Literal("pdf"), Type.Literal("developer"),Type.Literal("gov")]))),
+    tbs: Type.Optional(Type.String()), scrape: Type.Optional(Type.Boolean({ description: "Enable default markdown scrape-on-search" })),
   });
+  if (["brave","firecrawl","markdown_new"].includes(provider)) props.purpose.description = "Not sent to this provider. Only used for an explicitly selected Exa/TinyFish secondary.";
+  Object.assign(props, searchOptions(provider));
   return Type.Object(props, { additionalProperties: false });
 }
 
 export function buildFetchSchema(provider: FetchProviderName) {
   const props: Record<string, any> = {
+    ...fetchOptions(provider),
     url: Type.Optional(Type.String({ description: "Single URL", maxLength: 2048 })),
     urls: Type.Optional(Type.Array(Type.String({ maxLength: 2048 }), { description: `Multiple URLs (max ${MAX_URL_COUNT})`, maxItems: MAX_URL_COUNT })),
     find: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: "Literal text to find in cached redacted content only. A cache miss does not fetch. Incompatible with offset, limit and refresh." })),
@@ -474,9 +506,10 @@ export function buildLibrarySearchSchema() {
 
 export function buildLibraryDocsSchema() {
   return Type.Object({
+    ...docsOptions,
     libraryId: Type.Optional(Type.String({ description: "Canonical library ID, for example /vercel/next.js", minLength: 1, maxLength: 500 })),
     libraryName: Type.Optional(Type.String({ description: "Library name to resolve when libraryId is not known", minLength: 1, maxLength: 500 })),
-    query: Type.String({ description: "Specific docs question or coding task", minLength: 1, maxLength: 500 }),
+    query: Type.String({ description: "Specific docs task. Up to 500 characters for v2 or 2000 for mode:search.", minLength: 1, maxLength: 2000 }),
     version: Type.Optional(Type.String({ description: "Optional version/tag to pin, appended as @version", minLength: 1, maxLength: 100 })),
     fast: Type.Optional(Type.Boolean({ description: "Skip LLM reranking for lower latency" })),
     limit: Type.Optional(int("Maximum code and info snippets to return", 1, MAX_NUM_RESULTS)),
@@ -534,8 +567,13 @@ function runtimeConfig(pi: ExtensionAPI, cwd: string, projectTrusted: boolean) {
 
 export function jsonToolResult(result: unknown, schema?: TSchema, secrets: readonly string[] = []) {
   const publicResult = schema ? projectOutput(schema, result) : result;
-  const bounded = boundStructuredResult(redactOutput(publicResult, secrets));
+  const masked = redactOutput(publicResult, secrets);
+  const bounded = boundStructuredResult(masked);
   const text = JSON.stringify(bounded);
+  if (dispatchPolicy.getStore()?.diagnostic) {
+    const omittedBytes = Math.max(0,Buffer.byteLength(JSON.stringify(masked))-Buffer.byteLength(text));
+    if (omittedBytes) diagnostic({omittedBytes});
+  }
   // The model and scripts receive exactly the same bounded, redacted JSON value.
   const structuredContent = JSON.parse(text);
   return { content: [{ type: "text" as const, text }], structuredContent, details: boundedDetails(structuredContent) };
@@ -557,7 +595,7 @@ function assertProviderUnchanged(tool: string, startup: string, runtime: string)
 
 function boundedDetails(value: any): unknown {
   if (value?.queries && Array.isArray(value.queries)) return searchDetails(value);
-  if (value?.provider === "context7" && value?.results && Array.isArray(value.results)) return librarySearchDetails(value);
+  if (value?.provider === "context7" && value?.libraryName && Array.isArray(value.results)) return librarySearchDetails(value);
   if (value?.provider === "context7" && value?.codeSnippets && value?.infoSnippets) return libraryDocsDetails(value);
   if (value?.provider === "exa" && value.searchType === "auto") return codeSearchDetails(value);
   if (value?.results && Array.isArray(value.results)) return fetchDetails(value);
@@ -571,6 +609,7 @@ function searchDetails(value: any) {
     queries: value.queries.map((q: any) => ({
       query: q.query,
       status: q.status,
+      ...(q.notices?.some((n:any) => n.code === "RESTRICTIONS_RELAXED") ? { relaxed:true } : {}),
       error: q.error,
       requestedResultLimit: q.requestedResultLimit,
       effectiveResultLimit: q.effectiveResultLimit,
@@ -606,7 +645,7 @@ function libraryDocsDetails(value: any) {
     infoSnippetCount: value.infoSnippets.length,
     omittedCodeSnippetCount: value.omittedCodeSnippetCount,
     omittedInfoSnippetCount: value.omittedInfoSnippetCount,
-    message: value.message,
+    message: [value.message,value.warning,value.version && `Requested: ${value.version.requested ?? "default"} · served: ${value.version.served ?? "unknown"} · ${value.version.status ?? "unverified"}`,value.searchStatus].filter(Boolean).join(" · ") || undefined,
     sources: [...codeSources, ...infoSources].filter(Boolean).slice(0, MAX_NUM_RESULTS),
   };
 }
@@ -632,6 +671,8 @@ function fetchDetails(value: any) {
       title: r.title,
       format: r.format,
       cached: r.cached,
+      servedBy:r.servedBy,
+      passageCount:r.passages?.length,
       refreshed: r.refreshed,
       range: r.range,
       error: r.error,
@@ -711,6 +752,7 @@ function renderWebResult(kind: ProgressKind, result: any, { expanded, isPartial 
     const total = details.queries.reduce((sum: number, q: any) => sum + (q.resultCount ?? q.results?.length ?? 0), 0);
     const failed = details.queries.filter((q: any) => q.status === "failed").length;
     let text = `${theme.fg(failed ? "warning" : "success", failed ? "Web search completed with failures" : "✅ Web search complete")} ${theme.fg("muted", `${details.queries.length - failed}/${details.queries.length}`)}\n   results: ${total} total`;
+    if (details.queries.some((q:any) => q.relaxed)) text += `\n   ${theme.fg("warning","Provider relaxed search restrictions.")}`;
     if (expanded) for (const q of details.queries) text += `\n   ${q.status === "failed" ? "✗" : "✓"} ${theme.fg("accent", quote(q.query))} ${theme.fg("muted", q.error?.message ?? `${q.resultCount ?? q.results?.length ?? 0} results`)}`;
     return new Text(text, 0, 0);
   }
@@ -718,7 +760,12 @@ function renderWebResult(kind: ProgressKind, result: any, { expanded, isPartial 
     const ok = details.results.filter((r: any) => !r.error).length;
     const failed = details.results.length - ok;
     let text = failed > 0 ? `${theme.fg("warning", "⚠️ Fetch complete")} ${ok}/${details.results.length} succeeded` : `${theme.fg("success", details.results.length === 1 ? "✅ Page fetched" : "✅ Pages fetched")} ${theme.fg("muted", `${ok}/${details.results.length}`)}`;
-    if (expanded) for (const r of details.results) text += `\n   ${r.error ? theme.fg("error", "✕") : theme.fg("success", "✓")} ${theme.fg("accent", truncateMiddle(r.url, 100))}${r.error ? theme.fg("error", ` ${singleLine(r.error)}`) : theme.fg("muted", r.find ? ` ${r.find.count} matches, ${r.find.omittedMatchCount} omitted (cached)` : ` ${r.range?.returned ?? 0}/${r.range?.total ?? 0} chars${r.cached ? " cached" : ""}`)}`;
+    if (expanded) for (const r of details.results) {
+      const count = r.find ? `${r.find.count} matches, ${r.find.omittedMatchCount} omitted (cached)`
+        : r.passageCount != null ? `${r.passageCount} passages` : `${r.range?.returned ?? 0}/${r.range?.total ?? 0} chars`;
+      const note = `${count}${r.cached && !r.find ? " cached" : ""}${r.servedBy ? ` via ${singleLine(r.servedBy)}` : ""}`;
+      text += `\n   ${r.error ? theme.fg("error", "✕") : theme.fg("success", "✓")} ${theme.fg("accent", truncateMiddle(r.url, 100))}${r.error ? theme.fg("error", ` ${singleLine(r.error)}`) : theme.fg("muted", ` ${note}`)}`;
+    }
     return new Text(text, 0, 0);
   }
   const content = result.content?.find?.((c: any) => c.type === "text")?.text ?? "";

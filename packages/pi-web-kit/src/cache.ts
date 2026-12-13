@@ -1,4 +1,5 @@
 import { FETCH_CACHE_MAX_BYTES, FETCH_CACHE_MAX_ENTRIES, FETCH_CACHE_TTL_MS } from "./limits.js";
+import type { Passage, Validators } from "./types.js";
 
 export type CachedPage = {
   provider: string;
@@ -9,6 +10,10 @@ export type CachedPage = {
   content: string;
   format: string;
   metadata?: Record<string, unknown>;
+  details?: Record<string, unknown>;
+  validators?: Validators;
+  passages?: Passage[];
+  servedBy?: string;
   links?: string[];
   imageLinks?: string[];
   omittedLinkCount?: number;
