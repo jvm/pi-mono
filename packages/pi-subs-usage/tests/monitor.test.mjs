@@ -263,6 +263,39 @@ test("Codex and OpenAI share one read-only reset breakdown, only in the modal", 
   assert.equal(fetch.mock.calls.filter(c => c.arguments[0] === CODEX_RESETS_URL).length, 2);
 });
 
+test("opening the panel mid-poll adds missing Codex details without rechecking quotas", async t => {
+  const h = harness(t, { configured: [cases[0], cases[3]] });
+  let finishGlm;
+  let finishCodex;
+  const fetch = t.mock.method(globalThis, "fetch", async url => {
+    if (url === ENDPOINTS["openai-codex"]) return Response.json({
+      ...cases[0].payload, rate_limit_reset_credits: { available_count: 2 },
+    });
+    if (url === ENDPOINTS.zai) return Response.json(cases[3].payload);
+    if (url === ZAI_RESETS_URLS.zai) return new Promise(resolve => { finishGlm = resolve; });
+    if (url === CODEX_RESETS_URL) return new Promise(resolve => { finishCodex = resolve; });
+    assert.fail("unexpected request");
+  });
+  h.emit("session_start");
+  await flush();
+  assert.match(h.status(), / \| 2\]$/);
+  assert.equal(fetch.mock.callCount(), 3);
+  const panel = openPanel(h);
+  panel.press("r");
+  await flush();
+  assert.equal(typeof finishCodex, "function");
+  finishGlm(Response.json({ success: false }));
+  await flush();
+  assert.match(panel.render(), /Refreshing/);
+  finishCodex(Response.json({ available_count: 2, total_earned_count: 4 }));
+  await flush();
+  assert.doesNotMatch(panel.render(), /Refreshing/);
+  assert.match(panel.render(), /2 available · 4 earned/);
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(h.authReads.length, 2);
+  await panel.close();
+});
+
 test("a late credit breakdown cannot restore a previous session or delay its quota reading", async t => {
   const h = harness(t, { configured: [cases[0]] });
   let finish;

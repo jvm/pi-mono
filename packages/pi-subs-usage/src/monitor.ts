@@ -62,9 +62,12 @@ export class UsageMonitor {
   private published?: string;
   private enabled = true;
   private redraw?: () => void;
+  private readonly deferredDetails: (() => void)[] = [];
 
   watch(redraw: () => void): () => void {
     this.redraw = redraw;
+    // Codex may already have returned while another provider is still pending.
+    for (const load of this.deferredDetails.splice(0)) load();
     return () => { if (this.redraw === redraw) this.redraw = undefined; };
   }
 
@@ -120,6 +123,7 @@ export class UsageMonitor {
 
   private cancelRefresh(): void {
     this.generation++;
+    this.deferredDetails.length = 0;
     this.controller?.abort();
     this.controller = undefined;
     this.flight = undefined;
@@ -166,6 +170,7 @@ export class UsageMonitor {
     this.flight = this.poll(ctx, controller.signal, generation).finally(() => {
       clearTimeout(timeout);
       if (generation === this.generation) {
+        this.deferredDetails.length = 0;
         this.controller = undefined;
         this.flight = undefined;
         this.render();
@@ -227,8 +232,8 @@ export class UsageMonitor {
             this.cache.set(key, { provider, identity, fetchedAt, snapshot, message: "" });
             // GLM has no inline balance. Codex needs a second read only for the
             // modal breakdown. Share it on the same effective request as usage.
-            if (request.provider === "zai" || request.provider === "zai-coding-cn" ||
-                (this.redraw && request.provider === "openai-codex" && snapshot.resetCredits)) {
+            const loadInventory = () => {
+              if (!current() || signal.aborted) return;
               result.inventory ??= abortable(fetchResetCredits(request, signal), signal).then(raw => {
                 if (request.provider !== "openai-codex") return parseZaiResets(raw, Date.now());
                 const credits = parseResetCredits(raw);
@@ -239,6 +244,12 @@ export class UsageMonitor {
                 snapshot.resetCredits = credits;
                 this.render();
               }));
+            };
+            if (request.provider === "zai" || request.provider === "zai-coding-cn") {
+              loadInventory();
+            } else if (request.provider === "openai-codex" && snapshot.resetCredits) {
+              if (this.redraw) loadInventory();
+              else this.deferredDetails.push(loadInventory);
             }
           } catch (error) {
             if (!current()) return;
@@ -248,7 +259,9 @@ export class UsageMonitor {
           this.render();
         }
       }));
-      await Promise.all(resets);
+      // Reads start concurrently. Include any appended when the panel joins
+      // during another inventory read, under the same abort deadline.
+      for (const reset of resets) await reset;
     } catch (error) {
       if (current()) {
         this.cache.clear();
