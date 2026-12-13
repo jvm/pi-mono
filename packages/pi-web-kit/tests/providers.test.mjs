@@ -51,7 +51,7 @@ test("Brave maps the effective result limit to native parameters", async () => {
   }
 });
 
-test("Brave uses POST for Goggles and caps its native query constraints", async () => {
+test("Brave uses POST for Goggles without clipping legal long queries", async () => {
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     assert.equal(url, "https://api.search.brave.com/res/v1/llm/context");
@@ -61,12 +61,12 @@ test("Brave uses POST for Goggles and caps its native query constraints", async 
     assert.equal(body.maximum_number_of_urls, 3);
     assert.equal(body.maximum_number_of_tokens, 1_024);
     assert.equal(body.spellcheck, false);
-    assert(body.q.length <= 400);
-    assert(body.q.split(" ").length <= 50);
+    assert(body.q.length > 400);
+    assert.equal(body.q.split(" ").length, 65);
     return new Response(JSON.stringify({ grounding: { generic: [] }, sources: {} }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const query = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
+    const query = Array.from({ length: 65 }, (_, i) => `word${i}`).join(" ");
     await new BraveProvider(cfg({ brave: "test-key" })).search({ query, goggles: ["one", "two"], numResults: 3, contextTokens: 500, spellcheck: false });
   } finally {
     globalThis.fetch = oldFetch;
@@ -104,7 +104,7 @@ test("TinyFish paginates without its ignored limit parameter and slices returned
     pages.push(page);
     const start = page * 10;
     return new Response(JSON.stringify({
-      total_results: 30,
+      total_results: 10,
       results: Array.from({ length: 10 }, (_, i) => ({ title: `R${start + i}`, url: `https://example.test/${start + i}` })),
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -123,13 +123,14 @@ test("TinyFish deduplicates canonical-equivalent result URLs", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({
     results: [
       { url: "https://example.test/a" },
-      { url: "https://example.test/a/#section" },
+      { url: "https://example.test/a#section" },
+      { url: "https://example.test/a/" },
       { url: "https://example.test/b" },
     ],
   }), { status: 200, headers: { "content-type": "application/json" } });
   try {
-    const result = await new TinyFishProvider(cfg({ tinyfish: "test-key" })).search({ query: "q", numResults: 2 });
-    assert.deepEqual(result.results.map((item) => item.url), ["https://example.test/a", "https://example.test/b"]);
+    const result = await new TinyFishProvider(cfg({ tinyfish: "test-key" })).search({ query: "q", numResults: 3 });
+    assert.deepEqual(result.results.map((item) => item.url), ["https://example.test/a", "https://example.test/a/", "https://example.test/b"]);
   } finally {
     globalThis.fetch = oldFetch;
   }
@@ -153,7 +154,7 @@ test("TinyFish never requests a page above its service maximum", async () => {
   }
 });
 
-test("TinyFish normalizes incompatible freshness filters before the request", async () => {
+test("TinyFish rejects incompatible freshness filters before the request", async () => {
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const params = new URL(url).searchParams;
@@ -164,14 +165,14 @@ test("TinyFish normalizes incompatible freshness filters before the request", as
     return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    await new TinyFishProvider(cfg({ tinyfish: "test-key" })).search({
+    await assert.rejects(new TinyFishProvider(cfg({ tinyfish: "test-key" })).search({
       query: "q",
       domainType: "research_paper",
       pubYearMin: 2025,
       pubYearMax: 2020,
       recencyMinutes: 60,
       afterDate: "2025-01-01",
-    });
+    }), /Incompatible/);
   } finally {
     globalThis.fetch = oldFetch;
   }

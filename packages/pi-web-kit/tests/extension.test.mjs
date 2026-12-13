@@ -173,7 +173,7 @@ test("cache keys include canonical URL and config-derived fetch defaults", () =>
 });
 
 test("range metadata includes previous/next and offset truncation", () => {
-  const result = pageSlice({ provider: "exa", cacheKey: "k", url: "u", content: "abcdef", format: "markdown", fetchedAt: 1 }, 2, 2, true, false);
+  const result = pageSlice({ provider: "exa", cacheKey: "k", url: "https://u.test", content: "abcdef", format: "markdown", fetchedAt: 1 }, 2, 2, true, false);
   assert.equal(result.content, "cd");
   assert.deepEqual(result.range, { offset: 2, limit: 2, returned: 2, total: 6, truncated: true, hasPrevious: true, hasNext: true, nextOffset: 4 });
   assert.equal(result.cacheKey, undefined);

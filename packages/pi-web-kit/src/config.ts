@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { FetchProviderName, SearchProviderName, WebKitConfig } from "./types.js";
 
-const SEARCH = ["exa", "tinyfish", "brave", "firecrawl"] as const;
-const FETCH = ["exa", "tinyfish", "markdown_new", "firecrawl"] as const;
+const SEARCH = ["exa", "tinyfish", "brave", "firecrawl", "markdown_new"] as const;
+const FETCH = ["exa", "tinyfish", "markdown_new", "firecrawl", "context7"] as const;
 const DEFAULT_CONFIG: WebKitConfig = {
   enabled: true,
   provider_search: "exa",
@@ -62,12 +62,34 @@ export function resolveConfig(
   validateSearchProvider(cfg.provider_search);
   validateFetchProvider(cfg.provider_fetch);
   if (typeof cfg.enabled !== "boolean") throw new Error("enabled must be a boolean.");
+  for (const key of ["allowSnapshots", "firecrawlAnonymous"] as const) {
+    if (cfg[key] !== undefined && typeof cfg[key] !== "boolean") throw new Error(`Invalid ${key}.`);
+  }
+  for (const [list, allowed] of [[cfg.fallbackProviders, ["tinyfish","firecrawl","markdown_new"]], [cfg.secondaryProviders, SEARCH]] as const) {
+    if (list !== undefined && (!Array.isArray(list) || list.some(p => !(allowed as readonly string[]).includes(p)) || list.length !== new Set(list).size))
+      throw new Error("Invalid provider allowlist.");
+  }
+  if (cfg.firecrawlHosts !== undefined && (!Array.isArray(cfg.firecrawlHosts) ||
+    cfg.firecrawlHosts.some(host => typeof host !== "string" || !/^[a-z0-9.-]+$/.test(host)))) throw new Error("Invalid firecrawlHosts.");
+  if (cfg.exaRegion !== undefined && !["eu","us"].includes(cfg.exaRegion)) throw new Error("Invalid exaRegion.");
+  if (cfg.exaRegion === "eu") {
+    cfg.apiKeys.exa = env.EXA_EU_API_KEY;
+    if (!cfg.apiKeys.exa) delete cfg.apiKeys.exa;
+    cfg.fallbackProviders = [];
+    cfg.secondaryProviders = [];
+  }
   return cfg;
 }
 
 function merge(base: WebKitConfig, patch: PartialConfig): WebKitConfig {
   if (Object.hasOwn(patch, "toolExposure")) throw new Error("toolExposure was removed; exposure follows active codemode.");
   return {
+    fallbackProviders: patch.fallbackProviders ?? base.fallbackProviders,
+    secondaryProviders: patch.secondaryProviders ?? base.secondaryProviders,
+    exaRegion: patch.exaRegion ?? base.exaRegion,
+    firecrawlAnonymous: patch.firecrawlAnonymous ?? base.firecrawlAnonymous,
+    allowSnapshots: patch.allowSnapshots ?? base.allowSnapshots,
+    firecrawlHosts: patch.firecrawlHosts ?? base.firecrawlHosts,
     enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
     provider_search: patch.provider_search ?? base.provider_search,
     provider_fetch: patch.provider_fetch ?? base.provider_fetch,
@@ -100,6 +122,7 @@ function readConfigFile(path: string): PartialConfig | undefined {
 
 export function requireKey(config: WebKitConfig, provider: "exa" | "tinyfish" | "brave" | "firecrawl" | "context7"): string {
   const key = config.apiKeys[provider];
+  if (!key && provider === "exa" && config.exaRegion === "eu") throw new Error("EU Exa requires EXA_EU_API_KEY.");
   const envName = PROVIDER_ENV_NAMES[provider];
   if (!key) throw new Error(`${provider} provider requires ${envName} or apiKeys.${provider} in project or agent-directory pi-web-kit config.`);
   return key;

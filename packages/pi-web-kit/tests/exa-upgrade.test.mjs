@@ -35,7 +35,7 @@ function harness(t, sink, env = {}) {
   extension({
     registerFlag() {}, getFlag() {}, registerTool(tool) { tools.set(tool.name, tool); },
     on(name, handler) { if (name === "session_start") start = handler; },
-    events: { emit(name, data) { events.push({ name, data }); sink?.(data); } },
+    events: { emit(name, data) { if (name === "pi-web-kit:exa-diagnostics") { events.push({ name, data }); sink?.(data); } } },
   });
   const ctx = { cwd, mode: "print", isProjectTrusted: () => false };
   start({}, ctx);
@@ -204,6 +204,8 @@ test("diagnostics for HTTP failures and cancellation never echo raw bodies or ab
   const controller = new AbortController();
   globalThis.fetch = async () => { controller.abort("private-abort"); return json({ results: [] }); };
   await assert.rejects(h.call("web_search", { query: "q", purpose: "Find sources" }, controller.signal));
+  // The cancelled waiter can return before shared HTTP work finishes unwinding.
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.events[1].data.error, "cancelled");
   assert.doesNotMatch(JSON.stringify(h.events), /private-/);
 });
@@ -666,7 +668,7 @@ test("all search providers mask cross-provider credentials before the snippet cu
         const row = { url: "https://redaction.test/", title: "T", highlights: [text], snippet: text, snippets: [text], markdown: text };
         return json({ results: [row], total_results: 1, grounding: { generic: [row] }, data: { web: [row] } });
       });
-      const result = (await h.call("web_search", { query: "q", purpose: "Find sources" })).structuredContent;
+      const result = (await h.call("web_search", { query: "q", purpose: "Find sources", extraction:"discovery" })).structuredContent;
       const snippet = result.queries[0].results[0].snippet;
       assert.equal(snippet, "x".repeat(994) + "******");
       assert.doesNotMatch(JSON.stringify(result), /synthetic-context-key/);

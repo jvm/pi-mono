@@ -178,15 +178,13 @@ for (const provider of ["tinyfish", "firecrawl"]) {
   });
 }
 
-test("registered TinyFish search preserves one-sided and reversed date/year bounds", async t => {
+test("registered TinyFish search preserves one-sided bounds and rejects reversed bounds", async t => {
   const h = harness(t, { PI_WEB_KIT_PROVIDER_SEARCH: "tinyfish", TINYFISH_API_KEY: "synthetic-tinyfish" });
   const cases = [
     [{ beforeDate: "2020-01-01" }, { before_date: "2020-01-01" }],
     [{ afterDate: "2020-01-01" }, { after_date: "2020-01-01" }],
     [{ domainType: "research_paper", pubYearMax: 2020 }, { pub_year_max: "2020" }],
     [{ domainType: "research_paper", pubYearMin: 2020 }, { pub_year_min: "2020" }],
-    [{ beforeDate: "2020-01-01", afterDate: "2025-01-01" }, { after_date: "2020-01-01", before_date: "2025-01-01" }],
-    [{ domainType: "research_paper", pubYearMin: 2025, pubYearMax: 2020 }, { pub_year_min: "2020", pub_year_max: "2025" }],
   ];
   let expected;
   t.mock.method(globalThis, "fetch", async url => {
@@ -200,6 +198,8 @@ test("registered TinyFish search preserves one-sided and reversed date/year boun
     expected = bounds;
     await h.call("web_search", { query: "historical research", ...input });
   }
+  await assert.rejects(h.call("web_search",{ query:"q", beforeDate:"2020-01-01",afterDate:"2025-01-01" }),/Reversed/);
+  await assert.rejects(h.call("web_search",{ query:"q",domainType:"research_paper",pubYearMin:2025,pubYearMax:2020 }),/Reversed/);
 });
 
 for (const provider of ["markdown_new", "exa"]) {
@@ -525,7 +525,7 @@ test("all registered provider paths reject redirects for credential-bearing requ
           throw new TypeError("fetch failed: unexpected redirect");
         });
         await assert.rejects(h.call("web_search", { query: "q", purpose: "Find q" }));
-        if (["tinyfish", "exa"].includes(fetch)) await assert.rejects(h.call("web_fetch", { url: a }));
+        if (fetch !== "markdown_new") await assert.rejects(h.call("web_fetch", { url: a }));
         else assert.ok((await h.call("web_fetch", { url: a })).structuredContent.results[0].error);
         await assert.rejects(h.call("library_search", { libraryName: "lib" }));
         await assert.rejects(h.call("library_docs", { libraryId: "/example/lib", query: "q" }));

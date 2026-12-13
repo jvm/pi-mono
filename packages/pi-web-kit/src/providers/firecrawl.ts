@@ -1,49 +1,41 @@
-import { asSnippet, asText, mapConcurrent, normalizeUrls, requestJson } from "../http.js";
-import { DEFAULT_NUM_RESULTS, FETCH_CONCURRENCY } from "../limits.js";
-import type { FetchInput, FetchProvider, SearchInput, SearchProvider, WebKitConfig } from "../types.js";
+import { mapConcurrent, normalizeUrls, pageFailure, ProviderRequestError, requestJson } from "../http.js";
+import { FETCH_CONCURRENCY } from "../limits.js";
+import { fireSearch, failedTarget, validateFireSearch } from "./firecrawl-search.js";
+import { passages } from "../evidence.js";
+import { safeUrl, urlsMatch } from "../urls.js";
+import type { FetchInput, FetchProvider, SearchInput, SearchProvider, WebKitConfig, WebFetchResult } from "../types.js";
 import { requireKey } from "../config.js";
 
 export class FirecrawlProvider implements SearchProvider, FetchProvider {
   private key: string;
-  constructor(private config: WebKitConfig) { this.key = requireKey(config, "firecrawl"); }
-  private headers() { return { "content-type": "application/json", authorization: `Bearer ${this.key}` }; }
+  constructor(private config: WebKitConfig) { this.key = config.firecrawlAnonymous ? "" : requireKey(config, "firecrawl"); }
+  private headers() { return { "content-type": "application/json", ...(this.key ? { authorization: `Bearer ${this.key}` } : {}) }; }
 
   async search(input: SearchInput, signal?: AbortSignal) {
-    const data = await requestJson<any>("https://api.firecrawl.dev/v2/search", {
-      method: "POST", headers: this.headers(), signal, timeoutMs: 45000,
-      body: JSON.stringify({
-        query: input.query,
-        limit: input.numResults ?? DEFAULT_NUM_RESULTS,
-        location: input.location,
-        country: input.country,
-        includeDomains: input.includeDomains,
-        excludeDomains: input.excludeDomains,
-        categories: input.categories,
-        tbs: input.tbs,
-        scrapeOptions: input.scrapeOptions ?? (input.scrape === true || input.contextTokens ? {
-          formats: ["markdown"],
-          onlyMainContent: true,
-          maxAge: input.maxAge,
-        } : undefined),
-      }),
-    });
-    const list = data.data?.web ?? data.web ?? data.data ?? [];
-    return { provider: "firecrawl" as const, query: input.query, results: list.map((r: any, i: number) => {
-      const content = asText(r.markdown ?? r.content ?? r.highlights);
-      return {
-        title: r.title, url: r.url, snippet: asSnippet(r.highlights ?? r.description ?? content, [this.key, ...Object.values(this.config.apiKeys)]), content,
-        contentFormat: content ? (r.markdown ? "markdown" as const : "text" as const) : undefined,
-        siteName: r.siteName, position: i + 1,
-      };
-    }).filter((r: any) => r.url) };
+    validateFireSearch(input,this.config.firecrawlHosts);
+    const result = await fireSearch(input,this.headers(),Object.values(this.config.apiKeys),signal);
+    if (input.extraction === "pages" && result.results.length) {
+      const selected = result.results.slice(0,input.pageLimit ?? 3);
+      const pages = await this.fetch({ urls:selected.map(r => r.url) },signal);
+      for (const row of selected) {
+        const page = pages.results.find(p => urlsMatch(p.requestedUrl, row.url));
+        if (page?.content && !page.error) Object.assign(row,{ content:page.content, fetchedUrl:page.url, evidence:"extracted", contentFormat:"markdown",passageLengths:undefined });
+        else result.notices?.push({code:"EXTRACTION_FAILED",message:"Selected page unavailable; retained search evidence."});
+      }
+    }
+    return result;
   }
 
-  async fetch(input: FetchInput, signal?: AbortSignal) {
+  async fetch(input: FetchInput, signal?: AbortSignal): Promise<WebFetchResult> {
     const urls = normalizeUrls(input);
     const results = await mapConcurrent(urls, FETCH_CONCURRENCY, async (url) => {
+      if (this.config.firecrawlHosts && !this.config.firecrawlHosts.includes(new URL(url).hostname))
+        return {url,requestedUrl:url,error:"Target page failed.",details:{reason:"policy"}};
       try {
         const format = input.format ?? "markdown";
-        const formats = [format];
+        const formats: unknown[] = [input.question ? { type:"highlights",query:input.question } : input.product ? "product" : format];
+        if (input.links) formats.push("links");
+        if (input.imageLinks) formats.push("images");
         const data = await requestJson<any>("https://api.firecrawl.dev/v2/scrape", {
           method: "POST", headers: this.headers(), signal: input.urlSignals?.get(url) ?? signal, timeoutMs: 90000,
           body: JSON.stringify({
@@ -53,15 +45,30 @@ export class FirecrawlProvider implements SearchProvider, FetchProvider {
             waitFor: input.waitFor,
             mobile: input.mobile,
             location: input.location,
+            includeTags:input.includeTags,excludeTags:input.excludeTags,storeInCache:input.storeInCache,
+            minAge:input.cacheOnly ? 1 : undefined,lockdown:input.lockdown,
+            redactPII:input.redactPII,checkPromptInjection:input.checkPromptInjection,zeroDataRetention:input.zeroDataRetention,
+            parsers:input.pdf ? [{ type:"pdf", ...input.pdf as object }] : undefined,
             maxAge: input.refresh === true ? 0 : input.maxAge ?? input.maxAgeMs,
           }),
         });
         const d = data.data ?? data;
-        const selected = selectFirecrawlContent(d, format);
+        const m = d.metadata ?? {};
+        const details = { statusCode:m.statusCode,cacheState:m.cacheState,cachedAt:m.cachedAt,
+          numPages:m.numPages,totalPages:m.totalPages,warning:d.warning ? "Provider returned a scrape warning; checks may be incomplete." : undefined };
+        if (data.success === false || data.error || failedTarget(d)) return { url,requestedUrl:url,error:"Target page failed.",details };
+        const selected = input.product ? d.product : selectFirecrawlContent(d, format);
         const content = stringifyContent(selected);
-        return { url: d.url ?? url, requestedUrl: url, content, format, title: d.metadata?.title, metadata: d.metadata ?? d };
+        if (m.url != null && !safeUrl(m.url)) return { url,requestedUrl:url,error:"Target page failed.",details };
+        const final = safeUrl(m.url) ?? safeUrl(d.url) ?? safeUrl(m.sourceURL) ?? url;
+        if (this.config.firecrawlHosts && !this.config.firecrawlHosts.includes(new URL(final).hostname))
+          return {url,requestedUrl:url,error:"Target page failed.",details:{reason:"policy"}};
+        return { url:final, requestedUrl: url,
+          content, format:input.product ? "json" as const : format, title: m.title, metadata: m, details, links:d.links, imageLinks:d.images,
+          passages:input.question ? passages(d.highlights) : undefined };
       } catch (e) {
-        return { url, requestedUrl: url, error: e instanceof Error ? e.message : String(e) };
+        if (e instanceof ProviderRequestError) return pageFailure(url,e);
+        throw e;
       }
     });
     return { provider: "firecrawl" as const, results };

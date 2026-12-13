@@ -1,9 +1,12 @@
 import { withoutContent } from "../http.js";
-import type { WebFetchResult } from "../types.js";
-import { urlsMatch } from "../urls.js";
+import type { WebFetchResult, FetchInput } from "../types.js";
+import { urlsMatch, safeUrl } from "../urls.js";
+import { passages, sourceId } from "../evidence.js";
+import { safePrefix } from "../limits.js";
+import { redactText } from "../output.js";
 
 /** Reserve identities before considering legacy, identity-less redirect results. */
-export function mapExaContents(urls: string[], data: any): WebFetchResult {
+export function mapExaContents(urls: string[], data: any, input: FetchInput = {}, secrets: string[] = []): WebFetchResult {
   if (data?.results != null && !Array.isArray(data.results)) throw new Error("Provider returned invalid JSON.");
   const results: any[] = (data?.results ?? []).filter((r: any) => r && typeof r === "object");
   const statuses: any[] = Array.isArray(data?.statuses) ? data.statuses : [];
@@ -33,8 +36,25 @@ export function mapExaContents(urls: string[], data: any): WebFetchResult {
   }
   return { provider: "exa", results: urls.map(url => {
     const r = matched.get(url);
-    if (!r) return { url, requestedUrl: url, error: "No content returned by Exa contents endpoint." };
+    const status = statuses.find(s => urlsMatch(s?.id,url));
+    if (!r) {
+      const code = status?.error?.httpStatusCode;
+      const blocked = code === 403 || code === 401 || code === 451 || /policy|unsafe|forbidden|restricted/i.test(status?.error?.tag ?? "");
+      return { url, requestedUrl: url, error: "No content returned by Exa contents endpoint.",
+        details:{statusCode:Number.isInteger(code) ? code : undefined, reason:blocked ? "policy" : code === 404 ? "page_not_found" : undefined} };
+    }
+    const extras = r.extras ?? r;
     return { url: r.url ?? url, requestedUrl: url, title: r.title, content: r.text ?? r.summary ?? "",
-      format: "markdown", metadata: withoutContent(r) };
+      format: "markdown", metadata: withoutContent(r), links:extras.links,imageLinks:extras.imageLinks,
+      passages:input.question ? passages(r.highlights) : undefined,
+      details:{ author:r.author,publishedDate:r.publishedDate, snapshotAt:r.snapshotAt,
+        cacheState:["cached","crawled"].includes(status?.source) ? status.source : undefined,
+        upstreamTruncated:r.text?.length >= 100000 || r.truncated === true,
+        richImages:input.richImageLinks && Array.isArray(extras.richImageLinks) ? extras.richImageLinks.slice(0,10)
+          .filter((v:any) => safeUrl(v?.url ?? v?.src)).map((v:any) => ({url:v.url ?? v.src,alt:v.alt ?? v.description})) : undefined,
+        subpages:input.subpages && Array.isArray(r.subpages) ? r.subpages.slice(0,Number(input.subpages))
+          .filter((p:any) => safeUrl(p.url) && new URL(p.url).origin === new URL(url).origin).map((p:any) => ({ url:p.url,sourceId:sourceId(p.url),title:p.title,
+            content:typeof p.text === "string" ? safePrefix(redactText(p.text,secrets),1000) : undefined,truncated:p.text?.length>1000 })) : undefined,
+      } };
   }) };
 }

@@ -8,10 +8,47 @@ const MAX_CHARS = 50_000;
 const MAX_LINES = 2_000;
 
 /** Only operational transport failures may become per-query failure data. */
-export class ProviderRequestError extends Error {}
+export class ProviderRequestError extends Error {
+  constructor(message: string, readonly reason?: string, readonly retryAfterMs?: number) { super(message); }
+}
 
 // Keep policy local to the originating tool, including concurrent sessions.
-export const dispatchPolicy = new AsyncLocalStorage<{ scope: string; authorize: () => void }>();
+export const dispatchPolicy = new AsyncLocalStorage<{ scope: string; authorize: () => void; diagnostic?: (data: object) => void }>();
+
+export function diagnostic(data: object) {
+  try { dispatchPolicy.getStore()?.diagnostic?.(data); } catch { /* optional observer */ }
+}
+
+function retryDelay(headers: Headers) {
+  const retry = headers.get("retry-after");
+  if (!retry) return;
+  const ms = /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+  return Number.isFinite(ms) ? Math.min(86_400_000, Math.max(0, Math.ceil(ms))) : undefined;
+}
+
+async function failure(res: Response) {
+  // Classify only; never interpolate provider error bodies or headers into errors.
+  const body = await readBoundedText(res, 16384).catch(() => "");
+  const reason = /unsafe_content|prompt_injection|unsafe_page/i.test(body) ? "unsafe_content"
+    : res.status === 403 || res.status === 451 ? "policy"
+    : /no_relevant_content/i.test(body) ? "no_relevant_content"
+    : /page_not_found/i.test(body) ? "page_not_found"
+    : /unsupported|not_supported/i.test(body) ? "unsupported"
+    : /page_unavailable/i.test(body) ? "page_unavailable"
+    : /no_match/i.test(body) ? "no_match"
+    : /lockdown_cache_miss|no_cached_data/i.test(body) ? "cache_miss"
+    : res.status === 402 || /insufficient.credits|credit.balance/i.test(body) ? "credits"
+    : /daily|per.day/i.test(body) ? "daily_quota"
+    : /quota/i.test(body) ? "quota"
+    : res.status === 429 ? "throttled"
+    : res.status === 401 ? "authentication" : res.status >= 500 ? "unavailable" : undefined;
+  return new ProviderRequestError(`Provider request failed (HTTP ${res.status}).`, reason, retryDelay(res.headers));
+}
+
+export function pageFailure(url: string, error: unknown) {
+  if (!(error instanceof ProviderRequestError)) throw error;
+  return { url, requestedUrl: url, error: error.message, details: { reason: error.reason, retryAfterMs: error.retryAfterMs } };
+}
 
 export function truncateText(text: string, maxChars = MAX_CHARS): string {
   const lines = text.split(/\r?\n/);
@@ -20,7 +57,7 @@ export function truncateText(text: string, maxChars = MAX_CHARS): string {
 }
 
 async function withResponseTimeout<T>(url: string, init: RequestInit & { timeoutMs?: number },
-  consume: (res: Response) => Promise<T>): Promise<T> {
+  consume: (res: Response) => Promise<T>, dispatched: () => void): Promise<T> {
   const controller = new AbortController();
   const timeoutMs = init.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
@@ -34,29 +71,27 @@ async function withResponseTimeout<T>(url: string, init: RequestInit & { timeout
     return await coordinate(requestScope(url, rest.headers), signal, async cooldown => {
       authorize?.();
       let response: Response;
+      dispatched();
       try { response = await fetch(url, { ...rest, signal, redirect: "error" }); }
       catch (error) {
         if (signal.aborted) throw error;
         // Redirect/policy failures must not be presented as a completed search.
         if (error instanceof TypeError && !/redirect/i.test(String(error.cause ?? error.message))) {
-          throw new ProviderRequestError("Provider network request failed.");
+          throw new ProviderRequestError("Provider network request failed.", "unavailable");
         }
         throw error;
       }
-      if (response.status === 429) {
-        const retry = response.headers.get("retry-after");
-        if (retry) {
-          const ms = /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
-          if (Number.isFinite(ms)) cooldown(ms);
-        }
-      }
+      if (response.status === 429) cooldown(retryDelay(response.headers) ?? 0);
       const result = await consume(response);
       signal.throwIfAborted();
       return result;
     });
   } catch (error) {
-    if (init.signal?.aborted) throw new Error("Web tool cancelled.");
-    if (controller.signal.aborted) throw new ProviderRequestError(`Request timed out after ${timeoutMs}ms`);
+    if (init.signal?.aborted) {
+      if (init.signal.reason?.name === "TimeoutError") throw new ProviderRequestError("Query deadline exceeded.","timeout");
+      throw new Error("Web tool cancelled.");
+    }
+    if (controller.signal.aborted) throw new ProviderRequestError(`Request timed out after ${timeoutMs}ms`, "timeout");
     if (error instanceof AdmissionError) throw new ProviderRequestError(error.message);
     throw error;
   } finally {
@@ -64,27 +99,42 @@ async function withResponseTimeout<T>(url: string, init: RequestInit & { timeout
   }
 }
 
-export async function requestJson<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
-  const { text } = await requestText(url, init);
+export async function requestJson<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}, observe?: (headers: Headers) => void): Promise<T> {
+  const { text, headers } = await requestText(url, init);
+  observe?.(headers);
   if (!text) return undefined as T;
-  try { return JSON.parse(text) as T; }
+  try {
+    const data = JSON.parse(text);
+    const costDollars = data?.costDollars?.total;
+    const credits = data?.creditsUsed ?? data?.data?.creditsUsed ?? data?.data?.metadata?.creditsUsed;
+    const tokens = data?.usage?.total_tokens ?? data?.usage?.totalTokens;
+    if ([costDollars, credits, tokens].some(Number.isFinite)) diagnostic({ origin: new URL(url).origin,
+      ...Object.fromEntries(Object.entries({costDollars, credits, tokens}).filter(([,n]) => Number.isFinite(n) && n >= 0)) });
+    return data as T;
+  }
   catch { throw new Error("Provider returned invalid JSON."); }
 }
 
 /** Keep both text and JSON deadlines active until the bounded body is consumed. */
-export function requestText(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ text: string; headers: Headers }> {
-  return withResponseTimeout(url, init, async res => {
-    if (!res.ok) {
-      void res.body?.cancel().catch(() => undefined);
-      throw new ProviderRequestError(`Provider request failed (HTTP ${res.status}).`);
-    }
-    return { text: await readBoundedText(res), headers: res.headers };
-  });
+export async function requestText(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ text: string; headers: Headers }> {
+  const start = performance.now();
+  let status: number | undefined, bytes = 0, dispatched = false;
+  try {
+    return await withResponseTimeout(url, init, async res => {
+      status = res.status;
+      if (!res.ok) throw await failure(res);
+      const text = await readBoundedText(res);
+      bytes = Buffer.byteLength(text);
+      return { text, headers: res.headers };
+    }, () => { dispatched = true; });
+  } finally {
+    if (dispatched) diagnostic({ origin: new URL(url).origin, status, bytes, durationMs: Math.round(performance.now()-start) });
+  }
 }
 
-async function readBoundedText(res: Response): Promise<string> {
+async function readBoundedText(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string> {
   const tooLarge = () => new Error(`Provider response exceeded ${MAX_RESPONSE_BYTES} bytes.`);
-  if (Number(res.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
+  if (Number(res.headers.get("content-length")) > maxBytes) {
     void res.body?.cancel().catch(() => undefined);
     throw tooLarge();
   }
@@ -103,7 +153,7 @@ async function readBoundedText(res: Response): Promise<string> {
       });
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_RESPONSE_BYTES) throw tooLarge();
+      if (bytes > maxBytes) throw tooLarge();
       chunks.push(decoder.decode(value, { stream: true }));
     }
     chunks.push(decoder.decode());

@@ -31,6 +31,7 @@ export const SEARCH_RESULT_LIMITS: Readonly<Record<SearchProviderName, number | 
   brave: 50,
   firecrawl: 100,
   tinyfish: undefined,
+  markdown_new: 5,
 };
 export const TINYFISH_MAX_PAGE = 10;
 export const MAX_OFFSET = 10_000_000;
@@ -50,7 +51,9 @@ export function capSearchResultLimit(provider: SearchProviderName, requested: nu
   return Math.min(requested, SEARCH_RESULT_LIMITS[provider] ?? requested);
 }
 
-export function applySearchContextBudget<T extends { content?: string }>(results: T[], maxCharacters: number) {
+export function applySearchContextBudget<T extends { content?: string; passageLengths?: unknown; passageScores?: unknown }>(
+  results: T[], maxCharacters: number, perSource = Infinity,
+) {
   let remaining = maxCharacters;
   let remainingContentResults = results.filter((result) => typeof result.content === "string").length;
   let contextCharacters = 0;
@@ -58,14 +61,28 @@ export function applySearchContextBudget<T extends { content?: string }>(results
   const bounded = results.map((result) => {
     if (typeof result.content !== "string") return result;
     const share = Math.max(0, Math.floor(remaining / remainingContentResults));
-    const content = safePrefix(result.content, share);
+    const content = safePrefix(result.content, Math.min(share,perSource));
     remaining -= content.length;
     remainingContentResults--;
     contextCharacters += content.length;
     omittedContextCharacters += result.content.length - content.length;
-    return { ...result, content };
+    let start = 0;
+    const passageRanges = Array.isArray(result.passageLengths) ? result.passageLengths.slice(0,100).flatMap((len,i) => {
+      const from = start;
+      start += len+1;
+      return from < content.length ? [{rank:i+1,start:from,end:Math.min(from+len,content.length),truncated:from+len>content.length,
+        score:Array.isArray(result.passageScores) ? result.passageScores[i] : undefined}] : [];
+    }) : undefined;
+    return { ...result, content, passageRanges, ...(content.length < result.content.length ? { truncated: true } : {}) };
   });
   return { results: bounded, contextCharacters, omittedContextCharacters };
+}
+
+export function clipPassageRanges(row: { content?: string; passageRanges?: unknown }) {
+  const end = row.content?.length ?? 0;
+  if (Array.isArray(row.passageRanges)) row.passageRanges = row.passageRanges
+    .filter(p => p.start < end)
+    .map(p => ({ ...p, end: Math.min(p.end,end), truncated: p.truncated || p.end > end }));
 }
 
 export function safePrefix(value: string, maxChars: number): string {

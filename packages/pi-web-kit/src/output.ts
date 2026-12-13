@@ -10,10 +10,44 @@ const omitted = () => Type.Optional(Type.Integer({ minimum: 0 }));
 const links = () => Type.Optional(Type.Array(Type.String({ maxLength: MAX_URL_LENGTH }), { maxItems: MAX_FETCH_LINKS }));
 const truncated = object({ truncated: Type.Literal(true), message: Type.String() });
 const output = (schema: TSchema) => Type.Union([schema, truncated]);
+const strings = () => Type.Optional(Type.Array(Type.String()));
+const records = (fields: Record<string, TSchema>) => Type.Optional(Type.Array(object(fields)));
+const citation = { url:Type.String(),title:string() };
+const supplements = Type.Optional(object({
+  places: records({title:string(),url:string(),address:string()}),
+  scopes: records({name:string(),indexed:boolean()}),
+  stock: records({ symbol:string(),price:number(),currency:string(),change:number(),asOf:string(),delay:string() }),
+  catalogue: records({ provider:Type.String(),capability:Type.String(),creditsCost:number(),perRecord:boolean() }),
+  company: Type.Optional(object({ name:string(),industry:string(),domain:string(),description:string(),asOf:string() })),
+  generated: records({ field:Type.String(),text:Type.String() }),
+  grounding: records({field:string(),confidence:string(),citations:records(citation)}),
+  decisions: records({ name:Type.String(),type:Type.String(),choice:string(),noul:number(),score:number(),confidence:number(),
+    probabilities:records({label:Type.String(),probability:Type.Number()}) }),
+}));
+const pageFields = {
+  sourceId:string(), servedBy:string(), fetchedAt:number(), fallbackReason:string(),statusCode:number(),
+  cacheState:string(),cachedAt:string(),revalidated:boolean(), author:string(),publishedDate:string(),language:string(),
+  canonicalUrl:string(),iframeLinks:links(),unmatchedSelectors:strings(),candidateSelectors:strings(),
+  estimatedTokens:number(),conversionMethod:string(),upstreamTruncated:boolean(),snapshotAt:string(),
+  numPages:number(),totalPages:number(),warning:string(),untrusted:boolean(),contentCheck:string(),
+  providerOffset:number(),nextProviderOffset:number(),totalLength:number(),searchStatus:string(),
+  freshness:string(),extractionMethod:string(),
+  richImages:records({url:Type.String(),alt:string()}),subpages:records({...citation,sourceId:string(),content:string(),truncated:boolean()}),
+};
+const snippetMetadata = { rank:number(),generationDate:string(),libraryId:string() };
 const searchSource = object({
   url: Type.String(), title: string(), snippet: string(), content: string(),
   contentFormat: Type.Optional(Type.Union([Type.Literal("markdown"), Type.Literal("text")])),
   siteName: string(), publishedDate: string(), position: number(),
+  fetchedUrl:string(),sourceId:string(),providers:strings(),duplicateOf:string(),group:string(),evidence:string(),truncated:boolean(),
+  passageRanges:records({rank:Type.Integer(),start:Type.Integer(),end:Type.Integer(),truncated:boolean(),score:number()}),
+  mergedPosition:number(),omittedSnippetCount:omitted(),
+  signals:Type.Optional(object({ structural:number(),semantic:number(),articleRank:number(),seedOverlap:number() })),
+  author:string(),authors:strings(),publisher:string(),year:number(),venue:string(),citations:number(),pdfUrl:string(),
+  fetchedTimestamp:Type.Optional(Type.Union([Type.Number(),Type.String()])),mediaUrl:string(),
+  entities:records({id:string(),type:string(),title:string(),doi:string(),venue:string(),year:number(),authors:strings(),citations:number()}),
+  license:string(),recordId:string(),primaryId:string(),fullTextLicensed:boolean(),jurisdiction:string(),court:string(),
+  courtType:string(),cites:strings(),citedAs:strings(),updatedAt:string(),
 });
 const notices = Type.Optional(Type.Array(object({
   code: Type.String({ maxLength: 64 }), message: Type.String({ maxLength: MAX_EXA_MESSAGE_CHARACTERS }),
@@ -37,14 +71,19 @@ export const WEB_OUTPUT_SCHEMAS: Record<string, TSchema> = {
     queries: Type.Array(object({
       ...searchFields,
       status: Type.Union([Type.Literal("success"), Type.Literal("failed")]),
-      error: Type.Optional(object({ code: Type.Literal("provider_request_failed"), message: Type.String({ maxLength: 256 }) })),
+      mode:string(),snapshotAsOf:string(),supplements,omittedSnippetCount:omitted(),
+      error: Type.Optional(object({ code: Type.Literal("provider_request_failed"), message: Type.String({ maxLength: 256 }),reason:string(),retryAfterMs:number() })),
     })),
   })),
   web_fetch: output(object({
     provider: Type.String(),
     results: Type.Array(Type.Union([
-      object({ url: Type.String(), error: Type.String() }),
+      object({ ...pageFields,url: Type.String(), error: Type.String(),reason:string(),retryAfterMs:number() }),
+      object({ ...pageFields, url:Type.String(),fetchedUrl:Type.String(),title:string(),cached:Type.Boolean(),refreshed:Type.Boolean(),
+        passages:Type.Array(object({text:Type.String(),rank:Type.Integer(),heading:string(),relevance:number()})),
+        omittedPassageCount:omitted(),omittedPassageCharacters:omitted(),fullPageText:string(),fullPageTruncated:boolean() }),
       object({
+        ...pageFields,
         url: Type.String(), fetchedUrl: Type.String(), cached: Type.Literal(true),
         find: object({
           term: Type.String(), caseSensitive: Type.Boolean(), units: Type.Literal("UTF-16"),
@@ -54,6 +93,7 @@ export const WEB_OUTPUT_SCHEMAS: Record<string, TSchema> = {
         }),
       }),
       object({
+        ...pageFields,
         url: Type.String(), fetchedUrl: Type.String(), title: string(), content: Type.String(),
         format: Type.Union([Type.Literal("markdown"), Type.Literal("html"), Type.Literal("json")]),
         cached: Type.Boolean(), refreshed: Type.Boolean(),
@@ -79,14 +119,19 @@ export const WEB_OUTPUT_SCHEMAS: Record<string, TSchema> = {
   })),
   library_docs: output(object({
     provider: Type.Literal("context7"), libraryId: Type.String(), query: Type.String(),
-    omittedCodeSnippetCount: omitted(), omittedInfoSnippetCount: omitted(),
+    omittedCodeSnippetCount: omitted(), omittedInfoSnippetCount: omitted(), localOmittedCode:omitted(), localOmittedInfo:omitted(),
     message: string(),
+    warning:string(),searchStatus:string(),searchReason:string(),searchVersion:string(),
+    version:Type.Optional(object({ requested:string(),served:string(),status:string(),libraryId:string(),exactMatch:Type.Boolean(),
+      libraries:records({libraryId:string(),requested:string(),served:string(),status:string()}) })),
     codeSnippets: Type.Array(object({
+      ...snippetMetadata,
       codeTitle: string(), codeDescription: string(), codeLanguage: string(), codeTokens: number(),
       codeId: string(), pageTitle: string(), sourceFile: string(), isDynamic: boolean(),
       codeList: Type.Optional(Type.Array(object({ language: Type.String(), code: Type.String() }))),
     })),
     infoSnippets: Type.Array(object({
+      ...snippetMetadata,
       pageId: string(), breadcrumb: string(), content: Type.String(), contentTokens: number(),
     })),
   })),
@@ -163,6 +208,8 @@ export function publicPageError(error: unknown): string {
     || /^Request timed out after \d+ms$/.test(error)
     || /^No content returned(?: by (?:TinyFish|Exa(?: contents endpoint)?))?\.$/.test(error)
     || error === "Provider returned invalid JSON."
+    || error === "Target page failed."
+    || error === "No relevant passages returned."
     || /^Provider response exceeded \d+ bytes\.$/.test(error)
   )) return error;
   return "Provider could not fetch this page.";
