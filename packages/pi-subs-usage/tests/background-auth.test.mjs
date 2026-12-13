@@ -115,6 +115,10 @@ test("real Pi entrypoint skips seven inactive slow key commands on startup and r
     zai: { baseUrl: cases[3].baseUrl, api: "openai-completions", apiKey: cases[3].token, models: [{ id: "safe" }] },
   } }));
   const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL") {
+      assert.equal(init.headers.Authorization, cases[3].token);
+      return Response.json({ success: false });
+    }
     assert.equal(url, "https://api.z.ai/api/monitor/usage/quota/limit");
     assert.equal(init.headers.Authorization, `Bearer ${cases[3].token}`);
     await delay(30); // Leave the event loop observable while a safe request runs.
@@ -134,7 +138,7 @@ test("real Pi entrypoint skips seven inactive slow key commands on startup and r
     await delay(20);
     assert.equal(await h.commandCount(), 0);
     assert.equal(h.auth.mock.callCount(), cycle + 1, "only the safe model may resolve auth");
-    assert.equal(fetch.mock.callCount(), cycle + 1);
+    assert.equal(fetch.mock.callCount(), 2 * (cycle + 1));
     for (const selected of h.models.filter(m => m.provider === "opencode-go")) {
       assert.equal(h.status(selected), blocked);
     }

@@ -3,9 +3,9 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveUsageRequest } from "./auth.js";
 import { formatUsage } from "./format.js";
-import { abortable, fetchUsageJson, REQUEST_TIMEOUT_MS } from "./http.js";
-import { parseUsage } from "./parse.js";
-import { errorMessage, isUsageProvider, type UsageProvider, type UsageSnapshot } from "./types.js";
+import { abortable, fetchResetCredits, fetchUsageJson, REQUEST_TIMEOUT_MS } from "./http.js";
+import { parseResetCredits, parseUsage, parseZaiResets } from "./parse.js";
+import { errorMessage, isUsageProvider, type ResetCredits, type UsageProvider, type UsageSnapshot } from "./types.js";
 
 export const STATUS_KEY = "pi-subs-usage";
 export const POLL_MS = 120_000;
@@ -15,10 +15,15 @@ export function isOffline(): boolean {
   return /^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "");
 }
 
-interface CachedUsage {
-  identity?: string;
+export interface Reading {
+  provider: UsageProvider;
+  fetchedAt?: number;
   snapshot?: UsageSnapshot;
   message: string;
+}
+
+interface CachedUsage extends Reading {
+  identity?: string;
 }
 
 interface Target {
@@ -30,6 +35,7 @@ interface Target {
 interface FetchedUsage {
   payload: unknown;
   fetchedAt: number;
+  inventory?: Promise<ResetCredits[] | undefined>;
 }
 
 function digest(value: unknown): string {
@@ -55,6 +61,39 @@ export class UsageMonitor {
   private message = "usage unavailable";
   private published?: string;
   private enabled = true;
+  private redraw?: () => void;
+  private readonly deferredDetails: (() => void)[] = [];
+
+  watch(redraw: () => void): () => void {
+    this.redraw = redraw;
+    // Codex may already have returned while another provider is still pending.
+    for (const load of this.deferredDetails.splice(0)) load();
+    return () => { if (this.redraw === redraw) this.redraw = undefined; };
+  }
+
+  /** Project the cache only. Never resolve credentials or expose request digests to the UI. */
+  details() {
+    const readings: Reading[] = [];
+    const current = this.model && isUsageProvider(this.model.provider)
+      ? this.cache.get(modelKey(this.model)) ?? { provider: this.model.provider, message: this.message }
+      : undefined;
+    const state = { readings, hasCurrent: !!current, refreshing: !!this.flight };
+    if (!this.enabled) return { ...state, message: "Monitoring off · /subs-usage on to resume" };
+    if (isOffline()) return { ...state, message: "Offline · usage checks paused" };
+
+    // Prefer the selected model's scoped windows over another model on the same
+    // account. Native OpenAI and its Codex fallback can also share one reading.
+    const seen = new Set<string>();
+    const add = ({ provider, identity, snapshot, fetchedAt, message }: CachedUsage) => {
+      const key = snapshot && identity ? identity : `${provider}:${message}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      readings.push({ provider, snapshot, fetchedAt, message });
+    };
+    if (current) add(current);
+    for (const cached of this.cache.values()) add(cached);
+    return { ...state, message: readings.length ? undefined : "No supported subscriptions configured" };
+  }
 
   start(ctx: ExtensionContext): void {
     this.stop();
@@ -84,6 +123,7 @@ export class UsageMonitor {
 
   private cancelRefresh(): void {
     this.generation++;
+    this.deferredDetails.length = 0;
     this.controller?.abort();
     this.controller = undefined;
     this.flight = undefined;
@@ -91,6 +131,7 @@ export class UsageMonitor {
 
   stop(): void {
     this.cancelRefresh();
+    this.redraw = undefined;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     this.cache.clear();
@@ -129,6 +170,7 @@ export class UsageMonitor {
     this.flight = this.poll(ctx, controller.signal, generation).finally(() => {
       clearTimeout(timeout);
       if (generation === this.generation) {
+        this.deferredDetails.length = 0;
         this.controller = undefined;
         this.flight = undefined;
         this.render();
@@ -140,6 +182,7 @@ export class UsageMonitor {
   private async poll(ctx: ExtensionContext, signal: AbortSignal, generation: number): Promise<void> {
     const current = () => generation === this.generation && !isOffline();
     const requests = new Map<string, Promise<FetchedUsage>>();
+    const resets: Promise<void>[] = [];
     try {
       const groups = new Map<UsageProvider, Target[]>();
       const nextCache = new Map<string, CachedUsage>();
@@ -148,7 +191,7 @@ export class UsageMonitor {
         if (!isUsageProvider(model.provider)) continue;
         const key = modelKey(model);
         if (nextCache.has(key)) continue;
-        nextCache.set(key, this.cache.get(key) ?? { message: "loading" });
+        nextCache.set(key, this.cache.get(key) ?? { provider: model.provider, message: "loading" });
         const targets = groups.get(model.provider) ?? [];
         targets.push({ key, model, provider: model.provider });
         groups.set(model.provider, targets);
@@ -171,7 +214,7 @@ export class UsageMonitor {
             const identity = digest(request);
             const previous = this.cache.get(key);
             if (previous?.identity !== identity) {
-              this.cache.set(key, { identity, message: "loading" });
+              this.cache.set(key, { provider, identity, message: "loading" });
               this.render();
             }
             let pending = requests.get(identity);
@@ -181,24 +224,44 @@ export class UsageMonitor {
                 .then(payload => ({ payload, fetchedAt: Date.now() }));
               requests.set(identity, pending);
             }
-            const { payload, fetchedAt } = await pending;
+            const result = await pending;
             if (!current()) return;
             signal.throwIfAborted();
-            this.cache.set(key, {
-              identity,
-              // Normalize once at fetch time, including relative reset times
-              // and model-specific windows. Switching only renders this snapshot.
-              snapshot: parseUsage(request.provider, payload, model.id, fetchedAt),
-              message: "",
-            });
+            const { payload, fetchedAt } = result;
+            const snapshot = parseUsage(request.provider, payload, model.id, fetchedAt);
+            this.cache.set(key, { provider, identity, fetchedAt, snapshot, message: "" });
+            // GLM has no inline balance. Codex needs a second read only for the
+            // modal breakdown. Share it on the same effective request as usage.
+            const loadInventory = () => {
+              if (!current() || signal.aborted) return;
+              result.inventory ??= abortable(fetchResetCredits(request, signal), signal).then(raw => {
+                if (request.provider !== "openai-codex") return parseZaiResets(raw, Date.now());
+                const credits = parseResetCredits(raw);
+                return credits && [credits];
+              }).catch(() => undefined);
+              resets.push(result.inventory.then(credits => {
+                if (!credits || !current() || signal.aborted) return;
+                snapshot.resetCredits = credits;
+                this.render();
+              }));
+            };
+            if (request.provider === "zai" || request.provider === "zai-coding-cn") {
+              loadInventory();
+            } else if (request.provider === "openai-codex" && snapshot.resetCredits) {
+              if (this.redraw) loadInventory();
+              else this.deferredDetails.push(loadInventory);
+            }
           } catch (error) {
             if (!current()) return;
             // A failed account must not retain a misleading numerical reading.
-            this.cache.set(key, { message: errorMessage(error) });
+            this.cache.set(key, { provider, message: errorMessage(error) });
           }
           this.render();
         }
       }));
+      // Reads start concurrently. Include any appended when the panel joins
+      // during another inventory read, under the same abort deadline.
+      for (const reset of resets) await reset;
     } catch (error) {
       if (current()) {
         this.cache.clear();
@@ -212,6 +275,7 @@ export class UsageMonitor {
 
   private render(): void {
     if (!this.ctx) return;
+    this.redraw?.();
     let status: string | undefined;
     if (this.enabled && this.model && isUsageProvider(this.model.provider)) {
       const cached = this.cache.get(modelKey(this.model));

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- Show Mistral API and Vibe Code budget usage and reset times.
+- Show available Codex resets and regional GLM reset cards as counts in the footer, with reset accounting and known expiry times in the panel. All reads are passive.
+
+### Changed
+
+- Open the current subscription with `/subs-usage` and press Tab to see all configured subscriptions. Use `/subs-usage refresh` for a refresh without the panel.
+- Prioritize exhausted windows, compact crowded meters, share adjacent reset times, and reserve empty and full bars for actual boundaries.
+
 ## [0.1.3] - 2026-12-12
 
 - Recheck offline mode after asynchronous authentication before sending quota requests.

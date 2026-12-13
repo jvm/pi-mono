@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchUsageJson, MAX_RESPONSE_BYTES, abortable } from "../src/http.ts";
+import { fetchResetCredits, fetchUsageJson, MAX_RESPONSE_BYTES, abortable } from "../src/http.ts";
 import { ENDPOINTS } from "../src/auth.ts";
 import { errorMessage } from "../src/types.ts";
 
@@ -17,6 +17,16 @@ test("quota HTTP uses read-only requests, no redirect forwarding, and no respons
     return Response.json({ usage: { rolling: { percent: 5 } } });
   });
   assert.deepEqual(result, { usage: { rolling: { percent: 5 } } });
+});
+
+test("reset inventory rejects unrelated providers and crossed regional credentials before sending", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected request"));
+  await assert.rejects(fetchResetCredits(request, signal()), /custom endpoint unsupported/);
+  for (const provider of ["zai", "openai-codex"]) {
+    const crossed = { ...request, provider, url: ENDPOINTS["zai-coding-cn"] };
+    await assert.rejects(fetchResetCredits(crossed, signal()), /custom endpoint unsupported/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("rejects arbitrary destinations, oversized bodies, invalid JSON, and HTTP failures", async () => {

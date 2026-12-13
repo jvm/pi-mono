@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatReset, formatUsage } from "../src/format.ts";
-import { parseUsage, durationLabel } from "../src/parse.ts";
+import { parseUsage, durationLabel, parseResetCredits, parseZaiResets } from "../src/parse.ts";
 import { cases, NOW, RESET, WEEK_RESET } from "./fixtures.mjs";
 
 process.env.TZ = "UTC";
@@ -11,6 +11,46 @@ for (const fixture of cases) {
     assert.ok(formatUsage(result, NOW).startsWith(fixture.expected));
   });
 }
+
+test("Mistral keeps separate budgets and shows a shared reset once", () => {
+  const { payload, expected } = cases.find(c => c.provider === "mistral");
+  const render = data => formatUsage(parseUsage("mistral", data, "", NOW), NOW);
+  assert.equal(render(payload), `${expected} ${formatReset(RESET, NOW)}`);
+  assert.equal(render({ vibe_budget: payload.vibe_budget }), `Vibe ▏░░░░░ 0.5% ${formatReset(RESET, NOW)}`);
+  assert.throws(() => render({ api_budget: { usage_percentage: null } }), /invalid quota data/);
+});
+
+test("Codex banked resets are optional, whole, and distinct from automatic resets", () => {
+  const { payload, id } = cases[0];
+  const render = available_count => formatUsage(parseUsage("openai-codex", {
+    ...payload, rate_limit_reset_credits: { available_count },
+  }, id, NOW), NOW);
+  const usage = formatUsage(parseUsage("openai-codex", payload, id, NOW), NOW);
+  for (const invalid of [null, undefined, "2", -1, 0.5, 1e20]) assert.equal(render(invalid), usage);
+  for (const count of [0, 1, 3]) assert.equal(render(count), `${usage} | ${count}`);
+  assert.deepEqual(parseResetCredits({ available_count: 1, total_earned_count: 8, credits: [
+    { status: "available", expires_at: "invalid" }, { status: "unknown", title: "sensitive" },
+  ] }), { available: 1, earned: 8 });
+});
+
+test("a crowded status leads with exhausted model windows and keeps reset credits visible", () => {
+  const windows = ["5h", "7d", "model 5h", "model 7d"].map((label, index) => ({
+    label, usedPercent: index === 2 ? 100 : 15, resetsAt: RESET + index * 10000,
+  }));
+  const line = formatUsage({ windows, notes: [], resetCredits: [{ available: 2 }] }, NOW);
+  assert.ok(line.length <= 54);
+  assert.equal(line, "model 5h 100% | 5h 15% | 7d 15% | model 7d 15% | 2");
+});
+
+test("empty and full bars and rounded labels do not imply false boundaries", () => {
+  const render = usedPercent => formatUsage({ windows: [{ label: "5h", usedPercent }], notes: [] }, NOW);
+  assert.equal(render(0), "5h ░░░░░░ 0%");
+  assert.equal(render(0.001), "5h ▏░░░░░ <0.01%");
+  assert.equal(render(92), "5h █████▉ 92%");
+  assert.equal(render(99.999), "5h █████▉ >99.99%");
+  assert.equal(render(100), "5h ██████ 100%");
+  assert.equal(render(100.001), "5h ██████ >100%");
+});
 
 test("Claude example uses consumed percentages and local reset times", () => {
   const fixture = cases[1];
@@ -89,6 +129,17 @@ test("GLM derives model quota counts and ignores MCP limits and implausible rese
   assert.throws(() => parseUsage("zai", payload, "", NOW), /quota unavailable/);
   payload.data.limits = [{ type: "UNKNOWN" }];
   assert.throws(() => parseUsage("zai", payload, "", NOW), /quota unavailable/);
+});
+
+test("GLM distinguishes coincident token and credit limits and unknown vs empty inventories", () => {
+  const limits = ["TOKENS_LIMIT", "CREDIT_LIMIT"].map(type => ({ type, unit: 3, number: 5, percentage: 33 }));
+  const result = parseUsage("zai", { success: true, code: 200, data: { limits } }, "", NOW);
+  assert.deepEqual(result.windows.map(w => w.label), ["tokens 5h", "credits 5h"]);
+  const cards = data => parseZaiResets({ success: true, code: 200, data }, NOW);
+  assert.equal(cards({ weekResets: [{}] }), undefined);
+  assert.deepEqual(cards({ fiveHourResets: [] }), [{ window: "5h", available: 0 }]);
+  assert.deepEqual(cards({ weekResets: [{ available: true, expireTime: "2026-10-10 10:00:00" }] }),
+    [{ window: "7d", available: 1 }]);
 });
 
 test("OpenCode API percentages are not fractions; missing weekly/monthly stays missing", () => {

@@ -4,20 +4,32 @@ export interface UsageWindow {
   resetsAt?: number;
 }
 
+/** Banked resets are account credits, not the scheduled rollover of a window. */
+export interface ResetCredits {
+  window?: "5h" | "7d";
+  available: number;
+  earned?: number;
+  redeemed?: number;
+  expired?: number;
+  nextExpiry?: number;
+}
+
 export interface UsageSnapshot {
   windows: UsageWindow[];
   /** Provider-native counts, never converted to a quota without a denominator. */
   notes: string[];
+  resetCredits?: ResetCredits[];
 }
 
 export const PROVIDER_NAMES = {
   "openai-codex": "Codex",
-  openai: "ChatGPT",
+  openai: "OpenAI",
   anthropic: "Claude",
-  "github-copilot": "Copilot",
-  zai: "GLM",
-  "zai-coding-cn": "GLM CN",
-  "opencode-go": "Go",
+  "github-copilot": "GitHub Copilot",
+  zai: "Z.AI / GLM",
+  "zai-coding-cn": "Z.AI / GLM China",
+  "opencode-go": "OpenCode Go",
+  mistral: "Mistral",
 } as const;
 
 export type UsageProvider = keyof typeof PROVIDER_NAMES;

@@ -1,13 +1,14 @@
 # pi-subs-usage
 
-See AI subscription usage and reset times without leaving Pi. Background polling keeps usage ready for your configured providers; the status bar follows your selected model without starting another query. It uses Pi-managed credentials. Native `openai` temporarily uses Pi's `openai-codex` login when available.
+See your active subscription’s usage in Pi’s footer. Run **`/subs-usage`** for the full reading, then press **Tab** to compare all configured subscriptions. The extension uses Pi-managed credentials. Native `openai` temporarily uses Pi's `openai-codex` login when available.
 
 ```text
 [5h █░░░░░ 19% ↻2h41m | 7d █░░░░░ 20% ↻Tue 07:00]
 ```
 
-- Five services: Codex, Claude, GitHub Copilot, Z.AI/GLM, and OpenCode Go.
+- Six services: Codex, Claude, GitHub Copilot, Z.AI/GLM, OpenCode Go, and Mistral.
 - Provider-native windows and credit usage, not Pi session token estimates.
+- Banked Codex resets and personal GLM reset cards, separate from automatic window resets.
 - Startup preloading, periodic background refresh, instant cached provider/model switching, and a session-local off switch.
 - No browser cookies, CLI credential discovery, or separate usage login.
 
@@ -37,12 +38,15 @@ All bars and percentages show **consumed** allowance. A full bar means the inclu
 
 | Service / Pi provider | What appears | Authentication |
 | --- | --- | --- |
-| Codex — `openai-codex` | Returned duration-based windows, normally 5h and 7d; matching model-specific windows when supplied | Pi's resolved legacy ChatGPT OAuth bearer and its account ID |
+| Codex — `openai-codex` | Duration-based windows, normally 5h and 7d; matching model-specific windows and banked resets when supplied | Pi's resolved legacy ChatGPT OAuth bearer and its account ID |
 | Native OpenAI — `openai` | Codex account windows, or an unavailable status | Temporary fallback to Pi's `openai-codex` OAuth login, which may use a different account |
 | Claude — `anthropic` | 5h, 7d, OAuth-app and selected-model weekly limits when returned; enabled extra-usage cap | Pi's resolved Claude subscription OAuth bearer, not an Anthropic API key |
 | Copilot — `github-copilot` | Premium/chat/completion allowances, unlimited indicators, or AI credits according to the response | Original GitHub token from the **same** Pi OAuth grant as the resolved inference token |
-| Z.AI/GLM — `zai`, `zai-coding-cn` | Returned Coding Plan model-usage windows; MCP allowance excluded | Pi's resolved regional API key |
+| Z.AI/GLM — `zai`, `zai-coding-cn` | Coding Plan model-usage windows and personal 5h and weekly reset cards; MCP allowance excluded | Pi's resolved regional API key |
 | OpenCode Go — `opencode-go` | Rolling 5h, weekly, and monthly windows when returned | Pi's resolved OpenCode API key |
+| Mistral — `mistral` | Separate API and Vibe Code budgets for the current billing period | Pi's resolved Mistral API key with `see_org_inference_usage` |
+
+Mistral normally shows the API budget first, then Vibe. These are organization budgets, not usage by this Pi session. Adjacent meters with the same reset time share one timestamp: `[API ███░░░ 50% | Vibe ▏░░░░░ 0.5% ↻1/1 00:00]`.
 
 Copilot may return only an absolute credit-use counter; that is displayed as credits used, not as a percentage.
 
@@ -70,9 +74,33 @@ Check [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage) for nativ
 
 | Command | Action |
 | --- | --- |
-| `/subs-usage` or `/subs-usage refresh` | Refresh all configured supported providers now |
+| `/subs-usage` | Open the usage panel with cached readings and refresh in the background |
+| `/subs-usage refresh` | Refresh all configured supported providers without opening the panel |
 | `/subs-usage off` | Clear the status and stop monitoring for this Pi session |
 | `/subs-usage on` | Resume monitoring and preload all configured supported providers |
+
+The panel starts on the selected model’s subscription. If the selected provider is unsupported, it opens directly on **All**. The all view lists the current subscription first, groups models that use the same quota request and keeps different credentials separate. The current model’s windows take precedence for a shared account. Native OpenAI readings identify the Codex fallback here, not in the footer.
+
+- **Tab** switches between current and all without sending requests.
+- **R** refreshes all readings. The panel shows when each was updated.
+- **↑ / ↓** scroll by line. **Page Up / Page Down** scroll by page.
+- **Esc** closes the panel. Monitoring continues unless turned off.
+
+### Automatic resets and banked resets
+
+`↻` marks a scheduled reset, not a credit. The panel shows each reported reset in local time. `Reset pending` means the recorded time passed but fresh usage has not been confirmed.
+
+```text
+[5h █░░░░░ 19% ↻2h41m | 7d █░░░░░ 20% ↻Tue 07:00 | 2]
+```
+
+The standalone number in the footer is the available reset count. GLM labels each count by window (`5h: 1 | 7d: 2`).
+
+Codex reports available resets with usage. While the panel is open, a refresh can also read the breakdown: earned total, explicitly redeemed or expired entries in the returned list, and the next known credit expiry. The extension does not infer redemptions from the difference between earned and available.
+
+GLM reports personal cards separately for the 5h and 7d windows. Each successful regional usage check also requests the corresponding card list once per distinct account. An unzoned expiry is not converted to local time. A reported zero is distinct from a missing balance. If a reset lookup fails, usage remains visible. **The extension cannot spend resets.**
+
+### Background monitoring
 
 Monitoring starts automatically in **TUI mode**. Print, JSON, and RPC modes do not resolve quota credentials, fetch usage, or create status timers. There is no agent-callable tool and no quota output is appended to the conversation.
 
@@ -80,7 +108,7 @@ At startup, the extension preloads supported models with non-command credentials
 
 Provider/model changes only select a cached reading. They do not query usage, resolve quota credentials, cancel background work, or reset the polling clock. Agent turns do not trigger extra queries. Countdown text updates every 15 seconds without another HTTP request. Initial loading can appear until the first response arrives; a model not yet in the cache shows `[usage unavailable]`. Normal background refreshes keep the last reading visible while awaiting the next response.
 
-Models with identical effective quota credentials share one HTTP request per cycle, including native OpenAI and Codex when they resolve to the same Codex account. Model-specific auth overrides remain isolated, and Claude/Codex model-specific windows are cached separately. Providers load independently; a slow provider does not prevent others from displaying usage. Each polling cycle has a ten-second budget, including auth resolution, and no immediate retries. Manual refresh joins an in-flight cycle rather than duplicating it.
+Models with identical effective quota credentials share one request per endpoint per cycle, including native OpenAI and Codex when they resolve to the same Codex account. Model-specific auth overrides remain isolated, and Claude/Codex model-specific windows are cached separately. Providers load independently; a slow provider does not prevent others from displaying usage. Each polling cycle has a ten-second budget, including auth resolution, and no immediate retries. Manual refresh joins an in-flight cycle rather than duplicating it.
 
 Reloading, turning monitoring off, or shutting down cancels all pending usage reads and clears the cache. Cached readings are process-local, not shared between Pi sessions or written to disk.
 
@@ -88,7 +116,7 @@ Pi owns credential resolution and OAuth refresh. Account changes are recognized 
 
 Reset times use the local timezone. Resets within 24 hours use a countdown; resets within seven days use weekday/time; later resets use month/day/time. `↻due` means the recorded reset time has passed, **not** that the server has confirmed a fresh allowance.
 
-The extension keeps its text on the existing extension-status line and groups it in square brackets to separate it from adjacent packages' content. It shows only usage, without a subscription-name or fallback prefix. Loading, offline, and error states also omit that prefix. It sets only its own status item and preserves the existing footer and other extension statuses, without patching Pi's renderer. Pi or a custom footer may truncate long lines in narrow terminals.
+The footer puts exhausted windows first. Crowded readings drop bars, then reset times, then show `+N` for omitted items. Run `/subs-usage` to see them all. The extension sets only its own bracketed status, without a subscription-name or fallback prefix. Pi or a custom footer may still truncate the combined line in narrow terminals.
 
 ### Command-backed credentials
 
@@ -124,11 +152,15 @@ CodexBar separates provider fetch strategies from normalized usage windows. Some
 | Provider | Read-only source |
 | --- | --- |
 | Codex | `GET https://chatgpt.com/backend-api/wham/usage` |
+| Codex reset breakdown (panel only) | `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` |
 | Claude | `GET https://api.anthropic.com/api/oauth/usage` |
 | Copilot | `GET https://api.github.com/copilot_internal/user` |
 | Z.AI global | `GET https://api.z.ai/api/monitor/usage/quota/limit` |
 | Z.AI China | `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit` |
+| Z.AI global reset cards | `GET https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL` |
+| Z.AI China reset cards | `GET https://open.bigmodel.cn/api/biz/customer-package-reset/list?targetType=PERSONAL` |
 | OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage` |
+| Mistral | `GET https://api.mistral.ai/v1/billing/budget` |
 
 Contract evidence comes from CodexBar's provider fetchers, plugins, and fixtures; OpenAI's Codex backend client; Pi's provider/auth implementation; and the native OpenAI documentation. Tests use synthetic fixtures, not copied account responses.
 
@@ -158,6 +190,7 @@ For a visual/live smoke test:
 6. Select native `openai`; with a Pi `openai-codex` login, compare the unprefixed usage with that Codex account's quota. Without that login, verify the unavailable status. Confirm that the selected inference provider stays `openai`.
 7. Run `/reload` and exit; verify that no duplicate status or polling remains.
 8. With a harmless `!command` credential or header on a supported test model, verify `[command auth unsupported]` after startup and `/subs-usage refresh`, with no execution caused by polling. Verify that a non-command model of the same provider still shows its own account's reading. Pi itself may execute a provider key command during its startup checks, so distinguish those from extension polls.
+9. Run `/subs-usage`. Check the current reading and any banked resets against the provider’s usage page. Press Tab, scroll, resize the terminal, press R, and close with Esc. Verify that the selected model and other status items are unchanged.
 
 ## License
 

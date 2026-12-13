@@ -3,10 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { before, after } from "node:test";
+import { getKeybindings } from "@earendil-works/pi-tui";
 import subsUsage from "../index.ts";
 import { ENDPOINTS } from "../src/auth.ts";
 import { STATUS_KEY, POLL_MS, TICK_MS } from "../src/monitor.ts";
-import { REQUEST_TIMEOUT_MS } from "../src/http.ts";
+import { CODEX_RESETS_URL, REQUEST_TIMEOUT_MS, ZAI_RESETS_URLS } from "../src/http.ts";
 import { backgroundAuthMetadata, cases, model, NOW, legacyToken } from "./fixtures.mjs";
 
 let dir;
@@ -91,8 +92,10 @@ function harness(t, { mode = "tui", configured = cases, selected = configured[0]
   };
 }
 
+const fullPollRequests = cases.length + 1; // One extra GLM inventory read.
 function mockUsage(t) {
   return t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === ZAI_RESETS_URLS.zai) return Response.json({ success: false });
     const fixture = cases.find(f => ENDPOINTS[f.provider] === url);
     assert.ok(fixture, "only fixed supported quota routes may be called");
     const expected = fixture.provider === "github-copilot" ? "token unused-github-fixture" : `Bearer ${fixture.token}`;
@@ -101,13 +104,29 @@ function mockUsage(t) {
   });
 }
 
+function openPanel(h, rows = 50) {
+  const tui = { terminal: { rows }, requestRender() {} };
+  const theme = { fg: (_color, text) => text, bold: text => text };
+  let panel;
+  h.ctx.ui.custom = (factory, options) => new Promise(resolve => {
+    assert.equal(options.overlay, true);
+    panel = factory(tui, theme, getKeybindings(), () => { panel.dispose(); resolve(); });
+  });
+  const closed = h.command("");
+  return {
+    render: (width = 78) => panel.render(width).join("\n"),
+    press: key => panel.handleInput(key),
+    close: () => { panel.handleInput("\x1b"); return closed; },
+  };
+}
+
 test("entrypoint preloads all configured services without blocking startup; switching is a cache-only operation", async t => {
   const h = harness(t);
   const fetch = mockUsage(t);
   assert.equal(h.emit("session_start"), undefined);
   assert.equal(h.status(), "[loading]");
   await flush();
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
   assert.equal(h.authReads.length, cases.length);
   for (const fixture of cases) {
     // The reading changes synchronously, not after an auth or HTTP round trip.
@@ -119,25 +138,188 @@ test("entrypoint preloads all configured services without blocking startup; swit
   await h.emit("agent_end");
   assert.equal(h.availableReads, 1);
   assert.equal(h.authReads.length, cases.length);
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
   await h.command("refresh");
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
 
   await h.command("off");
   assert.equal(h.status(), undefined);
   h.select(cases[0]);
   await h.command("refresh");
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
   await h.command("on");
   await flush();
-  assert.equal(fetch.mock.callCount(), cases.length * 3);
-  await h.command("");
-  assert.equal(fetch.mock.callCount(), cases.length * 4);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 3);
+  const panel = openPanel(h);
+  assert.match(panel.render(), /Usage · Current.*Refreshing/);
+  assert.match(panel.render(), /19% used/);
+  assert.doesNotMatch(panel.render(), /Claude/);
+  await flush();
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 4);
+  panel.press("\t");
+  const all = panel.render();
+  for (const name of ["Codex · current", "Claude", "GitHub Copilot", "Z.AI / GLM", "OpenCode Go", "Mistral"]) {
+    assert.ok(all.includes(name), name);
+  }
+  assert.match(all, /API.*50% used/);
+  assert.match(all, /Vibe.*0.5% used/);
+  panel.press("\t");
+  assert.doesNotMatch(panel.render(), /Mistral/);
+  await flush();
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 4);
+  panel.press("R");
+  panel.press("r");
+  await flush();
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 5);
+  await panel.close();
   h.select({ ...cases[0], provider: "unsupported" });
   assert.equal(h.status(), undefined);
   await h.emit("session_shutdown");
   assert.equal(h.status(), undefined);
   assert.ok(h.history.every(([key]) => key === STATUS_KEY));
+});
+
+test("the overlay opens on all subscriptions for unsupported models and respects off and offline", async t => {
+  const h = harness(t, { selected: hyper });
+  const fetch = mockUsage(t);
+  h.emit("session_start");
+  await flush();
+  const panel = openPanel(h, 11);
+  await flush();
+  assert.match(panel.render(), /Usage · All/);
+  assert.match(panel.render(), /Codex/);
+  panel.press("\t");
+  assert.match(panel.render(), /Usage · All/);
+  panel.press("\x1b[B");
+  assert.match(panel.render(), /2–6\//);
+  panel.press("\x1b[A");
+  assert.match(panel.render(), /1–5\//);
+  for (let i = 0; i < 10; i++) panel.press("\x1b[6~");
+  assert.match(panel.render(), /Vibe/);
+  await panel.close();
+  const count = fetch.mock.callCount();
+  process.env.PI_OFFLINE = "1";
+  try {
+    const offline = openPanel(h);
+    assert.match(offline.render(), /Offline/);
+    assert.doesNotMatch(offline.render(), /%/);
+    await offline.close();
+  } finally { delete process.env.PI_OFFLINE; }
+  await h.command("off");
+  const off = openPanel(h);
+  assert.match(off.render(), /Monitoring off/);
+  off.press("r");
+  await off.close();
+  assert.equal(fetch.mock.callCount(), count);
+});
+
+test("Codex and OpenAI share one read-only reset breakdown, only in the modal", async t => {
+  const h = harness(t, { configured: [native, cases[0]] });
+  h.codexAuth({ source: "OAuth", auth: { apiKey: legacyToken } });
+  let deny = false;
+  const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === ENDPOINTS["openai-codex"]) return Response.json({
+      ...cases[0].payload, rate_limit_reset_credits: { available_count: 2 },
+    });
+    if (deny) return new Response("sensitive", { status: 403 });
+    return Response.json({
+      available_count: 2, total_earned_count: 5,
+      credits: [
+        { status: "available", expires_at: "2030-10-25T00:00:00Z", id: "sensitive" },
+        { status: "available", expires_at: "2030-10-15T12:00:00Z", title: "\x1b[2Jsensitive" },
+        { status: "redeemed" }, { status: "expired" }, { status: "other" },
+      ],
+    });
+  });
+  h.emit("session_start");
+  await flush();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.match(h.status(), / \| 2\]$/);
+  const panel = openPanel(h);
+  assert.match(panel.render(), /2 available/);
+  await flush();
+  assert.equal(fetch.mock.callCount(), 3);
+  const [url, init] = fetch.mock.calls[2].arguments;
+  assert.equal(url, "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits");
+  assert.equal(init.method, "GET");
+  assert.equal(init.redirect, "error");
+  assert.equal(init.headers.Authorization, `Bearer ${legacyToken}`);
+  assert.equal(init.headers["ChatGPT-Account-Id"], "fixture-account");
+  panel.press("\t");
+  const all = panel.render();
+  assert.match(all, /Codex login · may be a different account/);
+  assert.match(all, /2 available · 5 earned · 1 redeemed · 1 expired/);
+  assert.match(all, /Next reset credit expires 2030-10-/);
+  assert.equal(all.match(/2 available/g).length, 1);
+  assert.doesNotMatch(all, /sensitive|fixture-account/);
+  deny = true;
+  panel.press("r");
+  await flush();
+  assert.match(panel.render(), /2 available/);
+  assert.doesNotMatch(panel.render(), /earned|expired|sensitive/);
+  assert.match(h.status(), /19%.* \| 2\]$/);
+  await panel.close();
+  await h.command("refresh");
+  assert.equal(fetch.mock.calls.filter(c => c.arguments[0] === CODEX_RESETS_URL).length, 2);
+});
+
+test("opening the panel mid-poll adds missing Codex details without rechecking quotas", async t => {
+  const h = harness(t, { configured: [cases[0], cases[3]] });
+  let finishGlm;
+  let finishCodex;
+  const fetch = t.mock.method(globalThis, "fetch", async url => {
+    if (url === ENDPOINTS["openai-codex"]) return Response.json({
+      ...cases[0].payload, rate_limit_reset_credits: { available_count: 2 },
+    });
+    if (url === ENDPOINTS.zai) return Response.json(cases[3].payload);
+    if (url === ZAI_RESETS_URLS.zai) return new Promise(resolve => { finishGlm = resolve; });
+    if (url === CODEX_RESETS_URL) return new Promise(resolve => { finishCodex = resolve; });
+    assert.fail("unexpected request");
+  });
+  h.emit("session_start");
+  await flush();
+  assert.match(h.status(), / \| 2\]$/);
+  assert.equal(fetch.mock.callCount(), 3);
+  const panel = openPanel(h);
+  panel.press("r");
+  await flush();
+  assert.equal(typeof finishCodex, "function");
+  finishGlm(Response.json({ success: false }));
+  await flush();
+  assert.match(panel.render(), /Refreshing/);
+  finishCodex(Response.json({ available_count: 2, total_earned_count: 4 }));
+  await flush();
+  assert.doesNotMatch(panel.render(), /Refreshing/);
+  assert.match(panel.render(), /2 available · 4 earned/);
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(h.authReads.length, 2);
+  await panel.close();
+});
+
+test("a late credit breakdown cannot restore a previous session or delay its quota reading", async t => {
+  const h = harness(t, { configured: [cases[0]] });
+  let finish;
+  let signal;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === CODEX_RESETS_URL) {
+      signal = init.signal;
+      return new Promise(resolve => { finish = resolve; });
+    }
+    return Response.json({ ...cases[0].payload, rate_limit_reset_credits: { available_count: 1 } });
+  });
+  h.emit("session_start");
+  await flush();
+  const panel = openPanel(h);
+  await flush();
+  assert.match(panel.render(), /1 available/);
+  await panel.close();
+  await h.command("off");
+  assert.equal(signal.aborted, true);
+  await h.command("on");
+  await flush();
+  finish(Response.json({ available_count: 8 }));
+  await flush();
+  assert.match(h.status(), / \| 1\]$/);
 });
 
 test("Hyper has no quota requests or own status; other configured providers still poll while Hyper is selected", async t => {
@@ -148,17 +330,17 @@ test("Hyper has no quota requests or own status; other configured providers stil
   h.emit("session_start");
   await flush();
   assert.equal(h.status(), undefined);
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
   assert.equal(h.authReads.length, cases.length);
   t.mock.timers.tick(POLL_MS);
   await flush();
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
   assert.equal(h.authReads.some(key => key.startsWith("hyper/")), false);
   h.select(cases[4]);
   assert.ok(h.status().startsWith(`[${cases[4].expected}`));
   h.select(hyper);
   assert.equal(h.status(), undefined);
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
   assert.equal(h.statuses.get("provider-extension-usage"), "12.5 HC left");
 });
 
@@ -168,10 +350,10 @@ test("startup with no selected model still warms the configured providers", asyn
   h.emit("session_start");
   await flush();
   assert.equal(h.status(), undefined);
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
   h.select(cases[3]);
   assert.ok(h.status().startsWith(`[${cases[3].expected}`));
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
 });
 
 test("Claude model windows are precomputed from one shared request, not queried on model changes", async t => {
@@ -182,12 +364,12 @@ test("Claude model windows are precomputed from one shared request, not queried 
   }));
   h.emit("session_start");
   await flush();
-  assert.match(h.status(), /sonnet 7d █░░░░░ 10%/);
+  assert.match(h.status(), /sonnet 7d 10%/);
   h.select(opus);
-  assert.match(h.status(), /opus 7d █████░ 90%/);
+  assert.match(h.status(), /opus 7d 90%/);
   assert.doesNotMatch(h.status(), /sonnet/);
   h.select(cases[1]);
-  assert.match(h.status(), /sonnet 7d █░░░░░ 10%/);
+  assert.match(h.status(), /sonnet 7d 10%/);
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(h.authReads.length, 2);
 });
@@ -205,18 +387,61 @@ test("hidden per-model auth overrides do not share another account's cache", asy
   h.select(other);
   assert.match(h.status(), /72%/);
   assert.equal(fetch.mock.callCount(), 2);
+  const panel = openPanel(h);
+  assert.match(panel.render(), /72% used/);
+  assert.doesNotMatch(panel.render(), /31% used/);
+  panel.press("\t");
+  assert.match(panel.render(), /72% used[\s\S]*31% used/);
+  await panel.close();
+  await flush();
   h.auth({ ok: true, apiKey: cases[4].token, headers: { Authorization: null } }, other);
   await h.command("refresh");
   assert.equal(h.status(), "[auth required]");
   h.select(cases[4]);
   assert.match(h.status(), /31%/);
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 5);
 });
 
 for (const [provider, baseUrl] of [
   ["zai", "https://api.z.ai/api/coding/paas/v4"],
   ["zai-coding-cn", "https://open.bigmodel.cn/api/coding/paas/v4"],
 ]) {
+  test(`${provider}: personal reset cards stay regional and are counted separately from quota`, async t => {
+    const fixture = { ...cases[3], provider, baseUrl };
+    const h = harness(t, { configured: [fixture, { ...fixture, id: "another" }] });
+    let fail = false;
+    const fetch = t.mock.method(globalThis, "fetch", async url => {
+      if (url === ENDPOINTS[provider]) return Response.json(fixture.payload);
+      if (fail) return new Response("sensitive", { status: 403 });
+      return Response.json({ success: true, code: 200, data: {
+        fiveHourResets: [
+          { available: true, expireTime: "2034-01-01T10:00:00Z", recordId: "sensitive" },
+          { available: true, expireTime: "2001-01-01T10:00:00Z" }, { available: false },
+        ],
+        weekResets: [{ available: true }, { available: true }],
+      } });
+    });
+    h.emit("session_start");
+    await flush();
+    assert.equal(fetch.mock.callCount(), 2);
+    const [url, init] = fetch.mock.calls[1].arguments;
+    assert.equal(url, `${new URL(baseUrl).origin}/api/biz/customer-package-reset/list?targetType=PERSONAL`);
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.headers.Authorization, fixture.token);
+    assert.match(h.status(), / \| 5h: 1 \| 7d: 2\]$/);
+    const panel = openPanel(h);
+    assert.match(panel.render(), /5h resets  1 available/);
+    assert.match(panel.render(), /7d resets  2 available/);
+    assert.doesNotMatch(panel.render(), /sensitive/);
+    await panel.close();
+    await flush();
+    fail = true;
+    await h.command("refresh");
+    assert.match(h.status(), /20%/);
+    assert.doesNotMatch(h.status(), /5h:|7d:/);
+  });
+
   test(`${provider}: the status filters MCP out and retains model quotas`, async t => {
     const h = harness(t, { configured: [{ ...cases[3], provider, baseUrl }] });
     const mcp = { type: "TIME_LIMIT", unit: 5, number: 1, percentage: 90 };
@@ -295,7 +520,7 @@ test("fresh account auth clears old usage and failures never retain a misleading
   });
   h.emit("session_start");
   await flush();
-  assert.equal(h.status(), "[5h ██████ 99%]");
+  assert.equal(h.status(), "[5h █████▉ 99%]");
   h.auth({ ok: true, apiKey: "new-account-fixture" });
   const pending = h.command("refresh");
   await flush();
@@ -473,15 +698,15 @@ test("idle polling refreshes every provider on the original clock, not on turns 
   t.mock.timers.tick(POLL_MS - TICK_MS);
   h.select(cases[4]);
   await h.emit("agent_end");
-  assert.equal(fetch.mock.callCount(), cases.length);
+  assert.equal(fetch.mock.callCount(), fullPollRequests);
   assert.match(h.status(), /↻9m/); // Cached relative reset has not moved forward on selection.
   t.mock.timers.tick(TICK_MS);
   await flush();
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
   assert.match(h.status(), /↻10m/);
   h.emit("session_shutdown");
   t.mock.timers.tick(POLL_MS * 10);
-  assert.equal(fetch.mock.callCount(), cases.length * 2);
+  assert.equal(fetch.mock.callCount(), fullPollRequests * 2);
 });
 
 test("automatic polls skip command auth, clear earlier readings, and recover without changing the cadence", async t => {
