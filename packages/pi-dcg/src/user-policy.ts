@@ -1,10 +1,13 @@
-import { chmod, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { constants, linkSync, lstatSync, renameSync, unlinkSync } from "node:fs";
+import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { DcgProcessError } from "./dcg-client.js";
 import { displayLiteral } from "./protocol.js";
 import type { Change } from "./recovery.js";
+
+export class PolicyBusyError extends Error {}
 
 export function validRule(rule?: string): rule is string {
   return !!rule && rule.length <= 160 && /^\w[\w.-]*:\w[\w.-]*$/.test(rule);
@@ -32,8 +35,8 @@ export function setAsk(text: string, rule: string): string {
   const assignment = `"${rule}" = "ask"`;
   let edited: string;
   if (previous) {
-    const key = rule.replaceAll(".", "\\.");
-    edited = text.replace(new RegExp(`^([ \\t]*["']${key}["'][ \\t]*=[ \\t]*)["']deny["']`, "m"), '$1"ask"');
+    const deny = /^([ \t]*["']([\w.:-]+)["'][ \t]*=[ \t]*)["']deny["']/gm;
+    edited = text.replace(deny, (line, prefix, key) => key === rule ? `${prefix}"ask"` : line);
   } else if (header.test(text)) {
     edited = text.replace(header, line => line + newline + assignment);
   } else {
@@ -50,16 +53,23 @@ interface PolicyConfig {
 }
 
 async function snapshot(path: string) {
-  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
-  if (!stat) return;
-  check(stat.isFile() && stat.nlink === 1 && stat.size <= 256 * 1024 && stat.uid === process.getuid?.());
-  check(await realpath(path) === path);
-  const bytes = await readFile(path);
-  const text = bytes.toString("utf8");
-  check(Buffer.from(text).equals(bytes));
-  return { text, mode: stat.mode & 0o777, ino: stat.ino };
+  if (!file) return;
+  try {
+    const stat = await file.stat();
+    check(stat.isFile() && stat.nlink === 1 && stat.size <= 256 * 1024 && stat.uid === process.getuid?.());
+    check(await realpath(path) === path);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(stat.size + 1));
+    check(bytesRead === stat.size);
+    const bytes = buffer.subarray(0, bytesRead);
+    const text = bytes.toString("utf8");
+    check(Buffer.from(text).equals(bytes));
+    return { text, mode: stat.mode & 0o777, dev: stat.dev, ino: stat.ino };
+  } finally {
+    await file.close();
+  }
 }
 
 const chezFlags = ["--no-tty", "--refresh-externals=never"];
@@ -128,21 +138,46 @@ export async function preparePolicy(
       // Serialize bridge writers across sessions. A concurrent editor still
       // requires a fresh snapshot after DCG has validated the staged file.
       const stage = join(directory, ".pi-dcg-update.toml");
-      await writeFile(stage, edited, { flag: "wx", mode: 0o600 });
+      const file = await open(stage, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "EEXIST") throw new PolicyBusyError();
+        throw error;
+      });
       let replaced = false;
       try {
+        await file.writeFile(edited);
+        await file.sync();
         const candidate = await config(stage);
         check(candidate.config_sources.some(s => s.level === "explicit" && s.path === stage && s.status === "loaded") &&
           candidate.warnings.length === 0 && candidate.policy.rules[rule] === "ask");
-        if (original) await chmod(stage, original.mode);
-        check(isDeepStrictEqual(before, await inspect()) && (await snapshot(stage))?.text === edited);
+        if (original) await file.chmod(original.mode);
+        const { dev, ino, ctimeMs } = await file.stat();
+        const staged = await snapshot(stage);
+        check(staged?.text === edited && staged.dev === dev && staged.ino === ino);
+        // Do not yield between the final destination check and publication.
+        check(isDeepStrictEqual(before, await inspect()));
         signal.throwIfAborted();
-        await rename(stage, destination);
+        const current = lstatSync(stage);
+        check(current.dev === dev && current.ino === ino && current.ctimeMs === ctimeMs);
+        if (original) {
+          renameSync(stage, destination);
+        } else {
+          // Unlike rename, link cannot overwrite a concurrently created policy.
+          linkSync(stage, destination);
+          unlinkSync(stage);
+        }
         replaced = true;
         if (source) await chez(["apply", ...chezFlags, "--include=files", "--", target]);
         check((await snapshot(target))?.text === edited && (await config()).policy.rules[rule] === "ask");
       } finally {
-        if (!replaced) await unlink(stage);
+        try {
+          if (!replaced) {
+            const { dev, ino } = await file.stat();
+            const current = lstatSync(stage, { throwIfNoEntry: false });
+            if (current?.dev === dev && current.ino === ino) unlinkSync(stage);
+          }
+        } finally {
+          await file.close();
+        }
       }
     },
   };

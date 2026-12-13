@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewPanel, type Review } from "./command-review.js";
 import { displayLiteral, formatDcgReview, type DcgDecision } from "./protocol.js";
 import { hasTicket, type Block, type DcgRecovery } from "./recovery.js";
-import { validRule } from "./user-policy.js";
+import { PolicyBusyError, validRule } from "./user-policy.js";
 
 type Warning = Exclude<DcgDecision, { decision: "allow" }>;
 interface RecentBlock extends Block {
@@ -93,8 +93,11 @@ export class RecentBlocks {
         }
         applying = true;
         await change.apply();
-      } catch {
+      } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof PolicyBusyError) {
+          return ctx.ui.notify("Save in progress or interrupted. Check .pi-dcg-update.toml before retrying.", "warning");
+        }
         if (!applying) return ctx.ui.notify(once
           ? "No verifiable pending match. Check expiry and scope with dcg allow-once list."
           : "Cannot safely edit this rule. Check the user file, overrides and any chezmoi drift.", "warning");

@@ -55,13 +55,16 @@ export class DcgRecovery {
     }
     if (action !== "once" || !hasTicket(block)) throw new Error("Missing DCG ticket");
     const { code, hash, command, cwd } = block;
-    const request = async (dryRun: boolean) => {
+    const request = async (expected?: { path: string; kind: string }) => {
+      const dryRun = !expected;
       // Some DCG versions consult --hash only when the short code collides.
       const list = JSON.parse(await run(binary, ["allow-once", "list", "--json"]));
       // Repeated denials produce duplicate records. Permit identical tickets, not collisions.
       const pending: PendingEntry[] = list.pending.entries;
       const matches = pending.filter(entry => entry.short_code === code);
-      if (list.status !== "ok" || !matches.length || !matches.every(entry =>
+      if (list.status !== "ok" || !list.allow_once.entries.every((entry: { source_full_hash: string }) =>
+        typeof entry.source_full_hash === "string" && entry.source_full_hash !== hash) ||
+        !matches.length || !matches.every(entry =>
         entry.full_hash === hash && entry.cwd === cwd && entry.source === "Pack" &&
         Date.parse(entry.expires_at) > Date.now())) {
         throw new Error("No matching pending DCG denial");
@@ -70,6 +73,14 @@ export class DcgRecovery {
         "allow-once", code, "--hash", hash, "--single-use", "--json", "--show-raw", dryRun ? "--dry-run" : "--yes",
       ]));
       const { scope_path: path, scope_kind: kind } = result;
+      // DCG resolves project boundaries again when it writes the grant. It has
+      // no expected-scope flag. Undo a changed scope by full hash, never code.
+      if (expected && (path !== expected.path || kind !== expected.kind) &&
+          result.status === "ok" && result.dry_run === false && result.code === code &&
+          result.command === command && result.cwd === cwd) {
+        await run(binary, ["allow-once", "revoke", hash, "--yes", "--json"]);
+        throw new Error("DCG scope changed during grant");
+      }
       if (result.status !== "ok" || result.code !== code || result.dry_run !== dryRun ||
           result.single_use !== true || result.force !== false || result.command !== command || result.cwd !== cwd ||
           !(Date.parse(result.expires_at) > Date.now()) || !isAbsolute(path) || path !== resolve(path) ||
@@ -78,15 +89,15 @@ export class DcgRecovery {
       }
       return { path, kind, expiry: new Date(result.expires_at).toISOString() };
     };
-    const preview = await request(true);
+    const preview = await request();
     return {
-      notice: `Next matching check in this ${preview.kind === "cwd" ? "directory" : "project"}:\n` +
-        `${displayLiteral(preview.path)}\nAny session can use it once. Nothing runs now.\nExpires around ${preview.expiry}.`,
+      notice: `Current ${preview.kind === "cwd" ? "directory" : "project"}:\n` +
+        `${displayLiteral(preview.path)}\nDCG sets the scope at grant time. Any session can use it once. ` +
+        `Nothing runs now.\nExpires around ${preview.expiry}.`,
       async apply() {
-        for (const dryRun of [true, false]) {
-          const current = await request(dryRun);
-          if (current.path !== preview.path || current.kind !== preview.kind) throw new Error("DCG scope changed");
-        }
+        const current = await request();
+        if (current.path !== preview.path || current.kind !== preview.kind) throw new Error("DCG scope changed");
+        await request(preview);
       },
     };
   }

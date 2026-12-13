@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { loadDcgBridgeConfig } from "../src/config.ts";
 import { DcgClient, executeProcess } from "../src/dcg-client.ts";
 import { DcgRecovery } from "../src/recovery.ts";
-import { preparePolicy, setAsk } from "../src/user-policy.ts";
+import { PolicyBusyError, preparePolicy, setAsk } from "../src/user-policy.ts";
 
 const rule = "core.git:reset-hard";
 const signal = new AbortController().signal;
@@ -17,16 +17,19 @@ function fakeDcg() {
   const expires_at = new Date(Date.now() + 60_000).toISOString();
   const entry = { short_code: ticket.code, full_hash: ticket.hash, cwd: ticket.cwd, source: "Pack", expires_at };
   const entries = [entry];
+  const active = [];
+  const committed = {};
   const preview = { status: "ok", code: ticket.code, single_use: true, force: false, expires_at,
     scope_kind: "project", scope_path: "/project", command: ticket.command, cwd: ticket.cwd };
   const requests = [];
   const recovery = new DcgRecovery(config, {}, async request => {
     requests.push(request);
-    const data = request.args[1] === "list" ? { status: "ok", pending: { entries } }
-      : { dry_run: request.args.includes("--dry-run"), ...preview };
+    const dry_run = request.args.includes("--dry-run");
+    const data = request.args[1] === "list" ? { status: "ok", pending: { entries }, allow_once: { entries: active } }
+      : { dry_run, ...preview, ...(!dry_run && committed) };
     return { exitCode: 0, stdout: JSON.stringify(data), stderr: "" };
   });
-  return { recovery, entry, entries, preview, requests };
+  return { recovery, entry, entries, active, preview, committed, requests };
 }
 
 test("a one-time grant is previewed, rechecked and redeemed by exact ticket without a shell", async () => {
@@ -56,6 +59,7 @@ test("never redeem a stale, ambiguous, forced, mismatched or broader grant", asy
   for (const change of [
     f => { f.entry.full_hash = "b".repeat(64); },
     f => { f.entry.source = "ConfigOverride"; },
+    f => { f.active.push({ source_full_hash: ticket.hash }); },
     f => { f.entries.push({ ...f.entry, full_hash: "b".repeat(64) }); },
     f => { f.entry.expires_at = "2001-01-01"; },
     f => { f.preview.expires_at = "invalid"; },
@@ -77,8 +81,17 @@ test("never redeem a stale, ambiguous, forced, mismatched or broader grant", asy
   assert.equal(requests.length, 0);
 });
 
+test("scope change at commit revokes only the new grant by full hash", async () => {
+  const { recovery, committed, requests } = fakeDcg();
+  const change = await recovery.prepare("once", ticket, signal);
+  committed.scope_path = "/";
+  await assert.rejects(change.apply(), /scope changed/);
+  assert.ok(requests.at(-2).args.includes("--yes"));
+  assert.deepEqual(requests.at(-1).args, ["allow-once", "revoke", ticket.hash, "--yes", "--json"]);
+});
+
 test("one TOML key changes; comments, other rules, CRLF and unrelated tables stay intact", () => {
-  const original = `# header\r\n[policy.rules] # local\r\n"core.git:other" = "deny" # keep\r\n`;
+  const original = `# header\r\n[policy.rules] # local\r\n"core.git:other" = "deny" # keep\r\n"coreXgit:reset-hard" = "deny"\r\n`;
   const insert = setAsk(original, rule);
   assert.equal(insert, original.replace('"core.git:other"', `"${rule}" = "ask"\r\n"core.git:other"`));
   assert.equal(setAsk(original + `'${rule}' = 'deny' # mine\r\n`, rule),
@@ -125,6 +138,45 @@ test("policy change rejects drift, symlinks, invalid validation and explicit con
   const managed = async () => JSON.stringify({ file: { absolute: target, sourceAbsolute: source } });
   await symlink(target, source);
   await assert.rejects(preparePolicy(rule, env, config, managed, signal));
+  await link(target, join(dirname(target), "other"));
+  await assert.rejects(preparePolicy(rule, env, config, unmanaged, signal));
+});
+
+test("an interrupted or concurrent save cannot be overwritten by a second policy edit", async t => {
+  const { env, target } = await profile(t);
+  await mkdir(dirname(target), { recursive: true });
+  const config = async () => ({
+    config_sources: [{ level: "user", authority: "full", status: "missing", path: target }],
+    policy: { rules: {} }, warnings: [],
+  });
+  const change = await preparePolicy(rule, env, config, async () => "{}", signal);
+  const stage = join(dirname(target), ".pi-dcg-update.toml");
+  await writeFile(stage, "# other session");
+  await assert.rejects(change.apply(), PolicyBusyError);
+  assert.equal(await readFile(stage, "utf8"), "# other session");
+  assert.deepEqual(await readdir(dirname(target)), [".pi-dcg-update.toml"]);
+});
+
+test("a stage swapped during the final inspection is neither published nor deleted", async t => {
+  const { env, target } = await profile(t);
+  const stage = join(dirname(target), ".pi-dcg-update.toml");
+  let validated = false;
+  const config = async path => {
+    if (path) validated = true;
+    else if (validated) {
+      await rename(stage, `${stage}.bak`);
+      await writeFile(stage, "# replacement");
+    }
+    return {
+      config_sources: [{ level: path ? "explicit" : "user", authority: "full",
+        status: path ? "loaded" : "missing", path: path ?? target }],
+      policy: { rules: { [rule]: "ask" } }, warnings: [],
+    };
+  };
+  const change = await preparePolicy(rule, env, config, async () => "{}", signal);
+  await assert.rejects(change.apply());
+  assert.equal(await readFile(stage, "utf8"), "# replacement");
+  await assert.rejects(readFile(target), { code: "ENOENT" });
 });
 
 // Only pass the fixture text as hook input. Never run it, even in the temporary repo.

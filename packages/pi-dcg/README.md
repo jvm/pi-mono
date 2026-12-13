@@ -135,6 +135,8 @@ The review list holds up to ten distinct command/directory pairs in memory until
 
 **Policy files:** the extension updates just the matching `[policy.rules]` entry in the user `dcg/config.toml` under `$XDG_CONFIG_HOME` or `~/.config`. For a plain file managed by chezmoi it edits the matching source and applies that file. It refuses explicit `DCG_CONFIG` overrides, templates, symlinks, drift, or changes it cannot verify. To undo, restore the previous entry or remove the added key in the same file, then apply it if managed.
 
+**Interrupted save?** Wait for any other Pi session to finish saving. If no save is running, compare `.pi-dcg-update.toml` beside the file shown in the review with `config.toml`. Move the leftover staging file to a private backup location before retrying. Don't commit it to your dotfiles.
+
 ### Approve from Moshi on iOS
 
 With [Moshi's Pi hook](https://getmoshi.app/docs/chat-view-pi#approvals) installed, paired and running, choose **Allow** or **Deny** in Chat View or the inbox for standard Pi confirmations. No `pi-dcg` setting is required.
