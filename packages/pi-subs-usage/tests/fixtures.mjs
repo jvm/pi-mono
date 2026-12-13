@@ -45,7 +45,7 @@ export const cases = [
   },
   {
     provider: "mistral", id: "mistral-large-latest", baseUrl: "https://api.mistral.ai",
-    token: "unused-mistral-fixture", expected: "API ███░░░ 50% | Vibe ▏░░░░░ 0.5%",
+    token: "unused-mistral-fixture", expected: "API ███░░░ 50% | Vibe █░░░░░ 0.5%",
     payload: {
       api_budget: { usage_percentage: 50, reset_at: new Date(RESET).toISOString() },
       vibe_budget: { usage_percentage: "0.5", reset_at: new Date(RESET).toISOString() },

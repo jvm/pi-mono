@@ -24,8 +24,7 @@ export function formatPercent(used: number): string {
 }
 
 export function usageBar(used: number, size: number): string {
-  const filled = Math.round(Math.min(100, used) / 100 * size);
-  if (filled === 0 && used > 0) return "▏" + "░".repeat(size - 1);
+  const filled = Math.max(used > 0 ? 1 : 0, Math.round(Math.min(100, used) / 100 * size));
   if (filled === size && used < 100) return "█".repeat(size - 1) + "▉";
   return "█".repeat(filled) + "░".repeat(size - filled);
 }

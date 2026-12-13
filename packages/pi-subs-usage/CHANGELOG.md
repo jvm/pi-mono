@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### Changed
+
+- Show at least one solid block for nonzero usage in the footer and panel so low usage no longer looks like a separator.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

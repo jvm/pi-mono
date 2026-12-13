@@ -1,6 +1,6 @@
 {
   "name": "pi-subs-usage",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Show active AI subscription quotas and credit usage in Pi's status bar.",
   "type": "module",
   "license": "MIT",

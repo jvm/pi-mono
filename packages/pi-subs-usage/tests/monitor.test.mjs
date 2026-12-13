@@ -296,6 +296,17 @@ test("opening the panel mid-poll adds missing Codex details without rechecking q
   await panel.close();
 });
 
+test("low weekly Codex usage starts with a solid block, not a separator", async t => {
+  const h = harness(t, { configured: [cases[0]] });
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    rate_limit: { primary_window: { used_percent: 5, limit_window_seconds: 604800 } },
+    rate_limit_reset_credits: { available_count: 1 },
+  }));
+  h.emit("session_start");
+  await flush();
+  assert.equal(h.status(), "[7d █░░░░░ 5% | 1]");
+});
+
 test("a late credit breakdown cannot restore a previous session or delay its quota reading", async t => {
   const h = harness(t, { configured: [cases[0]] });
   let finish;
