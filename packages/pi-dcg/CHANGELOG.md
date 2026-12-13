@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- Short warnings automatically use Pi's Yes/No dialog so you can approve or deny from Moshi on iOS. The title exposes the command, directory and warning to prompt integrations and may appear in notifications.
+- `/dcg blocked` reviews recent policy blocks. Grant one future matching check or save “Ask every time” for the matched rule across DCG clients. Neither action runs the blocked command.
+- Press **R** in a compact agent review to deny with instructions, or use `/dcg redirect` after a native denial. The agent now receives distinct guidance for policy blocks, user denials, cancellation and guard failures.
+
+### Fixed
+
+- Strip formatting tags from policy guidance. For long or formatting-sensitive reviews, keep the controls visible in a compact terminal panel. Press **D** for details, **Space** or **B** to page, **Y** to approve on the last page, or **N** to deny. Enter never approves in this panel.
+
 ## [0.4.3] - 2026-12-12
 
 - Show the working directory and escaped command in warning dialogs. Review long commands in a scrollable TUI or receive the full warning over RPC.

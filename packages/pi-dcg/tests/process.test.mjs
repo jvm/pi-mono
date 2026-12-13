@@ -29,6 +29,16 @@ test("executes directly with stdin, cwd, and environment", async () => {
   assert.deepEqual(JSON.parse(result.stdout), { input: "payload", cwd, marker: "present" });
 });
 
+test("keeps a multibyte command intact across child output chunks", async () => {
+  const result = await executeProcess({
+    ...baseRequest,
+    args: ["-e", `const b = Buffer.from("界");
+      process.stdout.write(b.subarray(0, 1));
+      setTimeout(() => process.stdout.write(b.subarray(1)), 40);`],
+  });
+  assert.equal(result.stdout, "界");
+});
+
 test("does not open a stdin pipe when input is omitted", { skip: process.platform === "win32" }, async () => {
   const script = "const { fstatSync } = require('node:fs'); process.stdout.write(String(fstatSync(0).isFIFO()));";
   const result = await executeProcess({

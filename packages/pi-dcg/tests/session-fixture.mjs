@@ -128,7 +128,7 @@ export async function fixture(t, options = {}) {
         });
       },
       ...(options.before ?? []),
-      ...(options.omitDcg ? [] : [pi => piDcg(pi, { client, config })]),
+      ...(options.omitDcg ? [] : [pi => piDcg(pi, { client, config, recovery: options.recovery })]),
       ...(options.after ?? []),
       ...(options.shellLast && !options.omitShell ? [shell] : []),
     ], {

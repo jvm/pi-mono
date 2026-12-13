@@ -4,6 +4,8 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { loadDcgBridgeConfig, type DcgBridgeConfig } from "../src/config.js";
+import { RecentBlocks, redirectInput } from "../src/blocked.js";
+import { DcgRecovery } from "../src/recovery.js";
 import { ConfirmationQueue } from "../src/confirmation-queue.js";
 import { reviewCommand } from "../src/command-review.js";
 import {
@@ -14,7 +16,7 @@ import {
   type DcgClientLike,
 } from "../src/dcg-client.js";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
-import { formatDcgDecision, getDcgAllowOnceCommand } from "../src/protocol.js";
+import { displayLiteral, formatDcgDecision, formatDcgReview, getDcgAllowOnceCommand } from "../src/protocol.js";
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -25,7 +27,6 @@ const HEALTH_ICONS = {
   unknown: "\u{f0d9a}", // nf-md-shield_search
   degraded: "\u{f099e}", // nf-md-shield_off
 } as const;
-const LONG_WARNING_CHARS = 4_000;
 const CHECKED_BASH_SEAL = Symbol.for("pi-dcg.checked-bash-seal");
 const MANAGED_BASH_WORKDIR = Symbol.for("pi-processes.bash-workdir.v1");
 
@@ -35,11 +36,7 @@ type Health = "active" | "degraded" | "unknown";
 export interface PiDcgDependencies {
   client?: DcgClientLike;
   config?: DcgBridgeConfig;
-}
-
-function displayLiteral(value: string): string {
-  return JSON.stringify(value).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,
-    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  recovery?: Pick<DcgRecovery, "prepare">;
 }
 
 function errorMessage(error: unknown): string {
@@ -144,6 +141,9 @@ export default function piDcg(
 
   const config = dependencies.config ?? loadDcgBridgeConfig();
   const client = dependencies.client ?? new DcgClient(config);
+  const recovery = dependencies.recovery ?? new DcgRecovery(config);
+  const blocks = new RecentBlocks();
+  let canRedirect = false;
   const confirmations = new ConfirmationQueue();
   const lifetime = new AbortController();
   let version: string | undefined;
@@ -171,11 +171,12 @@ export default function piDcg(
     cwd: string,
     ctx: ExtensionContext,
     turnSignal: AbortSignal | undefined,
+    agent = true,
   ): Promise<GuardOutcome> => {
     const signal = turnSignal ? AbortSignal.any([turnSignal, lifetime.signal]) : lifetime.signal;
     const cancelled = (): GuardOutcome => ({
       block: true,
-      reason: "dcg check or confirmation was cancelled; the command was not run.",
+      reason: "dcg check or confirmation was cancelled; the command was not run. Stop here.",
     });
     if (signal.aborted) return cancelled();
     if (!command.trim()) return { block: false };
@@ -193,7 +194,8 @@ export default function piDcg(
       if (config.onError === "block") {
         return {
           block: true,
-          reason: `dcg could not evaluate this command: ${errorMessage(error)} Blocking because PI_DCG_ON_ERROR=block.`,
+          reason: `dcg could not evaluate this command: ${errorMessage(error)} Blocking because PI_DCG_ON_ERROR=block. ` +
+            "Report the guard failure. Do not retry until it is resolved.",
         };
       }
       return { block: false };
@@ -202,9 +204,12 @@ export default function piDcg(
     if (result.decision === "allow") return { block: false };
     const reason = formatDcgDecision(result);
     if (result.decision === "deny") {
-      const allowOnce = getDcgAllowOnceCommand(result);
-      if (allowOnce) {
-        notify(ctx, `dcg blocked the command. To authorize this exact command manually: ${allowOnce}`, "warning");
+      if (ctx.mode === "tui" && ctx.hasUI) {
+        const saved = blocks.remember(command, cwd, result);
+        notify(ctx, saved ? "DCG blocked · /dcg blocked to review" : "DCG blocked · too large to retain", "warning");
+      } else {
+        const allowOnce = getDcgAllowOnceCommand(result);
+        if (allowOnce) notify(ctx, `dcg blocked the command. To authorize this exact command manually: ${allowOnce}`, "warning");
       }
       return { block: true, reason };
     }
@@ -214,28 +219,37 @@ export default function piDcg(
     }
 
     let approved = false;
+    let redirect: string | undefined;
     try {
-      const preview = displayLiteral(command);
-      const message = `Directory: ${displayLiteral(cwd)}\nCommand:\n${preview}\n\n${displayLiteral(reason)}`;
-      approved = await confirmations.confirm(signal, () => {
-        if (ctx.mode === "tui" && message.length > LONG_WARNING_CHARS) {
-          return reviewCommand(ctx, message, signal);
+      approved = await confirmations.confirm(signal, async () => {
+        const review = { command: displayLiteral(command), cwd: displayLiteral(cwd), ...formatDcgReview(result.hook) };
+        if (ctx.mode === "tui") {
+          const answer = await reviewCommand(ctx, review, signal, agent);
+          if (answer === "redirect" && agent && !signal.aborted) redirect = await redirectInput(ctx, signal);
+          return answer === true;
         }
-        return ctx.ui.confirm(
-          "dcg requires confirmation",
-          // Reset Pi's bold title style without sending escapes over RPC.
-          ctx.mode === "tui" && ctx.ui.theme
-            ? `\u001b[22m${ctx.ui.theme.fg("text", message)}`
-            : message,
-          { signal },
-        );
+        const message = [
+          `Directory: ${review.cwd}\nCommand:\n${review.command}`,
+          review.summary && `Reason: ${review.summary}`,
+          review.details,
+        ].filter(Boolean).join("\n\n");
+        return ctx.ui.confirm("dcg requires confirmation", message, { signal });
       });
     } catch {
       if (signal.aborted) return cancelled();
       return { block: true, reason: `${reason}\n\nThe confirmation dialog failed, so the command was blocked.` };
     }
     if (signal.aborted) return cancelled();
-    return approved ? { block: false } : { block: true, reason: `${reason}\n\nThe command was not approved.` };
+    if (approved) return { block: false };
+    if (agent && ctx.mode === "tui") {
+      canRedirect = !redirect;
+      if (canRedirect) notify(ctx, "Denied · /dcg redirect to give the agent other instructions", "info");
+    }
+    return {
+      block: true,
+      reason: "User denied this command. It was not approved. Do not retry it or an equivalent without new user instructions." +
+        (redirect ? `\n\nUser redirect: ${redirect}` : ""),
+    };
   };
 
   pi.on("session_start", async (_event, ctx) => {
@@ -332,7 +346,7 @@ export default function piDcg(
 
   if (config.guardUserBash) {
     pi.on("user_bash", async (event, ctx) => {
-      const outcome = await guard(event.command, event.cwd, ctx, ctx.signal);
+      const outcome = await guard(event.command, event.cwd, ctx, ctx.signal, false);
       if (!outcome.block) return undefined;
       return {
         result: {
@@ -346,10 +360,33 @@ export default function piDcg(
   }
 
   pi.registerCommand("dcg", {
-    description: "Show pi-dcg status and configuration",
+    description: "Show DCG status, review blocked commands or redirect after a denial",
+    getArgumentCompletions: prefix => ["blocked", "redirect"]
+      .filter(value => value.startsWith(prefix)).map(value => ({ value, label: value })),
     handler: async (args, ctx) => {
-      if (args.trim()) {
-        notify(ctx, "Usage: /dcg", "warning");
+      const action = args.trim();
+      if (action === "blocked" || action === "redirect") {
+        if (!ctx.hasUI || ctx.mode !== "tui") return notify(ctx, "This action requires the Pi terminal.", "warning");
+        const turn = ctx.signal;
+        const signal = turn ? AbortSignal.any([turn, lifetime.signal]) : lifetime.signal;
+        try {
+          await confirmations.run(signal, async () => {
+            if (action === "blocked") return blocks.open(ctx, recovery, signal);
+            if (!canRedirect) return notify(ctx, "No denied agent request to redirect.", "info");
+            const note = await redirectInput(ctx, signal);
+            if (!note || signal.aborted) return;
+            pi.sendUserMessage(`Instead of the last denied command: ${note}`, {
+              deliverAs: "steer", expandPromptTemplates: false,
+            });
+            canRedirect = false;
+          });
+        } catch {
+          if (!signal.aborted) notify(ctx, "DCG could not complete the request.", "warning");
+        }
+        return;
+      }
+      if (action) {
+        notify(ctx, "Usage: /dcg [blocked|redirect]", "warning");
         return;
       }
       try {
@@ -371,6 +408,8 @@ export default function piDcg(
 
   pi.on("session_shutdown", async (_event, ctx) => {
     lifetime.abort();
+    blocks.clear();
+    canRedirect = false;
     clearStatus(ctx);
   });
 }

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   formatDcgDecision,
+  formatDcgReview,
   getDcgAllowOnceCommand,
   parseDcgHookResponse,
 } from "../src/protocol.ts";
@@ -60,6 +61,21 @@ test("parses ask and explicit allow decisions", () => {
   })), { decision: "allow" });
 });
 
+test("review keeps the explanation visible if there is no separate reason", () => {
+  const review = formatDcgReview({
+    permissionDecision: "ask", severity: "high\nrisk", ruleId: "example:operation",
+    remediation: {
+      explanation: "Check <path> in [policy.rules].\r\n[bold]Review[/] first.",
+      safeAlternative: "Preview the effect.\ndcg allow-once hidden",
+    },
+  });
+  assert.equal(review.severity, "high risk");
+  assert.equal(review.summary, "Check <path> in [policy.rules].\nReview first.");
+  assert.match(review.details, /example:operation/);
+  assert.match(review.details, /Safer alternative: Preview the effect/);
+  assert.doesNotMatch(review.details, /Review first|dcg allow-once hidden/);
+});
+
 test("keeps fallback allow-once commands separate from model-visible denials", () => {
   const result = parseDcgHookResponse(JSON.stringify({
     hookSpecificOutput: {
@@ -70,6 +86,18 @@ test("keeps fallback allow-once commands separate from model-visible denials", (
   }));
   assert.equal(getDcgAllowOnceCommand(result), "dcg allow-once 654321");
   assert.doesNotMatch(formatDcgDecision(result), /dcg allow-once|leaked-code/);
+});
+
+test("policy denial prioritizes a clean alternative and never returns authorization material", () => {
+  const result = parseDcgHookResponse(JSON.stringify({ hookSpecificOutput: {
+    permissionDecision: "deny", permissionDecisionReason: "**Reason:** [bold]blocked[/] · 123456",
+    allowOnceCode: "123456", allowOnceFullHash: "a".repeat(64),
+    remediation: { safeAlternative: `Preview <path> ${"a".repeat(64)}`, explanation: "verbose ".repeat(1000) },
+  } }));
+  assert.match(formatDcgDecision(result), /Policy denied.*Do not retry/);
+  assert.match(formatDcgDecision(result), /Safer alternative: Preview <path>/);
+  assert.doesNotMatch(formatDcgDecision(result), /verbose|bold|123456|aaaaa/);
+  assert.doesNotMatch(JSON.stringify(formatDcgReview(result.hook)), /123456|aaaaa/);
 });
 
 test("rejects malformed, unsupported, and unknown responses", () => {

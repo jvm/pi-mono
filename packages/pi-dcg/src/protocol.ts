@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 const MAX_REASON_CHARS = 12_000;
 const MAX_FIELD_CHARS = 8_000;
 
@@ -113,22 +115,68 @@ export function getDcgAllowOnceCommand(
   return command ? truncate(command.trim(), MAX_FIELD_CHARS) : undefined;
 }
 
+// Strip only known styles from policy prose. Keep placeholders such as
+// <path> and [policy.rules]. Shell literals never pass through this function.
+function plainPolicy(value = ""): string {
+  return stripVTControlCharacters(value)
+    .replace(/\r\n?/g, "\n")
+    .replace(/\[\/?(?:bold|dim|italic|underline|red|yellow|green|cyan|white)(?: (?:red|yellow|green|cyan|white))?\]|\[\/\]/gi, "")
+    .replace(/<\/?(?:b|strong|i|em|code|u)>/gi, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
+    .trim();
+}
+
+function policyText(hook: DcgHookOutput, value: string, limit = MAX_REASON_CHARS): string {
+  let message = redactAllowOnceCommands(plainPolicy(value));
+  for (const token of [hook.allowOnceCode, hook.allowOnceFullHash]) {
+    if (token) message = message.replaceAll(token, "[hidden]");
+  }
+  return truncate(message, limit);
+}
+
+function guidance(explanation?: string, alternative?: string): string[] {
+  const lines = [];
+  if (explanation) lines.push(`Details: ${truncate(explanation, MAX_FIELD_CHARS)}`);
+  if (alternative) lines.push(`Safer alternative: ${truncate(alternative, MAX_FIELD_CHARS)}`);
+  return lines;
+}
+
+/** Separate the actual warning from optional supporting material. */
+export function formatDcgReview(hook: DcgHookOutput) {
+  const reason = extractReason(policyText(hook, hook.permissionDecisionReason ?? ""));
+  const explanation = policyText(hook, hook.remediation?.explanation ?? "");
+  const alternative = policyText(hook, hook.remediation?.safeAlternative ?? "", 2_000);
+  const summary = reason || explanation;
+  const meta = policyText(hook, metadata(hook) ?? "", 256);
+  const details = guidance(explanation === summary ? "" : explanation, alternative);
+  if (meta) details.unshift(meta);
+  return {
+    summary: truncate(summary, MAX_FIELD_CHARS),
+    details: truncate(details.join("\n\n"), MAX_REASON_CHARS),
+    severity: policyText(hook, hook.severity ?? "", 80).replace(/\s+/g, " "),
+    alternative,
+    meta,
+  };
+}
+
+export function displayLiteral(value: string): string {
+  return JSON.stringify(value).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function formatDcgDecision(result: Exclude<DcgDecision, { decision: "allow" }>): string {
   const { hook } = result;
-  const lines = [result.decision === "deny" ? "Blocked by dcg." : "dcg requires confirmation."];
-  const meta = metadata(hook);
+  const lines = [result.decision === "deny"
+    ? "Blocked by dcg. Policy denied this command. Do not retry or bypass the block."
+    : "dcg requires confirmation."];
+  const { summary, meta, alternative } = formatDcgReview(hook);
   if (meta) lines.push(meta);
-
-  const reason = extractReason(hook.permissionDecisionReason);
-  if (reason) lines.push(`Reason: ${truncate(reason, MAX_FIELD_CHARS)}`);
-
-  const explanation = hook.remediation?.explanation?.trim();
-  if (explanation && explanation !== reason) {
-    lines.push(`Details: ${truncate(explanation, MAX_FIELD_CHARS)}`);
+  if (summary) lines.push(`Reason: ${summary}`);
+  if (alternative) lines.push(`Safer alternative: ${alternative}`);
+  if (result.decision === "ask") {
+    const explanation = policyText(hook, hook.remediation?.explanation ?? "");
+    if (explanation && explanation !== summary) lines.push(...guidance(explanation));
   }
-
-  const alternative = hook.remediation?.safeAlternative?.trim();
-  if (alternative) lines.push(`Safer alternative: ${truncate(alternative, MAX_FIELD_CHARS)}`);
-
-  return truncate(redactAllowOnceCommands(lines.join("\n\n")), MAX_REASON_CHARS);
+  return truncate(lines.join("\n\n"), MAX_REASON_CHARS);
 }
