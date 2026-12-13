@@ -11,6 +11,7 @@ export const ENDPOINTS = {
   zai: "https://api.z.ai/api/monitor/usage/quota/limit",
   "zai-coding-cn": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
   "opencode-go": "https://opencode.ai/zen/go/v1/usage",
+  mistral: "https://api.mistral.ai/v1/billing/budget",
 } as const;
 
 const ORIGINS: Record<UsageProvider, readonly string[]> = {
@@ -26,6 +27,7 @@ const ORIGINS: Record<UsageProvider, readonly string[]> = {
   zai: ["https://api.z.ai"],
   "zai-coding-cn": ["https://open.bigmodel.cn"],
   "opencode-go": ["https://opencode.ai"],
+  mistral: ["https://api.mistral.ai"],
 };
 
 export interface UsageRequest {

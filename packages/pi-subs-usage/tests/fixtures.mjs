@@ -37,11 +37,19 @@ export const cases = [
   },
   {
     provider: "opencode-go", id: "glm-5", baseUrl: "https://opencode.ai/zen/go/v1",
-    token: "unused-go-fixture", expected: "5h ░░░░░░ 3%",
+    token: "unused-go-fixture", expected: "5h 3%",
     payload: { usage: {
       rolling: { percent: 3, resetInSec: 600 }, weekly: { percent: 1, resetInSec: 3600 },
       monthly: { percent: 0.5, resetInSec: 86400 },
     } },
+  },
+  {
+    provider: "mistral", id: "mistral-large-latest", baseUrl: "https://api.mistral.ai",
+    token: "unused-mistral-fixture", expected: "API ███░░░ 50% | Vibe ▏░░░░░ 0.5%",
+    payload: {
+      api_budget: { usage_percentage: 50, reset_at: new Date(RESET).toISOString() },
+      vibe_budget: { usage_percentage: "0.5", reset_at: new Date(RESET).toISOString() },
+    },
   },
 ];
 

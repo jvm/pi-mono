@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
 import {
-  createAgentSession, DefaultResourceLoader, FooterComponent, initTheme, ModelRegistry,
+  createAgentSession, DefaultResourceLoader, FooterComponent, initTheme, InteractiveMode, ModelRegistry,
   ModelRuntime, SessionManager, SettingsManager, VERSION,
 } from "@earendil-works/pi-coding-agent";
 import subsUsage from "../index.ts";
@@ -30,6 +31,8 @@ export async function runtimeSmoke() {
   try {
     process.env.PI_CODING_AGENT_DIR = dir;
     process.env.PI_TELEMETRY = "0";
+    const mistral = cases.find(c => c.provider === "mistral");
+    process.env.MISTRAL_API_KEY = mistral.token;
     delete process.env.PI_OFFLINE;
     const credentials = new InMemoryCredentialStore();
     await credentials.modify("zai", async () => ({ type: "api_key", key: cases[3].token }));
@@ -67,6 +70,7 @@ export async function runtimeSmoke() {
     const requests = [];
     const refreshUrl = "https://auth.openai.com/oauth/token";
     const codexUrl = "https://chatgpt.com/backend-api/wham/usage";
+    const creditsUrl = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
     globalThis.fetch = async (url, init) => {
       requests.push(url);
       if (url === refreshUrl) {
@@ -82,14 +86,23 @@ export async function runtimeSmoke() {
       }
       assert.equal(init.method, "GET");
       assert.equal(init.redirect, "error");
-      if (url === codexUrl) {
+      if (url === codexUrl || url === creditsUrl) {
         assert.equal(init.headers.Authorization, `Bearer ${cases[0].token}`);
         assert.equal(init.headers["ChatGPT-Account-Id"], "fixture-account");
-        return Response.json(cases[0].payload);
+        if (url === creditsUrl) return Response.json({ available_count: 2, total_earned_count: 4, credits: [] });
+        return Response.json({ ...cases[0].payload, rate_limit_reset_credits: { available_count: 2 } });
       }
       if (url === "https://api.z.ai/api/monitor/usage/quota/limit") {
         assert.equal(init.headers.Authorization, `Bearer ${cases[3].token}`);
         return Response.json(cases[3].payload);
+      }
+      if (url === "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL") {
+        assert.equal(init.headers.Authorization, cases[3].token);
+        return Response.json({ success: true, code: 200, data: { weekResets: [{ available: true }] } });
+      }
+      if (url === "https://api.mistral.ai/v1/billing/budget") {
+        assert.equal(init.headers.Authorization, `Bearer ${mistral.token}`);
+        return Response.json(mistral.payload);
       }
       if (url === "https://opencode.ai/zen/go/v1/usage") {
         if (init.headers.Authorization === `Bearer ${otherGoToken}`) {
@@ -135,8 +148,21 @@ export async function runtimeSmoke() {
     assert.deepEqual(result.extensionsResult.errors, []);
     const errors = [];
     const statuses = new Map([["a-before", "Fast on"], ["z-after", "sleep inhibited"]]);
+    // Exercise Pi's overlay lifecycle and real themes without attaching a terminal.
+    let panel;
+    const host = Object.assign(Object.create(InteractiveMode.prototype), {
+      editor: { getText: () => "" }, keybindings: getKeybindings(), extensionOverlays: new Map(),
+      ui: {
+        terminal: { rows: 48 }, requestRender() {},
+        showOverlay(component) {
+          panel = component;
+          return { hide() { panel = undefined; } };
+        },
+      },
+    });
     await session.bindExtensions({
       mode: "tui", uiContext: {
+        custom: host.showExtensionCustom.bind(host),
         setStatus: (key, value) => value === undefined ? statuses.delete(key) : statuses.set(key, value),
         notify: () => {},
       },
@@ -145,7 +171,7 @@ export async function runtimeSmoke() {
     // session_start is deliberately non-blocking. Wait for the last model of
     // each configured provider, proving all of its model-specific caches warmed.
     const warm = async () => {
-      for (const provider of ["zai", "opencode-go", "github-copilot", "openai"]) {
+      for (const provider of ["zai", "opencode-go", "github-copilot", "openai", "mistral"]) {
         const last = registry.getAvailable().filter(m => m.provider === provider).at(-1);
         assert.ok(last, `No configured ${provider} models`);
         await session.setModel(last);
@@ -156,11 +182,12 @@ export async function runtimeSmoke() {
       }
     };
     await warm();
-    // Three provider accounts plus the Go model's separate account. Native
-    // OpenAI has no quota route yet, despite many configured models per provider.
-    assert.equal(requests.length, 4);
+    assert.ok(statuses.get(STATUS_KEY).includes(mistral.expected));
+    // Four accounts, the Go model's separate account, and GLM reset inventory.
+    const baseline = 6;
+    assert.equal(requests.length, baseline);
     await session.setModel(pick("zai"));
-    assert.match(statuses.get(STATUS_KEY), /^\[5h.*\]$/);
+    assert.match(statuses.get(STATUS_KEY), /^\[5h.*7d: 1\]$/);
     // Use Pi's actual default footer to verify separation from adjacent packages.
     const footer = new FooterComponent(session, {
       getGitBranch: () => null, getExtensionStatuses: () => statuses, getAvailableProviderCount: () => 1,
@@ -203,7 +230,7 @@ export async function runtimeSmoke() {
     assert.equal(await readFile(commandCount, "utf8"), "");
     await session.setModel(pick("github-copilot"));
     assert.match(statuses.get(STATUS_KEY), /^\[premium.*\]$/);
-    assert.equal(requests.length, 4); // All switches read the initial cache.
+    assert.equal(requests.length, baseline); // All switches read the initial cache.
 
     // A custom Pi credential store, with no Codex credential in auth.json.
     await credentials.modify("openai-codex", async () => ({
@@ -213,7 +240,7 @@ export async function runtimeSmoke() {
     const nativeBefore = await credentials.read("openai");
     await session.setModel(pick("openai"));
     assert.equal(statuses.get(STATUS_KEY), "[subscription auth required]");
-    assert.equal(requests.length, 4); // New credentials do not make selection poll.
+    assert.equal(requests.length, baseline); // New credentials do not make selection poll.
     await session.prompt("/subs-usage refresh");
     assert.match(statuses.get(STATUS_KEY), /^\[5h.*19%.*7d.*20%.*\]$/);
     assert.equal(session.model.provider, "openai");
@@ -234,13 +261,43 @@ export async function runtimeSmoke() {
     assert.equal((await registry.getApiKeyAndHeaders(session.model)).apiKey, stored.openai.access);
     assert.equal(requests.filter(url => url === refreshUrl).length, 1);
     assert.equal(requests.filter(url => url === codexUrl).length, 2);
+    assert.equal(requests.includes(creditsUrl), false);
+    assert.match(renderFooter(80)[2], / \| 2\] sleep inhibited$/);
+
+    for (const theme of ["dark", "light"]) {
+      initTheme(theme, false);
+      const command = session.prompt("/subs-usage");
+      const render = width => panel.render(width).map(stripVTControlCharacters).join("\n");
+      await waitFor(() => panel && !render(78).includes("Refreshing"));
+      assert.match(render(78), /Codex login · may be a different account/);
+      assert.match(render(78), /Resets  2 available · 4 earned/);
+      assert.doesNotMatch(render(78), /Mistral/);
+      const fetched = requests.length;
+      panel.handleInput("\t");
+      assert.match(render(78), /OpenAI · current[\s\S]*Mistral/);
+      assert.match(render(78), /75% used/);
+      assert.doesNotMatch(render(78), /fixture-account|unused-/);
+      for (const width of [18, 24, 40, 78]) {
+        host.ui.terminal.rows = 12;
+        const lines = panel.render(width);
+        assert.ok(lines.length <= 10);
+        assert.ok(lines.every(line => visibleWidth(line) <= width));
+      }
+      host.ui.terminal.rows = 48;
+      panel.handleInput("\x1b");
+      await command;
+      assert.equal(host.extensionOverlays.size, 0);
+      assert.equal(panel, undefined);
+      assert.equal(requests.length, fetched);
+    }
+    assert.equal(requests.filter(url => url === creditsUrl).length, 2);
 
     await credentials.delete("openai-codex");
     const beforeLogoutRefresh = requests.length;
     await session.prompt("/subs-usage refresh");
     assert.equal(statuses.get(STATUS_KEY), "[native quota unavailable]");
-    assert.equal(requests.length, beforeLogoutRefresh + 4); // Other accounts still refresh.
-    assert.equal(requests.filter(url => url === codexUrl).length, 2);
+    assert.equal(requests.length, beforeLogoutRefresh + baseline); // Other accounts still refresh.
+    assert.equal(requests.filter(url => url === codexUrl).length, 4);
     assert.equal(session.model.provider, "openai");
     await session.setModel(pick("github-copilot"));
     await session.prompt("/subs-usage off");
@@ -251,7 +308,7 @@ export async function runtimeSmoke() {
     assert.equal(requests.length, count);
     await session.prompt("/subs-usage on");
     await warm();
-    assert.equal(requests.length, count + 4);
+    assert.equal(requests.length, count + baseline);
     await session.prompt("/subs-usage off");
     assert.deepEqual(errors, []);
     assert.equal(await readFile(commandCount, "utf8"), "", "no startup, manual, or resumed poll may run credential commands");
@@ -266,5 +323,5 @@ export async function runtimeSmoke() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runtimeSmoke();
-  console.log(`PASS: Pi ${VERSION} background preload, cached provider/model switches, per-model auth isolation, command-auth rejection, Codex OAuth refresh/logout, footer rendering and commands (synthetic credentials, mocked HTTP).`);
+  console.log(`PASS: Pi ${VERSION} background preload, cached provider/model switches, per-model auth isolation, command-auth rejection, Codex OAuth refresh/logout, reset balances, usage overlay, footer and commands (synthetic credentials, mocked HTTP).`);
 }

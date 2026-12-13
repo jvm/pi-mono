@@ -1,4 +1,4 @@
-import { UsageError, type UsageProvider, type UsageSnapshot, type UsageWindow } from "./types.js";
+import { UsageError, type ResetCredits, type UsageProvider, type UsageSnapshot, type UsageWindow } from "./types.js";
 
 type ObjectValue = Record<string, unknown>;
 export function object(value: unknown): ObjectValue {
@@ -61,6 +61,32 @@ function finish(windows: UsageWindow[], notes: string[] = []): UsageSnapshot {
   return { windows, notes };
 }
 
+function count(value: unknown): number | undefined {
+  return Number.isSafeInteger(value) ? nonnegative(value) : undefined;
+}
+
+/** Do not infer redemptions from earned minus available: credits can also expire. */
+export function parseResetCredits(payload: unknown): ResetCredits | undefined {
+  const raw = object(payload);
+  const available = count(raw.available_count);
+  if (available === undefined) return undefined;
+  const result: ResetCredits = { available };
+  const earned = count(raw.total_earned_count);
+  if (earned !== undefined) result.earned = earned;
+  if (Array.isArray(raw.credits) && raw.credits.length <= 512) {
+    for (const entry of raw.credits) {
+      const credit = object(entry);
+      if (credit.status === "redeemed") result.redeemed = (result.redeemed ?? 0) + 1;
+      if (credit.status === "expired") result.expired = (result.expired ?? 0) + 1;
+      const expiry = iso(credit.expires_at);
+      if (credit.status === "available" && expiry !== undefined) {
+        result.nextExpiry = Math.min(result.nextExpiry ?? Infinity, expiry);
+      }
+    }
+  }
+  return result;
+}
+
 function codex(root: ObjectValue, model: string, now: number): UsageSnapshot {
   const windows: UsageWindow[] = [];
   function add(limit: unknown, prefix = "") {
@@ -85,7 +111,10 @@ function codex(root: ObjectValue, model: string, now: number): UsageSnapshot {
       add(extra.rate_limit, "model ");
     }
   }
-  return finish(windows);
+  const snapshot = finish(windows);
+  const credits = parseResetCredits(root.rate_limit_reset_credits);
+  if (credits) snapshot.resetCredits = [credits];
+  return snapshot;
 }
 
 function claude(root: ObjectValue, model: string): UsageSnapshot {
@@ -163,9 +192,36 @@ function copilot(root: ObjectValue): UsageSnapshot {
   return finish(windows, notes);
 }
 
+export function parseZaiResets(payload: unknown, now: number): ResetCredits[] | undefined {
+  const root = object(payload);
+  if (root.success !== true || (root.code !== 200 && root.code !== "200")) return undefined;
+  const data = object(root.data);
+  const groups: ResetCredits[] = [];
+  for (const [field, window] of [["fiveHourResets", "5h"], ["weekResets", "7d"]] as const) {
+    const records = data[field];
+    if (!Array.isArray(records) || records.length > 512) continue;
+    const cards = records.map(object);
+    if (cards.some(card => typeof card.available !== "boolean")) continue;
+    const group: ResetCredits = { window, available: 0 };
+    for (const card of cards) {
+      if (!card.available) continue;
+      // Some inventory timestamps have no timezone. Trust the available flag
+      // in that case, but do not assume the provider uses our local timezone.
+      const expiry = typeof card.expireTime === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(card.expireTime)
+        ? iso(card.expireTime) : undefined;
+      if (expiry !== undefined && expiry <= now) continue;
+      group.available++;
+      if (expiry !== undefined) group.nextExpiry = Math.min(group.nextExpiry ?? Infinity, expiry);
+    }
+    groups.push(group);
+  }
+  return groups.length ? groups : undefined;
+}
+
 function zai(root: ObjectValue, now: number): UsageSnapshot {
   if (root.success !== true || root.code !== 200) throw new UsageError("quota unavailable");
   const windows: UsageWindow[] = [];
+  const kinds: string[] = [];
   const units: Record<number, number> = { 1: 86400, 3: 3600, 5: 60, 6: 604800 };
   for (const entry of list(object(root.data).limits)) {
     const raw = object(entry);
@@ -185,7 +241,14 @@ function zai(root: ObjectValue, now: number): UsageSnapshot {
     let resetsAt = epoch(raw.nextResetTime, 1);
     // Known upstream timezone bug: omit implausible reset, never invent a correction.
     if (seconds === 18000 && resetsAt && resetsAt > now + 18_060_000) resetsAt = undefined;
+    kinds.push(raw.type === "TOKENS_LIMIT" ? "tokens" : "credits");
     windows.push({ label, usedPercent: requiredPercent(percent), resetsAt });
+  }
+  const labels = windows.map(window => window.label);
+  for (const [i, window] of windows.entries()) {
+    if (labels.some((label, j) => label === window.label && kinds[i] !== kinds[j])) {
+      window.label = `${kinds[i]} ${window.label}`;
+    }
   }
   return finish(windows);
 }
@@ -210,6 +273,22 @@ function go(root: ObjectValue, now: number): UsageSnapshot {
   return finish(windows);
 }
 
+function mistral(root: ObjectValue): UsageSnapshot {
+  const windows: UsageWindow[] = [];
+  for (const [key, label] of [["api_budget", "API"], ["vibe_budget", "Vibe"]] as const) {
+    if (root[key] == null) continue;
+    const budget = object(root[key]);
+    const percent = budget.usage_percentage;
+    windows.push({
+      label,
+      // The billing schema also permits decimal strings.
+      usedPercent: requiredPercent(typeof percent === "string" && /^\d+(?:\.\d+)?$/.test(percent) ? Number(percent) : percent),
+      resetsAt: iso(budget.reset_at),
+    });
+  }
+  return finish(windows);
+}
+
 export function formatNumber(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
@@ -223,6 +302,7 @@ export function parseUsage(provider: UsageProvider, payload: unknown, model: str
     case "zai":
     case "zai-coding-cn": return zai(root, now);
     case "opencode-go": return go(root, now);
+    case "mistral": return mistral(root);
     case "openai": throw new UsageError("native quota unavailable");
   }
 }

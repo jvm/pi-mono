@@ -8,6 +8,7 @@
 - `src/background-auth.ts` is the isolated, read-only Pi 1.x compatibility adapter for rejecting configured key/header commands before invoking auth.
 - `src/http.ts` bounds read-only HTTP operations.
 - `src/parse.ts` normalizes provider-specific quota units; `src/format.ts` renders them.
+- `src/panel.ts` renders the `/subs-usage` overlay from normalized cache readings. Switching views must not resolve auth or cause network traffic. Reset credits are read-only and distinct from window reset times.
 
 ## Invariants
 
@@ -34,6 +35,6 @@ npm run -w packages/pi-subs-usage smoke
 npm run -w packages/pi-subs-usage pack:dry-run
 ```
 
-`smoke` uses Pi's actual loader, auth resolver, TUI event bindings, and command dispatcher with synthetic credentials and mocked HTTP. The entrypoint tests cover all five services, background preloading, query-free provider/model switching, per-model auth isolation, command rejection without subprocess execution, private metadata compatibility, logout/auth changes, cancellation, timing, non-TUI modes, and Hyper exclusion.
+`smoke` uses Pi's actual loader, auth resolver, TUI event bindings, and command dispatcher with synthetic credentials and mocked HTTP. The entrypoint tests cover all supported services, background preloading, query-free provider/model switching, per-model auth isolation, command rejection without subprocess execution, private metadata compatibility, logout/auth changes, cancellation, timing, non-TUI modes, and Hyper exclusion.
 
 For a live visual smoke test, follow README → Development. Provider availability cannot be proved by synthetic fixtures; do not claim otherwise.

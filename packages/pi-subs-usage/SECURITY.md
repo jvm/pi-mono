@@ -46,9 +46,13 @@ even when another provider, an unsupported provider, or no model is selected.
 Consequently Pi may refresh inactive OAuth logins, but command-backed auth is skipped.
 No credential stores or project files are scanned to discover providers.
 
+For `mistral`, only models on `https://api.mistral.ai` are eligible. The resolved
+key goes to `GET /v1/billing/budget` on that origin. The footer displays
+organization-level API and Vibe usage, not monetary balances or plan details.
+
 Each monitored model's origin and any resolved-auth origin must match the provider's
 fixed HTTPS allowlist. Explicit auth removals and conflicting authentication
-headers fail closed. Requests forward only the required bearer/GitHub token,
+headers fail closed. Requests forward only the required API key, bearer/GitHub token,
 validated Codex account ID, and fixed protocol headers. They never forward arbitrary
 Pi headers. Account IDs decoded from legacy JWTs are routing metadata, not locally
 verified identity claims; authentication is enforced by the provider.
@@ -75,13 +79,22 @@ to 512 KiB. A timed-out Pi resolver may finish its own refresh, but its late res
 cannot trigger a quota request. No inference probes, billing mutations, allowance
 changes, reset redemption, or automatic retries are performed.
 
+Codex reset counts come from the usage response. When a panel is open and the
+count is present, the optional breakdown uses the same validated Codex headers
+on the fixed `/backend-api/wham/rate-limit-reset-credits` route. GLM personal
+reset-card reads use the same regional host as usage and the resolved plan key
+without the Bearer prefix on `/api/biz/customer-package-reset/list?targetType=PERSONAL`.
+These reads also cover inactive subscriptions. Only counts and normalized expiry
+times are kept, never card IDs, grant descriptions or profile information.
+
 Provider/model changes only display cached readings; they do not query, resolve
 quota auth, or cancel background work. Reload, shutdown, monitoring off, and offline
 checks cancel pending work. Stale generations cannot publish results. Each eligible model's
 effective auth is resolved before request deduplication: provider identity alone
 cannot safely identify an account when model-specific auth overrides exist.
 Only identical requests share a quota response, including the Codex/native fallback.
-At most one worker per supported provider runs in parallel.
+At most one usage worker per supported provider runs in parallel. Optional
+reset reads share the poll deadline and are deduplicated by effective request.
 
 Request-identity digests prevent reusing an earlier account's meter once changed
 auth is resolved. Account/configuration changes are observed on the next poll or
