@@ -34,7 +34,7 @@ Hyper is intentionally not monitored because its provider extension already disp
 
 ## Provider support
 
-All bars and percentages show **consumed** allowance. A full bar means the included allowance is exhausted; a provider may still allow paid overage.
+All bars and percentages show **consumed** allowance. Any nonzero usage fills at least one block. A full bar means the included allowance is exhausted; a provider may still allow paid overage.
 
 | Service / Pi provider | What appears | Authentication |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ All bars and percentages show **consumed** allowance. A full bar means the inclu
 | OpenCode Go — `opencode-go` | Rolling 5h, weekly, and monthly windows when returned | Pi's resolved OpenCode API key |
 | Mistral — `mistral` | Separate API and Vibe Code budgets for the current billing period | Pi's resolved Mistral API key with `see_org_inference_usage` |
 
-Mistral normally shows the API budget first, then Vibe. These are organization budgets, not usage by this Pi session. Adjacent meters with the same reset time share one timestamp: `[API ███░░░ 50% | Vibe ▏░░░░░ 0.5% ↻1/1 00:00]`.
+Mistral normally shows the API budget first, then Vibe. These are organization budgets, not usage by this Pi session. Adjacent meters with the same reset time share one timestamp: `[API ███░░░ 50% | Vibe █░░░░░ 0.5% ↻1/1 00:00]`.
 
 Copilot may return only an absolute credit-use counter; that is displayed as credits used, not as a percentage.
 

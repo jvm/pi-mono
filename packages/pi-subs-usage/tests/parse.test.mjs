@@ -16,7 +16,7 @@ test("Mistral keeps separate budgets and shows a shared reset once", () => {
   const { payload, expected } = cases.find(c => c.provider === "mistral");
   const render = data => formatUsage(parseUsage("mistral", data, "", NOW), NOW);
   assert.equal(render(payload), `${expected} ${formatReset(RESET, NOW)}`);
-  assert.equal(render({ vibe_budget: payload.vibe_budget }), `Vibe ▏░░░░░ 0.5% ${formatReset(RESET, NOW)}`);
+  assert.equal(render({ vibe_budget: payload.vibe_budget }), `Vibe █░░░░░ 0.5% ${formatReset(RESET, NOW)}`);
   assert.throws(() => render({ api_budget: { usage_percentage: null } }), /invalid quota data/);
 });
 
@@ -45,7 +45,7 @@ test("a crowded status leads with exhausted model windows and keeps reset credit
 test("empty and full bars and rounded labels do not imply false boundaries", () => {
   const render = usedPercent => formatUsage({ windows: [{ label: "5h", usedPercent }], notes: [] }, NOW);
   assert.equal(render(0), "5h ░░░░░░ 0%");
-  assert.equal(render(0.001), "5h ▏░░░░░ <0.01%");
+  assert.equal(render(0.001), "5h █░░░░░ <0.01%");
   assert.equal(render(92), "5h █████▉ 92%");
   assert.equal(render(99.999), "5h █████▉ >99.99%");
   assert.equal(render(100), "5h ██████ 100%");
