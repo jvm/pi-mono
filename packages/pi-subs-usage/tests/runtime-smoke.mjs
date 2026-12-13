@@ -261,7 +261,7 @@ export async function runtimeSmoke() {
     assert.equal((await registry.getApiKeyAndHeaders(session.model)).apiKey, stored.openai.access);
     assert.equal(requests.filter(url => url === refreshUrl).length, 1);
     assert.equal(requests.filter(url => url === codexUrl).length, 2);
-    assert.equal(requests.includes(creditsUrl), false);
+    assert.equal(requests.filter(url => url === creditsUrl).length, 0);
     assert.match(renderFooter(80)[2], / \| 2\] sleep inhibited$/);
 
     for (const theme of ["dark", "light"]) {

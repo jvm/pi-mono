@@ -1,5 +1,5 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { formatPercent, formatReset, usageBar } from "./format.js";
 import type { Reading, UsageMonitor } from "./monitor.js";
 import { PROVIDER_NAMES, type UsageWindow } from "./types.js";
