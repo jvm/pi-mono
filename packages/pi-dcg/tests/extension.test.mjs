@@ -43,6 +43,8 @@ function makeContext({ hasUI = false, confirm = false } = {}) {
     cwd: "/work/project",
     hasUI,
     mode: hasUI ? "tui" : "print",
+    isProjectTrusted: () => true,
+    isIdle: () => true,
     signal: undefined,
     notifications,
     statuses,
@@ -165,7 +167,79 @@ test("hard dcg denial always blocks with structured guidance", async () => {
   assert.match(result.reason, /Blocked by dcg/);
   assert.match(result.reason, /core\.git:reset-hard/);
   assert.doesNotMatch(result.reason, /allow-once/);
-  assert.match(context.notifications.at(-1).message, /manually: dcg allow-once 123456/);
+  assert.match(context.notifications.at(-1).message, /\/dcg blocked/);
+  assert.doesNotMatch(context.notifications.at(-1).message, /123456|allow-once/);
+});
+
+test("native denial can steer once, without replaying the command or interpreting slash text", async () => {
+  const pi = makePi();
+  const messages = [];
+  pi.sendUserMessage = (...args) => messages.push(args);
+  const client = makeClient({ decision: { decision: "ask", hook: { permissionDecision: "ask" } } });
+  piDcg(pi, { client, config: makeConfig() });
+  const ctx = makeContext({ hasUI: true });
+  const slash = args => pi.commands.get("dcg").handler(args, ctx);
+  let note;
+  ctx.ui.input = async () => note;
+  const result = await emitToolCall(pi, bashEvent("printf secret"), ctx);
+  assert.match(result.reason, /User denied.*Do not retry.*equivalent/);
+  assert.match(ctx.notifications.at(-1).message, /\/dcg redirect/);
+  await slash("redirect");
+  assert.deepEqual(messages, []);
+  note = "/dcg blocked";
+  await slash("redirect");
+  await slash("redirect");
+  assert.deepEqual(messages, [["Instead of the last denied command: /dcg blocked",
+    { deliverAs: "steer", expandPromptTemplates: false }]]);
+  await pi.handlers.get("user_bash")[0]({ command: "printf private", cwd: ctx.cwd }, ctx);
+  await slash("redirect");
+  assert.equal(messages.length, 1, "user shell denials never opt into steering");
+});
+
+test("review is local, bounded and cannot change policy on cancel, loss of trust or shutdown", async () => {
+  const pi = makePi();
+  const client = makeClient({ decision: { decision: "deny", hook: {
+    permissionDecision: "deny", ruleId: "core.git:test",
+  } } });
+  const prepared = [];
+  let writes = 0;
+  piDcg(pi, { client, config: makeConfig(), recovery: {
+    async prepare(action, block) {
+      prepared.push([action, block.command]);
+      return { notice: "Change policy?", apply: () => writes++ };
+    },
+  } });
+  const ctx = makeContext({ hasUI: true });
+  const slash = (args = "blocked") => pi.commands.get("dcg").handler(args, ctx);
+  const keys = [];
+  ctx.ui.custom = async () => keys.shift();
+  for (let i = 0; i < 12; i++) await emitToolCall(pi, bashEvent(`printf ${i}`), ctx);
+  await slash("blocked --yes");
+  ctx.mode = "rpc";
+  await slash();
+  ctx.mode = "tui";
+  ctx.isProjectTrusted = () => false;
+  keys.push("p");
+  await slash();
+  ctx.isProjectTrusted = () => true;
+  ctx.isIdle = () => false;
+  keys.push("p");
+  await slash();
+  ctx.isIdle = () => true;
+  keys.push("o");
+  await slash();
+  assert.deepEqual(prepared, []);
+  keys.push(...Array(11).fill("m"), "p", false);
+  await slash();
+  assert.deepEqual(prepared, [["policy", "printf 10"]]);
+  ctx.ui.custom = async () => {
+    if (prepared.length === 1) return "p";
+    await pi.handlers.get("session_shutdown")[0]({}, ctx);
+    return "s";
+  };
+  await slash();
+  assert.equal(prepared.length, 2);
+  assert.equal(writes, 0);
 });
 
 test("advisory UI failures cannot turn a denial into an allow", async () => {
@@ -205,6 +279,11 @@ test("long warnings use an abortable, scrollable TUI review and full RPC confirm
     });
     const pending = check(bashEvent(command), ctx);
     const viewer = await shown.promise;
+    for (const width of [16, 20, 24, 28, 32, 36]) {
+      const narrow = viewer.render(width);
+      assert.ok(narrow.length <= 16 && narrow.every(line => visibleWidth(line) <= width));
+      assert.match(narrow.at(-1), /Y .*N /);
+    }
     const render = () => {
       const lines = viewer.render(60);
       assert.ok(lines.length <= 16 && lines.every(line => visibleWidth(line) <= 60));
@@ -238,36 +317,64 @@ test("long warnings use an abortable, scrollable TUI review and full RPC confirm
   assert.equal(await check(bashEvent(command), ctx), undefined);
 });
 
+test("Moshi counts the complete escaped user command, directory and reason against its card limit", async () => {
+  const pi = makePi();
+  const client = makeClient({ decision: {
+    decision: "ask", hook: { permissionDecision: "ask", permissionDecisionReason: "Review" },
+  } });
+  piDcg(pi, { client, config: makeConfig() });
+  const ctx = makeContext({ hasUI: true });
+  const titles = [];
+  let overlays = 0;
+  ctx.ui.confirm = async title => { titles.push(title); return false; };
+  ctx.ui.custom = async () => { overlays++; return false; };
+  const check = pi.handlers.get("user_bash")[0];
+  const prefix = 'printf "🟠"\n';
+  const title = `DCG\nRun ${JSON.stringify(prefix)} in "/work/project"?\nReason: Review`;
+  const command = prefix + "x".repeat(256 - Array.from(title).length);
+  for (const cwd of [ctx.cwd, ctx.cwd + "x", "/tmp/a  b"]) {
+    const outcome = await check({ type: "user_bash", cwd, command }, ctx);
+    assert.equal(outcome.result.exitCode, 1);
+  }
+  assert.deepEqual(titles, [`DCG\nRun ${JSON.stringify(command)} in "/work/project"?\nReason: Review`]);
+  assert.equal(overlays, 2);
+});
+
 test("asks only for dcg warning decisions", async () => {
   const warning = {
     decision: "ask",
     hook: {
       permissionDecision: "ask",
-      permissionDecisionReason: "DCG warn: review",
+      permissionDecisionReason: "Reason: [bold]review[/bold]\nthis operation",
       ruleId: "custom:warning",
+      remediation: { explanation: "Check \x1b[31m<path>\x1b[0m", safeAlternative: "Preview it" },
     },
   };
 
   const approvedPi = makePi();
   piDcg(approvedPi, { client: makeClient({ decision: warning }), config: makeConfig() });
   const context = makeContext({ hasUI: true });
+  context.mode = "rpc";
   let prompt;
   context.ui.confirm = async (_, message) => { prompt = message; return true; };
   const check = approvedPi.handlers.get("tool_call")[0];
   await check(bashEvent("one\n\x1b[31mtwo"), context);
   assert.match(prompt, /Directory: "\/work\/project"/);
   assert.ok(prompt.includes('"one\\n\\u001b[31mtwo"'));
+  assert.match(prompt, /Reason: review\nthis operation/);
+  assert.match(prompt, /Details: Check <path>/);
+  assert.match(prompt, /Safer alternative: Preview it/);
+  assert.doesNotMatch(prompt, /\x1b|\[bold\]/);
+  context.mode = "tui";
   prompt = undefined;
-  assert.equal((await check(bashEvent("x".repeat(4001)), context)).block, true);
+  const unavailable = await check(bashEvent("risky"), context);
+  assert.equal(unavailable.block, true);
+  assert.match(unavailable.reason, /dialog failed/);
   assert.equal(prompt, undefined);
-  assert.equal(
-    await approvedPi.handlers.get("tool_call")[0](bashEvent("risky"), makeContext({ hasUI: true, confirm: true })),
-    undefined,
-  );
 
-  const rejectedPi = makePi();
-  piDcg(rejectedPi, { client: makeClient({ decision: warning }), config: makeConfig() });
-  const rejected = await rejectedPi.handlers.get("tool_call")[0](bashEvent("risky"), makeContext({ hasUI: true, confirm: false }));
+  context.mode = "rpc";
+  context.ui.confirm = async () => false;
+  const rejected = await check(bashEvent("risky"), context);
   assert.equal(rejected.block, true);
   assert.match(rejected.reason, /not approved/);
 

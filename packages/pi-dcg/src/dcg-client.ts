@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { DcgBridgeConfig } from "./config.js";
 import { parseDcgHookResponse, type DcgDecision } from "./protocol.js";
 
@@ -14,6 +15,7 @@ export class DcgProcessError extends Error {
   constructor(
     message: string,
     public readonly code: DcgProcessErrorCode,
+    public readonly errno?: string,
   ) {
     super(message);
     this.name = "DcgProcessError";
@@ -55,6 +57,7 @@ export const executeProcess: ProcessExecutor = (request) => new Promise((resolve
   let settled = false;
   let stdout = "";
   let stderr = "";
+  const decoders = { stdout: new StringDecoder(), stderr: new StringDecoder() };
   let outputBytes = 0;
 
   const cleanup = (): void => {
@@ -84,8 +87,8 @@ export const executeProcess: ProcessExecutor = (request) => new Promise((resolve
       rejectOnce(new DcgProcessError("dcg output exceeded the bridge limit", "output_limit"), true);
       return;
     }
-    if (stream === "stdout") stdout += chunk.toString("utf8");
-    else stderr += chunk.toString("utf8");
+    if (stream === "stdout") stdout += decoders.stdout.write(chunk);
+    else stderr += decoders.stderr.write(chunk);
   };
 
   const onAbort = (): void => {
@@ -99,14 +102,14 @@ export const executeProcess: ProcessExecutor = (request) => new Promise((resolve
   request.signal?.addEventListener("abort", onAbort, { once: true });
   child.stdout?.on("data", (chunk: Buffer) => append("stdout", chunk));
   child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
-  child.once("error", (error) => {
-    rejectOnce(new DcgProcessError(`could not start dcg: ${error.message}`, "spawn_failed"));
+  child.once("error", (error: NodeJS.ErrnoException) => {
+    rejectOnce(new DcgProcessError(`could not start dcg: ${error.message}`, "spawn_failed", error.code));
   });
   child.once("close", (exitCode) => {
     if (settled) return;
     settled = true;
     cleanup();
-    resolve({ stdout, stderr, exitCode });
+    resolve({ stdout: stdout + decoders.stdout.end(), stderr: stderr + decoders.stderr.end(), exitCode });
   });
 
   if (request.input !== undefined) {
@@ -130,7 +133,7 @@ export interface DcgClientLike {
   probe(cwd: string, signal?: AbortSignal): Promise<DcgProbeResult>;
 }
 
-function processEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function processEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...environment,
     PI_CODING_AGENT: "true",

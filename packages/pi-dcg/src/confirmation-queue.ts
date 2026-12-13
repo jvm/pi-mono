@@ -21,6 +21,10 @@ export class ConfirmationQueue {
   private tail: Promise<void> = Promise.resolve();
 
   async confirm(signal: AbortSignal, show: () => Promise<boolean>): Promise<boolean> {
+    return (await this.run(signal, show)) === true;
+  }
+
+  async run<T>(signal: AbortSignal, show: () => Promise<T>): Promise<T> {
     const previous = this.tail;
     let release!: () => void;
     const current = new Promise<void>((resolve) => { release = resolve; });
@@ -29,11 +33,12 @@ export class ConfirmationQueue {
     try {
       await abortable(previous, signal);
       signal.throwIfAborted();
-      const approved = await abortable(Promise.resolve().then(() => {
+      const result = await abortable(Promise.resolve().then(() => {
         signal.throwIfAborted();
         return show();
       }), signal);
-      return !signal.aborted && approved === true;
+      signal.throwIfAborted();
+      return result;
     } finally {
       release();
     }

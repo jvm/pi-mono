@@ -86,14 +86,16 @@ for (const uiMode of ["tui", "rpc"]) {
       assert.equal(result.isError, !approved);
       assert.equal(h.executed.length, approved ? 1 : 0);
       assert.equal(h.confirmations.length, 1);
-      assert.ok(h.confirmations[0].message.includes(h.checks[0].command));
-      assert.equal(h.confirmations[0].opts.signal, h.checks[0].request.signal);
+      const { title, message, opts } = h.confirmations[0];
+      if (uiMode === "rpc") assert.equal(title, "dcg requires confirmation");
+      assert.ok((uiMode === "tui" ? title : message).includes(h.checks[0].command));
+      assert.equal(opts.signal, h.checks[0].request.signal);
       if (approved) assert.equal(h.executed[0].command, h.checks[0].command);
     });
   }
 }
 
-test("hard denial never asks; only the UI receives manual authorization guidance", async t => {
+test("hard denial never asks; only the terminal receives the review shortcut", async t => {
   const h = await fixture(t, {
     uiMode: "tui", confirm: async () => true,
     process: async () => hookResponse("deny", { allowOnceCode: "fixture-code" }),
@@ -103,7 +105,26 @@ test("hard denial never asks; only the UI receives manual authorization guidance
   assert.equal(h.confirmations.length, 0);
   assert.doesNotMatch(textOf(result), /allow-once|fixture-code/);
   assert.doesNotMatch(result.nestedCalls.calls[0].error, /allow-once|fixture-code/);
-  assert.ok(h.notifications.some(({ message }) => message.includes("dcg allow-once fixture-code")));
+  assert.ok(h.notifications.some(({ message }) => message.includes("/dcg blocked")));
+  assert.doesNotMatch(JSON.stringify(h.notifications), /allow-once|fixture-code/);
+});
+
+test("native denial then /dcg redirect sends only user guidance to the real session", { timeout: 5000 }, async t => {
+  const sent = deferred();
+  const h = await fixture(t, {
+    mode: "on", uiMode: "tui", decision: "ask", confirm: async () => false,
+    uiContext: { input: async () => "Use the preview." },
+  });
+  const result = await h.direct();
+  assert.match(textOf(result), /User denied/);
+  h.session.subscribe(event => { if (event.type === "agent_end") sent.resolve(); });
+  await h.session.prompt("/dcg redirect");
+  await sent.promise;
+  const last = h.session.messages.findLast(m => m.role === "user");
+  assert.equal(last.content[0].text, "Instead of the last denied command: Use the preview.");
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.checks.length, 1);
+  assert.deepEqual(h.errors, []);
 });
 
 for (const [name, process] of [
@@ -249,7 +270,7 @@ function dialogs({ ignoreAbort = false } = {}) {
       arrivals[index] ??= deferred();
       return arrivals[index].promise;
     },
-    confirm(_title, message, { signal }) {
+    confirm(title, _message, { signal }) {
       const pending = deferred();
       active++;
       maxActive = Math.max(active, maxActive);
@@ -258,7 +279,7 @@ function dialogs({ ignoreAbort = false } = {}) {
         if (signal.aborted) onAbort();
         else signal.addEventListener("abort", onAbort, { once: true });
       }
-      const entry = { message, signal, resolve: pending.resolve, reject: pending.reject };
+      const entry = { title, signal, resolve: pending.resolve, reject: pending.reject };
       entries.push(entry);
       arrivals[entries.length - 1]?.resolve(entry);
       return pending.promise.finally(() => {
@@ -275,7 +296,7 @@ test("parallel ask calls queue distinct approvals; a rejected dialog does not po
   const running = h.script(`text(await Promise.allSettled([tools.bash({command:${JSON.stringify(COMMAND)}}), tools.bash({command:${JSON.stringify(SECOND_COMMAND)}})]));`);
   (await ui.opened(0)).reject(new Error("fixture UI failure"));
   const second = await ui.opened(1);
-  assert.ok(second.message.includes(SECOND_COMMAND));
+  assert.ok(second.title.includes(SECOND_COMMAND));
   second.resolve(true);
   const result = await running;
   assert.equal(ui.maxActive, 1);

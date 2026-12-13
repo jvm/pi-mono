@@ -34,11 +34,15 @@ npm run -w packages/pi-dcg test
 node --import tsx --test packages/pi-dcg/tests/ui-contract.test.mjs
 ```
 
-The second command is the focused TUI smoke test. It drives Pi's actual selector rendering and keyboard handlers, plus the `!`/`!!` entry point, with a mock terminal. Every profile is temporary; provider requests, DCG process responses, and shell execution are mocked. No real credentials, user policy files, live model requests, or destructive commands are needed.
+The second command is the focused TUI smoke test. It drives Pi's native selector and the compact approval panel, including automatic selection, phone-sized layouts, resizing, keyboard input, and focus changes. It also exercises the `!`/`!!` entry point. The terminal, provider requests, and DCG responses are mocked. The process-input test uses a harmless local PTY in a temporary profile. No real credentials, user policy files, live model requests, or destructive commands are needed.
+
+The TUI suite also drives `/dcg blocked` and inline redirect. `tests/recovery.test.mjs` exercises the installed dcg 0.18.1 CLI when available, with an additional managed-file case when chezmoi is installed. It creates disposable home, XDG and project directories, submits fixture text only to the hook, and verifies deny → one use → deny → repeated asks. Never run the fixture as a shell command or substitute a live profile.
 
 The session tests use the real extension factory, `DcgClient` parser, loader, event runner, tool registry, and codemode. A negative control without DCG proves that the shell-execution spy can be reached. Blocked calls must never reach it. Check nested execution-end events and parent IDs rather than assuming nested calls are transcript entries or that pre-execution blocks emit `tool_result`.
 
 Private TUI method access is confined to `tests/ui-contract.test.mjs`; production code uses public extension APIs. These tests do not simulate every terminal emulator. For terminal-specific failures, use a disposable profile and harmless commands, confirm that parallel DCG prompts appear one at a time, then interrupt a pending prompt and check that it disappears without execution. Never change your normal Pi settings to perform the smoke test.
+
+For an optional device smoke test, use a paired Moshi test session and a disposable DCG policy that asks on a harmless `printf` command. Check that the card shows the complete command, directory and reason. Deny once and verify no output, then repeat and allow once. Repeat with two consecutive spaces inside a quoted argument: only the terminal panel should offer a decision. Automated tests cover Pi's prompt events and selector, not delivery to iOS.
 
 ### Upstream follow-ups from #166
 
