@@ -6,6 +6,7 @@ import test from "node:test";
 import { Check } from "typebox/value";
 import extension from "../extensions/index.ts";
 import { fetchCache } from "../src/cache.ts";
+import { createFetchProvider, createSearchProvider } from "../src/index.ts";
 
 const a = "https://a.test/docs/page";
 const b = "https://b.test/page";
@@ -38,7 +39,7 @@ function setup(t, provider, respond, config = {}) {
     Object.assign(process.env,saved);
     rmSync(home,{ recursive:true, force:true });
   });
-  const requests = [], events = [], tools = {}, handlers = {};
+  const requests = [], events = [], exaEvents = [], tools = {}, handlers = {};
   t.mock.method(globalThis,"fetch", async (url,init) => {
     const request = { url:new URL(url), headers:new Headers(init.headers), signal:init.signal,
       method:init.method ?? "GET", body:init.body && JSON.parse(init.body) };
@@ -48,7 +49,10 @@ function setup(t, provider, respond, config = {}) {
   extension({
     registerFlag() {}, getFlag() {}, registerTool(tool) { tools[tool.name] = tool; },
     on(name,handler) { handlers[name] = handler; },
-    events:{ emit(name,data) { if (name === "pi-web-kit:diagnostics") events.push(data); } },
+    events:{ emit(name,data) {
+      if (name === "pi-web-kit:diagnostics") events.push(data);
+      if (name === "pi-web-kit:exa-diagnostics") exaEvents.push(data);
+    } },
   });
   const ctx = { cwd:home, mode:"print", isProjectTrusted:() => false };
   handlers.session_start({},ctx);
@@ -63,7 +67,7 @@ function setup(t, provider, respond, config = {}) {
     assert.doesNotMatch(text,/fake-key-|private-error|private-validator/);
     return result.structuredContent;
   };
-  return { tools,requests,events,configure,execute,call,
+  return { tools,requests,events,exaEvents,configure,execute,call,
     search:async args => (await call("web_search",{ ...q,...args })).queries[0],
     page:async args => (await call("web_fetch",{ url:a,...args })).results[0] };
 }
@@ -162,6 +166,21 @@ test("Context7 displays substituted versions and preserves unchecked page warnin
   assert.equal(page.contentCheck,"unavailable");
   assert.equal(page.upstreamTruncated,true);
   assert.equal(page.searchStatus,"partial");
+});
+
+test("Context7 only reads a version suffix from the last path component",async t => {
+  const h = setup(t,"context7",() => json({infoSnippets:[]}));
+  const args = {query:"a&library=other",libraryId:"/@scope/package@^15"};
+  await h.call("library_docs",args);
+  const url = h.requests[0].url;
+  assert.equal(url.pathname,"/api/v2/context");
+  assert.equal(url.searchParams.get("libraryId"),"/@scope/package");
+  assert.equal(url.searchParams.get("version"),"^15");
+  assert.equal(url.searchParams.get("query"),args.query);
+  assert.equal(url.searchParams.has("library"),false);
+  await h.call("library_docs",{...args,libraryId:"/@scope"});
+  assert.equal(h.requests[1].url.searchParams.get("libraryId"),"/@scope");
+  assert.equal(h.requests[1].url.searchParams.has("version"),false);
 });
 
 test("Context7 multi-library search exposes partial status; page continuation is not local offset", async t => {
@@ -361,11 +380,35 @@ test("Excluded Brave sources do not exhaust the local snippet budget",async t =>
   assert.equal(group.omittedSnippetCount,2);
 });
 
+test("Domain filters normalize DNS root dots and reject explicit ports before dispatch",async t => {
+  const h = setup(t,"brave",() => json({results:[{url:"https://a.test./page"},{url:b}]}));
+  assert.deepEqual((await h.search({excludeDomains:["a.test"]})).results.map(r=>r.url),[b]);
+  assert.deepEqual((await h.search({includeDomains:["b.test."]})).results.map(r=>r.url),[b]);
+  for (const host of ["a.test:443","http://a.test:80","https://a.test:443/docs","a.test:8080"])
+    await assert.rejects(h.search({includeDomains:[host]}),/ports/);
+  const brave = createSearchProvider({provider_search:"brave",apiKeys:{brave:"fake-key-brave"}});
+  await assert.rejects(brave.search({...q,includeDomains:["*"]}),/filter/);
+  await assert.rejects(brave.search({...q,local:{city:"東京",country:"JP"}}),/local/);
+  await assert.rejects(h.execute("web_search",{...q,local:{city:"東京",country:"JP"}}),/local/);
+  assert.equal(h.requests.length,2);
+});
+
+test("Firecrawl keeps the original section URL when matching paid page reads",async t => {
+  const h = setup(t,"firecrawl",({url}) => url.pathname.endsWith("/search")
+    ? json({data:{web:[{url:a+"#intro",description:"preview"}]}})
+    : json({data:{markdown:"full content",metadata:{statusCode:200}}}));
+  const group = await h.search({extraction:"pages",pageLimit:1});
+  assert.equal(h.requests[1].body.url,a);
+  assert.equal(group.results[0].url,a+"#intro");
+  assert.equal(group.results[0].content,"full content");
+  assert.equal(group.results[0].evidence,"extracted");
+});
+
 test("Firecrawl independent indexes retain citations, scope, relationship and passage signals", async t => {
   const paper = {paperId:"paper-id",ids:{arxiv:["1706.03762"]},authors:"Alice, Bob",abstract:"idea",createdDate:"2017-06-01"};
   const h = setup(t,"firecrawl",({url}) => {
     if (url.pathname.endsWith("/developer")) return json({partial:true,repos:[{repo:"nodejs/node",indexed:true}],
-      results:[{url:a,id:"gh",license:"MIT",passages:[{text:"abort",score:0.91}]}]});
+      results:[{url:a,id:"gh",license:"MIT",passages:[{text:"",score:0.5},{text:"abort",score:0.91}]}]});
     if (url.pathname.endsWith("/gov")) return json({data:{gov:[{url:b,jurisdiction:"us",court:"scotus",cites:["case"]}]}});
     if (url.pathname.endsWith("/map")) return json({links:[{url:a},{url:b},{url:"https://sub.a.test/"}]});
     if (url.pathname.endsWith("/similar")) return json({results:[{...paper,signals:{semantic:0.74}}]});
@@ -461,7 +504,7 @@ test("Exa separates source metadata, highlights, previews, generated fields and 
       {url:b,title:"Podcast",publishedDate:"2026-01-01"}],
     notices:[{code:"RESTRICTIONS_RELAXED",message:"Relaxed"}],
     output:{content:{summary:"generated",hidden:"private-error"},
-      grounding:[{field:"summary",confidence:"high",citations:[{url:a},{url:"file:///etc"}]}]},
+      grounding:[null,{field:"summary",confidence:"high",citations:[null,{url:a},{url:"file:///etc"}]}]},
     decisions:{answers:{found:{type:"noul",noul:0.25},which:{type:"refusal"},rating:{type:"score",score:1.75,confidence:2}}},
   }));
   const group = await h.search({highlightQuery:"specific",highlightCharacters:5,userLocation:"DE",moderation:true,preset:"publication"});
@@ -610,6 +653,45 @@ test("Secondary is opt-in, gated by evidence and budget, with canonical fusion a
   assert.doesNotMatch(JSON.stringify(h.events),/pipeline|cancellation evidence|fake-key-|a\.test/);
 });
 
+test("Public provider factories enforce snapshot policy before dispatch",async t => {
+  const h = setup(t,"exa",()=>json({results:[]}));
+  const config = {provider_search:"exa",provider_fetch:"exa",apiKeys:{exa:"fake-key-exa"}};
+  const snapshotAsOf = new Date(Date.now()-86400000).toISOString();
+  await assert.rejects(createSearchProvider(config).search({...q,snapshotAsOf}),/entitled/);
+  await assert.rejects(createFetchProvider(config).fetch({url:a,snapshotAsOf}),/entitled/);
+  const allowed = {...config,allowSnapshots:true};
+  await assert.rejects(createFetchProvider(allowed).fetch({urls:[a,b],snapshotAsOf}),/one URL/);
+  await assert.rejects(createFetchProvider(allowed).fetch({url:a,snapshotAsOf:"not-a-date"}),/snapshotAsOf/);
+  await assert.rejects(createSearchProvider(allowed).search({...q,snapshotAsOf,numResults:11}),/ten results/);
+  assert.equal(h.requests.length,0);
+});
+
+test("Secondary threshold counts distinct URLs and emits Exa diagnostics",async t => {
+  const h = setup(t,"brave",({url})=>url.hostname === "api.exa.ai"
+    ? json({results:[{url:b,highlights:["evidence"]}]})
+    : json({results:[{url:a},{url:a+"#anchor"}]}),{secondaryProviders:["exa"]});
+  const group = await h.search({secondary:"exa",minimumResults:2});
+  assert.deepEqual(group.results.map(r=>r.url),[a,b]);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.exaEvents.length,1);
+  assert.equal(h.exaEvents[0].endpoint,"/search");
+});
+
+test("Concurrent searches never share responses across accounts",async t => {
+  const pending = Promise.withResolvers();
+  const h = setup(t,"exa",async ({headers})=>{
+    await pending.promise;
+    return json({results:[{url:headers.get("x-api-key") === "fake-key-exa" ? a : b}]});
+  });
+  const first = h.search({});
+  await new Promise(resolve=>setImmediate(resolve));
+  h.configure({apiKeys:{exa:"fake-key-other"}});
+  const second = h.search({});
+  pending.resolve();
+  assert.deepEqual((await Promise.all([first,second])).map(g=>g.results[0].url),[a,b]);
+  assert.equal(h.requests.length,2);
+});
+
 test("Concurrent batches share identical flights, not different options, and preserve order on cancellation",async t => {
   const pending = Promise.withResolvers();
   const h = setup(t,"exa",async ({body}) => {
@@ -648,4 +730,5 @@ test("Byte trimming keeps passage endpoints within redacted code and search cont
     assert.ok(row.passageRanges.at(-1).truncated);
     assert.ok(row.truncated);
   }
+  assert.ok(h.events.some(e=>e.tool === "web_search" && e.omittedBytes > 0));
 });

@@ -27,18 +27,24 @@ export function safeUrl(value: unknown): string | undefined {
 }
 
 export function domainFilter(include: string[] = [], exclude: string[] = []) {
+  const hostname = (url: URL) => url.hostname.replace(/\.$/, "");
   const parse = (value: string) => {
     if (!value || /[?#@\\\s*]/.test(value)) throw new Error("Invalid domain/path filter.");
-    const url = new URL(normalizeWebUrl(value.includes("://") ? value : `https://${value}`));
-    if (url.port) throw new Error("Domain filters do not accept ports.");
-    return { host: url.hostname, path: url.pathname.replace(/\/$/, "") };
+    const address = value.includes("://") ? value : `https://${value}`;
+    const url = new URL(normalizeWebUrl(address));
+    // URL.port drops explicit default ports. Inspect the authority as well.
+    const authority = address.slice(address.indexOf("://") + 3).split("/",1)[0];
+    if (!authority || !hostname(url)) throw new Error("Invalid domain/path filter.");
+    if (url.port || authority.lastIndexOf(":") > authority.lastIndexOf("]")) throw new Error("Domain filters do not accept ports.");
+    return { host: hostname(url), path: url.pathname.replace(/\/$/, "") };
   };
   const allow = include.map(parse), deny = exclude.map(parse);
   return (value: string) => {
     if (!safeUrl(value)) return false;
     const url = new URL(value);
+    const hostName = hostname(url);
     const matches = ({ host, path }: ReturnType<typeof parse>) =>
-      (url.hostname === host || url.hostname.endsWith(`.${host}`)) &&
+      (hostName === host || hostName.endsWith(`.${host}`)) &&
       (!path || url.pathname === path || url.pathname.startsWith(`${path}/`));
     return (!allow.length || allow.some(matches)) && !deny.some(matches);
   };

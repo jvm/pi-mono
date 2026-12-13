@@ -39,7 +39,11 @@ export function searchOptions(provider: SearchProviderName) {
     case "brave": return fields({
       ...common, vertical: one("context","web","news","images","videos"), candidateCount: int(1,50),
       page: int(0,9), extraSnippets: bool, operators: bool, operatorsFallback: bool,
-      sourceMetadata: bool, fetchMetadata: bool, local: object({ city: str(100), country }),
+      sourceMetadata: bool, fetchMetadata: bool, local: object({
+        city: T.String({ minLength:1, maxLength:100, pattern:"^(?=.*\\S)[\\x20-\\x7e\\xa0-\\xff]+$",
+          description:"City in printable Latin-1 for the location header. Use a transliteration if needed." }),
+        country,
+      }),
       includeDomains: tags, excludeDomains: tags,
     });
     case "firecrawl": return fields({

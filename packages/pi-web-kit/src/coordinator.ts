@@ -21,12 +21,18 @@ function dispatch() {
   }
 }
 
-/** Never retain or expose credentials as coordination keys. */
+/** A random process key partitions transient work without storing or logging
+ * credentials. These identities are never persisted or used for authentication. */
+export function coordinationKey(kind: "http" | "search" | "cache", material: string): string {
+  // codeql[js/insufficient-password-hash] Process-local HMAC for equality, not a password verifier.
+  return createHmac("sha256", key).update(kind).update("\0").update(material).digest("hex");
+}
+
 export function requestScope(url: string, headers?: HeadersInit): string {
   const normalized = [...new Headers(headers).entries()]
     .filter(([name]) => ["authorization", "x-api-key", "x-subscription-token"].includes(name))
     .sort(([a], [b]) => a.localeCompare(b));
-  return createHmac("sha256", key).update(JSON.stringify([new URL(url).origin, normalized])).digest("hex");
+  return coordinationKey("http", JSON.stringify([new URL(url).origin, normalized]));
 }
 
 /** Admission deadline is the caller's HTTP deadline, including queue wait. */

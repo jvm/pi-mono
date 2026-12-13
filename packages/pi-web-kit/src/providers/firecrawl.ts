@@ -2,7 +2,7 @@ import { mapConcurrent, normalizeUrls, pageFailure, ProviderRequestError, reques
 import { FETCH_CONCURRENCY } from "../limits.js";
 import { fireSearch, failedTarget, validateFireSearch } from "./firecrawl-search.js";
 import { passages } from "../evidence.js";
-import { safeUrl } from "../urls.js";
+import { safeUrl, urlsMatch } from "../urls.js";
 import type { FetchInput, FetchProvider, SearchInput, SearchProvider, WebKitConfig, WebFetchResult } from "../types.js";
 import { requireKey } from "../config.js";
 
@@ -18,7 +18,7 @@ export class FirecrawlProvider implements SearchProvider, FetchProvider {
       const selected = result.results.slice(0,input.pageLimit ?? 3);
       const pages = await this.fetch({ urls:selected.map(r => r.url) },signal);
       for (const row of selected) {
-        const page = pages.results.find(p => p.requestedUrl === new URL(row.url).href);
+        const page = pages.results.find(p => urlsMatch(p.requestedUrl, row.url));
         if (page?.content && !page.error) Object.assign(row,{ content:page.content, fetchedUrl:page.url, evidence:"extracted", contentFormat:"markdown",passageLengths:undefined });
         else result.notices?.push({code:"EXTRACTION_FAILED",message:"Selected page unavailable; retained search evidence."});
       }

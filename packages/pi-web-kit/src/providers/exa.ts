@@ -3,7 +3,7 @@ import type { ExaCodeInput, ExaCodeResult, ExaDiagnostic, ExaDiagnosticSink, Fet
 import { requireKey } from "../config.js";
 import { codeSearchOptions, codeSearchResult } from "../code-output.js";
 import { CODE_SEARCH_CRAWL_TIMEOUT_MS, CODE_SEARCH_TIMEOUT_MS } from "../limits.js";
-import { buildExaSearchBody, exaDiagnostic, exaFetchMaxAgeHours, exaNotices } from "./exa-contract.js";
+import { buildExaSearchBody, exaDiagnostic, exaFetchMaxAgeHours, exaNotices, validateSnapshot } from "./exa-contract.js";
 import { mapExaContents } from "./exa-contents.js";
 import { applyExaFetchFallbacks } from "./fallback.js";
 import { redactText } from "../output.js";
@@ -17,9 +17,9 @@ function supplements(data: any, body: Record<string,any>, secrets: string[]) {
     const fields = Object.keys(body.outputSchema.properties);
     extra.generated = fields.flatMap(field => typeof data.output.content[field] === "string"
       ? [{ field, text:safePrefix(redactText(data.output.content[field],secrets),1500) }] : []);
-    extra.grounding = Array.isArray(data.output.grounding) ? data.output.grounding.slice(0,8).map((g: any) => ({
-      field:g.field,confidence:g.confidence,citations:Array.isArray(g.citations) ? g.citations.slice(0,5)
-        .filter((c: any) => safeUrl(c.url)).map((c: any) => ({title:c.title,url:c.url})) : [],
+    extra.grounding = Array.isArray(data.output.grounding) ? data.output.grounding.filter(Boolean).slice(0,8).map((g: any) => ({
+      field:g.field,confidence:g.confidence,citations:Array.isArray(g.citations) ? g.citations
+        .filter((c: any) => safeUrl(c?.url)).slice(0,5).map((c: any) => ({title:c.title,url:c.url})) : [],
     })) : [];
   }
   if (body.decisions && data.decisions?.answers) {
@@ -47,6 +47,7 @@ export class ExaProvider implements SearchProvider, FetchProvider {
   private get origin() { return this.config.exaRegion === "eu" ? "https://api.eu.exa.ai" : "https://api.exa.ai"; }
 
   async search(input: SearchInput, signal?: AbortSignal) {
+    validateSnapshot(input,this.config);
     const body = buildExaSearchBody(input);
     if (this.config.exaRegion === "eu" && (!["auto","lite"].includes(body.type) || input.dynamic))
       throw new Error("EU Exa supports Auto and Lite without previews.");
@@ -93,6 +94,7 @@ export class ExaProvider implements SearchProvider, FetchProvider {
   async fetch(input: FetchInput, signal?: AbortSignal): Promise<WebFetchResult> {
     const maxAgeHours = exaFetchMaxAgeHours(input);
     const urls = normalizeUrls(input);
+    validateSnapshot(input,this.config,urls.length);
     if (urls.length === 0) return { provider: "exa", results: [] };
     const data = await requestJson<any>(`${this.origin}/contents`, {
       method: "POST",

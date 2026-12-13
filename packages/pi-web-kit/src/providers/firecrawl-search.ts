@@ -127,7 +127,7 @@ export async function fireSearch(input: SearchInput, headers: HeadersInit, secre
       snippet:asSnippet(r.description ?? content,secrets), content, contentFormat:r.markdown ? "markdown" : "text",
       evidence:r.markdown ? "extracted" : r.abstract && !text ? "abstract" : !content ? "discovery" : "provider_excerpt",
       passageLengths: text && text === content ? parts.map(p => p.text.length) : undefined,
-      passageScores:Array.isArray(r.passages) ? r.passages.map((p:any) => p.score) : undefined,signals:r.signals,
+      passageScores:text && text === content ? parts.map(p => p.relevance) : undefined,signals:r.signals,
       recordId:r.id ?? r.paperId, primaryId:r.primaryId, license:r.license, fullTextLicensed:r.fullTextLicensed,
       authors:typeof r.authors === "string" ? strings(r.authors.split(", ")) : strings(r.authors),
       publishedDate:r.createdDate ?? r.date, jurisdiction:r.jurisdiction,court:r.court,courtType:r.courtType,

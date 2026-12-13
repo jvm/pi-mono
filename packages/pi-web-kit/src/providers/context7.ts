@@ -30,7 +30,11 @@ export class Context7Provider {
 
   async getDocs(input: Context7ContextInput, signal?: AbortSignal): Promise<Context7DocsResult> {
     const search = input.mode === "search";
-    const inline = /[^/]@([^/]+)$/.exec(input.libraryId)?.[1];
+    // Only the last path component can carry a version. A leading @
+    // belongs to a scoped package, not a version delimiter.
+    const id = input.libraryId ?? "";
+    const at = id.lastIndexOf("@");
+    const inline = at > id.lastIndexOf("/") + 1 ? id.slice(at + 1) || undefined : undefined;
     if (inline && input.version && inline !== input.version) throw new Error("Conflicting Context7 versions.");
     const requested = input.version ?? inline;
     const range = requested && /^(?:[~^]|.*\.[xX*]$)/.test(requested);
@@ -49,7 +53,7 @@ export class Context7Provider {
       addFastParam(params, input.fast);
     }
     const status: Record<string,string> = {};
-    const data = await requestJson<any>(search ? `https://context7.com/api/v3/search?${params}` : buildApiUrl("context", params), {
+    const data = await requestJson<any>(buildApiUrl(search ? "search" : "context", params), {
       headers: this.headers(),
       signal,
       timeoutMs: 45_000,
@@ -95,7 +99,7 @@ export class Context7Provider {
     if (input.providerOffset != null) params.set("offset",String(input.providerOffset));
     try {
       let unchecked = false, partial = false;
-      const data = await requestJson<any>(`https://context7.com/api/v3/fetch?${params}`, {
+      const data = await requestJson<any>(buildApiUrl("fetch", params), {
         headers: this.headers(), signal, timeoutMs: 45000,
       }, headers => {
         unchecked = headers.get("X-Context7-Content-Check") === "unavailable";
@@ -120,9 +124,10 @@ function addFastParam(params: URLSearchParams, fast?: boolean) {
   if (fast != null) params.set("fast", String(fast));
 }
 
-function buildApiUrl(pathname: "libs/search" | "context", params: URLSearchParams): string {
-  const url = new URL(pathname, BASE_URL);
-  for (const [key, value] of params) url.searchParams.set(key, value);
+function buildApiUrl(pathname: "libs/search" | "context" | "search" | "fetch", params: URLSearchParams): string {
+  const v3 = pathname === "search" || pathname === "fetch";
+  const url = new URL(pathname, v3 ? "https://context7.com/api/v3/" : BASE_URL);
+  url.search = params.toString();
   return url.toString();
 }
 

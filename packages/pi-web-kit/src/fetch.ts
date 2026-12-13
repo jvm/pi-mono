@@ -1,26 +1,19 @@
-import { createHmac, randomBytes } from "node:crypto";
 import { fetchCache, type CachedPage } from "./cache.js";
 import { DEFAULT_FETCH_LIMIT, MAX_FETCH_LINKS, MAX_LIMIT, MAX_OFFSET, MAX_URL_LENGTH, MULTI_FETCH_LIMIT, MAX_FIND_TERM, MAX_FIND_MATCHES, FIND_CONTEXT } from "./limits.js";
 import { publicPageError, redactOutput, redactText } from "./output.js";
 import { checkOptions, fetchOptions } from "./options.js";
-import { validateSnapshot } from "./search.js";
 import { focused, sourceId } from "./evidence.js";
 import { safePrefix } from "./limits.js";
 import { createFetchProvider } from "./providers/index.js";
-import { exaFetchMaxAgeHours } from "./providers/exa-contract.js";
+import { exaFetchMaxAgeHours, validateSnapshot } from "./providers/exa-contract.js";
 import { mapFetchResults } from "./providers/fallback.js";
 import type { FetchProviderName, WebFetchResult, WebKitConfig } from "./types.js";
 import { canonicalWebUrl, normalizeWebUrl } from "./urls.js";
 import { parseInteger } from "./validation.js";
-import { shareFetch } from "./coordinator.js";
+import { coordinationKey, shareFetch } from "./coordinator.js";
 import { dispatchPolicy, pageFailure, ProviderRequestError } from "./http.js";
 
 export type FetchProgressEvent = { status: "current" | "done" | "error"; url: string; note?: string; error?: string };
-
-// Cache identities are process-local, not password verifiers. A random HMAC
-// key keeps account fingerprints stable only for this in-memory cache and
-// prevents offline guessing from an accidentally disclosed fingerprint.
-const cacheScopeKey = randomBytes(32);
 
 function validateFetch(provider: FetchProviderName, p: Record<string,any>, urls: string[], config: WebKitConfig) {
   checkOptions(fetchOptions(provider),p);
@@ -44,8 +37,7 @@ function validateFetch(provider: FetchProviderName, p: Record<string,any>, urls:
     if (p.redactPII && (p.question || p.format && p.format !== "markdown")) throw new Error("PII redaction requires Markdown.");
   }
   if (provider === "exa") {
-    validateSnapshot(p,config);
-    if (p.snapshotAsOf && urls.length !== 1) throw new Error("Snapshot fetch requires one URL.");
+    validateSnapshot(p,config,urls.length);
     if (p.subpages && urls.length !== 1 || p.subpageTarget && !p.subpages) throw new Error("Use subpages with a single URL.");
   }
 }
@@ -288,6 +280,5 @@ function providerScope(provider: FetchProviderName, config?: Partial<WebKitConfi
   const key = provider === "exa" ? JSON.stringify([keys?.exa, keys?.tinyfish, keys?.firecrawl,config?.exaRegion,config?.fallbackProviders,config?.firecrawlAnonymous,config?.firecrawlHosts])
     : provider === "tinyfish" ? keys?.tinyfish : provider === "firecrawl" ? JSON.stringify([config?.firecrawlAnonymous,keys?.firecrawl,config?.firecrawlHosts])
     : provider === "context7" ? keys?.context7 : undefined;
-  // codeql[js/insufficient-password-hash] Ephemeral keyed cache identity, never a stored password verifier; the random HMAC key stays in this process.
-  return key ? `key:${createHmac("sha256", cacheScopeKey).update(key).digest("hex")}` : "default";
+  return key ? `key:${coordinationKey("cache", key)}` : "default";
 }

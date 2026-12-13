@@ -1,5 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { shareFetch } from "./coordinator.js";
+import { coordinationKey, shareFetch } from "./coordinator.js";
 import { dispatchPolicy, ProviderRequestError } from "./http.js";
 import { canonicalWebUrl, domainFilter, safeUrl } from "./urls.js";
 import { sourceId } from "./evidence.js";
@@ -7,30 +6,12 @@ import { checkOptions, searchOptions } from "./options.js";
 import { capSearchResultLimit } from "./limits.js";
 import { createSearchProvider } from "./providers/index.js";
 import { boundedQuery } from "./providers/brave.js";
-import { buildExaSearchBody } from "./providers/exa-contract.js";
+import { buildExaSearchBody, validateSnapshot } from "./providers/exa-contract.js";
 import { validateTiny } from "./providers/tinyfish.js";
 import { validateFireSearch } from "./providers/firecrawl-search.js";
-import type { SearchInput, SearchProvider, WebKitConfig, WebSearchResult } from "./types.js";
+import type { ExaDiagnosticSink, SearchInput, SearchProvider, WebKitConfig, WebSearchResult } from "./types.js";
 
-const key = randomBytes(32);
 type Source = WebSearchResult["results"][number];
-
-export function validateSnapshot(input: Record<string,unknown>, config: WebKitConfig) {
-  if (!input.snapshotAsOf) return;
-  const date = String(input.snapshotAsOf);
-  if (!config.allowSnapshots || config.exaRegion === "eu") throw new Error("Exa snapshots require an entitled account and allowSnapshots:true.");
-  if (Number(input.numResults) > 10) throw new Error("Snapshot search supports at most ten results per request.");
-  // Roll back five calendar months, clamping the day to the end of the month.
-  const earliest = new Date();
-  const day = earliest.getUTCDate();
-  earliest.setUTCMonth(earliest.getUTCMonth()-4, 0);
-  earliest.setUTCDate(Math.min(day, earliest.getUTCDate()));
-  if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date.slice(0,10) ||
-      Date.parse(date)>Date.now() || Date.parse(date)<earliest.getTime() ||
-      (input.type && !["auto","lite","fast","instant","deep-lite"].includes(String(input.type))) ||
-      input.maxAgeHours != null || input.maxAgeMs != null || input.subpages || input.refresh || input.secondary)
-    throw new Error("Invalid snapshot date or incompatible snapshot controls.");
-}
 
 export function validateSearch(input: SearchInput, config: WebKitConfig) {
   const provider = config.provider_search;
@@ -71,7 +52,6 @@ export function validateSearch(input: SearchInput, config: WebKitConfig) {
         vertical === "images" && (input.page != null || input.freshness || input.safesearch === "moderate") ||
         input.extraSnippets && !["web","news"].includes(vertical)) throw new Error("Incompatible Brave vertical controls.");
       if (input.operatorsFallback != null && input.operators !== true) throw new Error("operatorsFallback requires operators:true.");
-      if (input.local && /[\x00-\x1f\x7f]/.test((input.local as any).city)) throw new Error("Invalid local city.");
       if ((input.includeDomains || input.excludeDomains) && input.local) throw new Error("Local places cannot honor domain filters.");
     }
   }
@@ -127,7 +107,7 @@ function fuse(lists: Source[][]) {
   return [...unique,...sameHost,...copies];
 }
 
-export function searchOnce(config: WebKitConfig,provider: SearchProvider,input: SearchInput,signal: AbortSignal) {
+export function searchOnce(config: WebKitConfig,provider: SearchProvider,input: SearchInput,signal: AbortSignal, onDiagnostic?: ExaDiagnosticSink) {
   const policy = dispatchPolicy.getStore();
   const scope = policy?.scope;
   // Object insertion order differs for a single query vs the same query in
@@ -136,7 +116,7 @@ export function searchOnce(config: WebKitConfig,provider: SearchProvider,input: 
   const identity = JSON.stringify([scope,config,material], (_key,value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(k => [k,value[k]])) : value);
-  const id = createHmac("sha256",key).update(identity).digest("hex");
+  const id = coordinationKey("search",identity);
   return shareFetch(`search:${id}`,signal,async shared => {
     const deadline = AbortSignal.timeout(Number(input.timeoutMs ?? 180000));
     const lifetime = AbortSignal.any([deadline,shared]);
@@ -151,8 +131,8 @@ export function searchOnce(config: WebKitConfig,provider: SearchProvider,input: 
       throw error;
     });
     let rows = prepare(result,input);
-    if (input.secondary && rows.length < (input.minimumResults ?? Math.min(3,input.numResults ?? 3))) {
-      const secondary = createSearchProvider({...config,provider_search:input.secondary});
+    if (input.secondary && new Set(rows.map(row => canonicalWebUrl(row.url))).size < (input.minimumResults ?? Math.min(3,input.numResults ?? 3))) {
+      const secondary = createSearchProvider({...config,provider_search:input.secondary},onDiagnostic);
       const secondaryDeadline = AbortSignal.timeout(15000);
       try {
         const name = input.secondary;

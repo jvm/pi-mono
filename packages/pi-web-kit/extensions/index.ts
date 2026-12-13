@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { resolveConfig } from "../src/config.js";
 import { applySearchContextBudget, capSearchResultLimit, DEFAULT_NUM_RESULTS, DEFAULT_SEARCH_CONTEXT_TOKENS, EXA_DATE_PATTERN, MAX_CODE_CONTEXT_TOKENS, MAX_CODE_RESULTS, MAX_EXA_AGE_HOURS, MAX_EXA_DATE_CHARACTERS, MAX_EXA_DOMAINS, MAX_EXA_HINT_CHARACTERS, MAX_EXA_QUERY_CHARACTERS, MAX_LIMIT, MAX_NUM_RESULTS, MAX_OFFSET, MAX_QUERY_COUNT, MAX_SEARCH_CONTEXT_TOKENS, MAX_URL_COUNT, MAX_URL_LENGTH, TINYFISH_MAX_PAGE } from "../src/limits.js";
 import { createCodeSearchProvider, createContext7Provider, createSearchProvider } from "../src/providers/index.js";
-import type { FetchProviderName, SearchProviderName } from "../src/types.js";
+import type { ExaDiagnosticSink, FetchProviderName, SearchProviderName } from "../src/types.js";
 import { normalizeUrlInput } from "../src/urls.js";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
 import { projectOutput, redactOutput, redactText, WEB_OUTPUT_SCHEMAS, WEB_TOOL_METADATA } from "../src/output.js";
@@ -163,11 +163,13 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
             if ("origin" in metrics && "durationMs" in metrics) requests++;
             try { pi.events?.emit("pi-web-kit:diagnostics", { tool:tool.name, ...metrics }); } catch { /* optional */ }
           };
-          const result = await dispatchPolicy.run({ scope, authorize, diagnostic }, () => tool.execute(id, args, signal,
-            onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx));
-          // Providers may return aborted fetches as per-page failures.
-          if (signal?.aborted) throw new Error("Web tool cancelled.");
-          const output = jsonToolResult(result, WEB_OUTPUT_SCHEMAS[tool.name], secrets);
+          const output = await dispatchPolicy.run({ scope, authorize, diagnostic }, async () => {
+            const result = await tool.execute(id, args, signal,
+              onUpdate ? update => onUpdate(redactOutput(update, secrets)) : undefined, ctx);
+            // Providers may return aborted fetches as per-page failures.
+            if (signal?.aborted) throw new Error("Web tool cancelled.");
+            return jsonToolResult(result, WEB_OUTPUT_SCHEMAS[tool.name], secrets);
+          });
           const value = output.structuredContent;
           diagnostic({ requests, cacheHits:value.results?.filter((r:any) => r.cached).length,
             outputBytes:Buffer.byteLength(output.content[0].text),provider:value.provider,truncated:!!value.truncated,
@@ -219,7 +221,8 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
       const inputs = queries.map(query => ({ ...params, query, numResults: effectiveResultLimit,
         contextTokens: requestedContextTokens == null ? undefined : effectiveContextTokens }));
       inputs.forEach(input => validateSearch(input,config));
-      const provider = createSearchProvider(config, diagnostic => pi.events?.emit("pi-web-kit:exa-diagnostics", diagnostic));
+      const onDiagnostic: ExaDiagnosticSink = data => pi.events?.emit("pi-web-kit:exa-diagnostics", data);
+      const provider = createSearchProvider(config, onDiagnostic);
       const controller = new AbortController();
       const lifetime = signal ? AbortSignal.any([signal,controller.signal]) : controller.signal;
       const progress = createProgress("search", config.provider_search, queries);
@@ -230,7 +233,7 @@ function registerTools(pi: ExtensionAPI, startupConfig: ReturnType<typeof resolv
         markProgressCurrent(progress, query);
         emitProgress(onUpdate, progress);
         let result;
-        try { result = await searchOnce(config,provider,input,lifetime); }
+        try { result = await searchOnce(config,provider,input,lifetime,onDiagnostic); }
         catch (error) {
           signal?.throwIfAborted();
           if (!(error instanceof ProviderRequestError)) throw error;

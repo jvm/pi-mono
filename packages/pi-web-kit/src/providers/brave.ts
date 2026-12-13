@@ -2,12 +2,15 @@ import { asSnippet, requestJson } from "../http.js";
 import type { SearchInput, SearchProvider, WebKitConfig, WebSearchResult } from "../types.js";
 import { domainFilter, safeUrl } from "../urls.js";
 import { requireKey } from "../config.js";
+import { checkOptions, searchOptions } from "../options.js";
 
 export class BraveProvider implements SearchProvider {
   private key: string;
   constructor(private config: WebKitConfig) { this.key = requireKey(config, "brave"); }
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<WebSearchResult> {
+    checkOptions(searchOptions("brave"),input);
+    const allowed = domainFilter(input.includeDomains,input.excludeDomains);
     const vertical = input.vertical ?? "context";
     const context = vertical === "context";
     if (!["context","web","images","news","videos"].includes(vertical)) throw new Error("Invalid Brave vertical.");
@@ -56,7 +59,6 @@ export class BraveProvider implements SearchProvider {
       ? sources
       : Object.entries(sources).map(([url, source]: [string, any]) => ({ ...source, url }));
     const rows = snippets.length ? snippets : sourceRows;
-    const allowed = domainFilter(input.includeDomains,input.excludeDomains);
     const metadata = new Map(sourceRows.map((row: any) => [row.url,row] as const));
     let remaining = Number(input.maxSnippets ?? Infinity), omittedSnippetCount = 0;
     const places = local ? [data.grounding?.map, data.grounding?.poi].flatMap(list => Array.isArray(list) ? list : [])

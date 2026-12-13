@@ -1,7 +1,26 @@
 import { DEFAULT_NUM_RESULTS, EXA_DATE_PATTERN, MAX_EXA_AGE_HOURS, MAX_EXA_DATE_CHARACTERS, MAX_EXA_DOMAINS, MAX_EXA_HINT_CHARACTERS, MAX_EXA_MESSAGE_CHARACTERS, MAX_EXA_NOTICES, MAX_EXA_QUERY_CHARACTERS, MAX_URL_LENGTH, safePrefix } from "../limits.js";
 import { redactText } from "../output.js";
-import { checkOptions, searchOptions } from "../options.js";
-import type { ExaDiagnostic, ExaNotice, FetchInput, SearchInput } from "../types.js";
+import { checkOptions, fetchOptions, searchOptions } from "../options.js";
+import type { ExaDiagnostic, ExaNotice, FetchInput, SearchInput, WebKitConfig } from "../types.js";
+
+export function validateSnapshot(input: Record<string,unknown>, config: WebKitConfig, urlCount?: number) {
+  if (input.snapshotAsOf === undefined) return;
+  if (!config.allowSnapshots || config.exaRegion === "eu") throw new Error("Exa snapshots require an entitled account and allowSnapshots:true.");
+  if (urlCount !== undefined && urlCount !== 1) throw new Error("Snapshot fetch requires one URL.");
+  if (Number(input.numResults) > 10) throw new Error("Snapshot search supports at most ten results per request.");
+  checkOptions({ snapshotAsOf: fetchOptions("exa").snapshotAsOf }, input);
+  const date = String(input.snapshotAsOf);
+  // Roll back five calendar months, clamping the day to the end of the month.
+  const earliest = new Date();
+  const day = earliest.getUTCDate();
+  earliest.setUTCMonth(earliest.getUTCMonth()-4, 0);
+  earliest.setUTCDate(Math.min(day, earliest.getUTCDate()));
+  if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date.slice(0,10) ||
+      Date.parse(date)>Date.now() || Date.parse(date)<earliest.getTime() ||
+      (input.type && !["auto","lite","fast","instant","deep-lite"].includes(String(input.type))) ||
+      input.maxAgeHours != null || input.maxAgeMs != null || input.subpages || input.refresh || input.secondary)
+    throw new Error("Invalid snapshot date or incompatible snapshot controls.");
+}
 
 function optionalString(value: unknown, name: string, maxLength: number): string | undefined {
   if (value == null) return undefined;
