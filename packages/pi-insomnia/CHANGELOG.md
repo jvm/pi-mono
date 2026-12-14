@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.4.1] - 2026-12-14
 
 - Add a package banner and clarify how Pi prevents idle sleep on macOS and Linux.
@@ -69,4 +73,4 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Automatic macOS idle sleep inhibition while Pi agent runs are active.
 - Cleanup on agent completion and session shutdown.
 - Footer status indicator while sleep inhibition is active.
-- Best-effort install/update telemetry ping to `mocito.dev`, gated by Pi telemetry/offline settings and disabled in CI.
+- Best-effort install/update telemetry, gated by Pi telemetry/offline settings and disabled in CI.

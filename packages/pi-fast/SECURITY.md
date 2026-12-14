@@ -2,18 +2,22 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest released version of `pi-fast`.
+Security fixes apply to the latest release of `pi-fast`.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for suspected security vulnerabilities.
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
 
-Report privately through [GitHub Security Advisories](https://github.com/jvm/pi-mono/security/advisories/new) or by contacting the repository maintainer through GitHub. Include:
+In the private report, include:
 
-- a description of the issue;
-- steps to reproduce;
-- affected versions or commits, if known;
-- any suggested mitigation.
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
 
 ## Security model
 

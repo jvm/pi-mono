@@ -1,5 +1,26 @@
 # Security Policy
 
+## Supported versions
+
+Security fixes apply to the latest release of `pi-codex-compaction`.
+
+## Reporting a vulnerability
+
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
+
+## Reasoning effort updates
+
 Reasoning-effort configuration updates from Pi are accepted only in their
 exact bounded shape (`type`, `reasoning: {effort}` with a bounded lowercase
 token). On requests that carry `context_management` they are removed and the
@@ -8,18 +29,6 @@ across replay. Neither path weakens assistant-output hash verification. Unknown
 configuration fields remain fail-closed. If the API rejects compaction together
 with such an update (HTTP 400), the extension asks Pi for one more request for
 the same turn, without `context_management`; no other failure is retried.
-
-## Supported versions
-
-Security fixes are provided for the latest released version of `pi-codex-compaction`.
-
-## Reporting a vulnerability
-
-Please do not open a public issue for suspected security vulnerabilities.
-Report privately through
-[GitHub Security Advisories](https://github.com/jvm/pi-mono/security/advisories/new)
-or contact the maintainer through GitHub. Include the affected version,
-description, reproduction steps, and any suggested mitigation.
 
 ## Security model
 

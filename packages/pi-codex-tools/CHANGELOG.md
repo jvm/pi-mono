@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.4.4] - 2026-12-14
 
 - Add a package banner and clarify how `apply_patch` activation and approvals differ from native editing tools.

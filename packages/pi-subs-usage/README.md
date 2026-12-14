@@ -1,6 +1,6 @@
 # pi-subs-usage
 
-Check how much of your subscription you've used and when your allowance resets without leaving Pi. The footer shows provider readings rather than estimates from the current session.
+Check your subscription usage and reset times in the Pi footer. The footer shows data from the provider. It does not estimate usage from the current session.
 
 ```text
 [5h █░░░░░ 19% ↻2h41m | 7d █░░░░░ 20% ↻Tue 07:00]
@@ -12,9 +12,11 @@ Check how much of your subscription you've used and when your allowance resets w
 pi install npm:pi-subs-usage
 ```
 
-Run `/subs-usage` in Pi for details. Press **Tab** to compare configured subscriptions. The extension uses Pi-managed credentials and refreshes readings in the background. For `openai`, it can show the `openai-codex` login's usage, which may belong to a different account.
+Run `/subs-usage` in Pi for details. Press **Tab** to compare subscriptions.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+The extension uses credentials from Pi to update usage in the background. For `openai`, it can show usage from the `openai-codex` login. That login can belong to a different account.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Compatibility
 
@@ -127,11 +129,17 @@ Use Pi `/login`, an environment variable, or a literal key in Pi's normal privat
 - Third-party credential stores work where the resolved bearer is sufficient, including the Codex fallback. Copilot and native OpenAI unavailable-status detection require an exact matching login readable through Pi's public stored-credential helper.
 - An upstream snapshot can lag actual usage. Session token counts are not substituted for account quota.
 
-## Security and telemetry
+## Security
 
-Only fixed HTTPS usage endpoints receive the quota source's credentials: each eligible configured supported provider, except for the explicit `openai` → `openai-codex` fallback. **Inactive providers are queried too.** Command-backed configurations are skipped before resolving quota auth; Pi may refresh non-command OAuth logins during these polls. A read-only compatibility adapter inspects Pi's already-loaded configuration and raw credential-store metadata because the public resolver does not expose a command-safety check. Unknown host shapes fail closed. Third-party credential stores must honor Pi's raw-read contract; arbitrary blocking code inside third-party auth implementations is outside this check. Redirects are rejected; responses are limited to 512 KiB. No prompts, files, model responses, or conversations are sent. The extension does not persist credentials or quota snapshots, or log them. Pi may update its own credential store during normal OAuth refresh. No project settings are read directly.
+**The extension checks inactive providers too.** It sends credentials only to the fixed HTTPS usage endpoint for each eligible provider. For `openai`, it can use the `openai-codex` account instead.
 
-`PI_OFFLINE=1` disables usage reads. Standard repository install/update telemetry is best-effort, once per package version, with a five-second timeout. It sends the package name, version, and platform/runtime/architecture to `https://mocito.dev/api/report-install`, never credentials or usage data. It respects CI, `PI_OFFLINE`, `PI_TELEMETRY=0`, and global Pi `enableInstallTelemetry: false`. Its version marker is the package's only persistent state.
+The extension rejects redirects and limits each response to 512 KiB. It does not send prompts, files, model responses, or conversations. It does not read project settings directly. It does not log or save credentials or usage snapshots.
+
+Pi can refresh OAuth logins and update its credential store during a check. The extension skips configurations that use commands before it requests credentials.
+
+Pi's public credential API cannot check whether a lookup runs a command. A read-only adapter checks the configuration Pi has loaded and the raw credential metadata. If the adapter cannot recognize the format, it skips the lookup. Third-party stores must follow Pi's raw-read contract. This check cannot prevent third-party authentication code from blocking.
+
+`PI_OFFLINE=1` disables usage reads. Install telemetry reports package and runtime details once per version, never credentials or usage data. Set `PI_TELEMETRY=0` to opt out.
 
 See [SECURITY.md](./SECURITY.md) for the complete trust boundary.
 

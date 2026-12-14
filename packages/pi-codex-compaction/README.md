@@ -1,6 +1,6 @@
 # pi-codex-compaction
 
-Keep working when a long Pi conversation approaches its context limit. On supported OpenAI and Codex requests, the server can create an encrypted checkpoint and continue without a separate summary call.
+Continue a long conversation in Pi as you approach the context limit. For supported OpenAI and Codex requests, the server can create an encrypted checkpoint. Pi can then continue without a separate request for a summary.
 
 ## Install
 
@@ -8,9 +8,11 @@ Keep working when a long Pi conversation approaches its context limit. On suppor
 pi install npm:pi-codex-compaction
 ```
 
-Run `/server-compaction status` to check the selected model. Load this package **after extensions that transform provider requests**. Later handlers can still add incompatible fields.
+Load this package **after extensions that change provider requests**. Extensions that run later can add incompatible fields.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+Run `/server-compaction status` to check the selected model.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## How it works
 
@@ -69,7 +71,9 @@ tool-strategy setting or opt-in.
 
 Use the standard endpoint for `openai` or `openai-codex`. A saved `off` setting on the current session branch takes precedence over the default.
 
-The extension skips requests marked for experimental persistent reasoning, the special `persistent` effort, or a reasoning deadline. It does not implement provider deadline replay or renewal. Client-managed `/goal --persistent` uses ordinary requests and keeps its branch deadline across checkpoints.
+The extension skips requests that specify experimental persistent reasoning, the `persistent` effort, or a reasoning deadline. It does not replay or renew provider deadlines.
+
+The client command `/goal --persistent` uses ordinary requests. The session branch keeps its deadline across checkpoints.
 
 ```text
 /server-compaction status
@@ -167,8 +171,7 @@ available; no checkpoint identity is inferred from the payload's model name.
 
 Live checks do not cover every GPT-5/GPT-6 variant.
 Model eligibility is not proof of account availability.
-No default model is changed. See the [provider migration assessment](https://github.com/jvm/pi-mono/tree/main/packages/pi-openai-reasoning#provider-migration-assessment)
-for the separate reasoning-update limitation.
+The extension does not change the default model.
 
 - Requests with unmappable inline tools, non-effort `configuration_update`, `compaction_trigger`, an existing
   `context_management`, stateful continuation, truncation, background processing,
@@ -233,8 +236,7 @@ Pi owns the Codex connection. This extension does not restore direct backend
 requests, beta headers, private serializers or event-bus adapters. Fast and
 grammar integrations use the ordinary Pi pipeline on both routes.
 
-Pi 1.6 and later handle Codex reasoning updates natively. `pi-openai-reasoning` only rewrites
-requests on older hosts and never on the public route.
+Pi 1.6 and later handle Codex reasoning updates without a separate extension.
 See **Reasoning effort with compaction** above for Pi's own effort updates
 together with automatic compaction.
 

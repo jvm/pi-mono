@@ -1,6 +1,6 @@
 # pi-codex-image-gen
 
-Create an image from a prompt or edit up to five reference images in Pi. The Pi tools use your ChatGPT subscription's image quota. They do not require the Codex app or switch to API billing.
+Create an image from a prompt or edit up to five reference images in Pi. The tools use your ChatGPT image quota. You do not need the Codex app. The tools do not switch to API billing.
 
 ## Install
 
@@ -10,9 +10,10 @@ pi install npm:pi-codex-image-gen
 
 Pi session history can retain prompts, revised prompts, and inline images even with `save: "none"`. Review session files before sharing them.
 
-Run `/login codex-images` in Pi. Then try: “Create a transparent PNG of a blue coffee cup for my app's empty state.”
+1. In Pi, run `/login codex-images`.
+2. Ask: “Create a transparent PNG of a blue coffee cup for my app's empty state.”
 
-[Examples](#usage) · [Authentication](#authentication) · [Save modes](#save-modes) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Examples](#usage) · [Authentication](#authentication) · [Save modes](#save-modes) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -255,7 +256,13 @@ nor a zero catalog price proves generation is free.
 
 ### Standalone API CLI
 
-The optional `skills/imagegen/scripts/image_gen.py` API CLI accepts `--model gpt-image-2.5-flare` or `--model gpt-image-2.5-sunburst`, including their `2026-09-08` snapshots. Both accept `--quality xhigh` and `--quality max` in addition to the existing quality settings. The CLI default remains `gpt-image-2`. Both 2.5 models support `--size auto` and custom dimensions such as `1536x864`, under the [documented size constraints](skills/imagegen/references/image-api.md#flexible-sizes-gpt-image-2-and-25). Resolutions above `2560x1440` are experimental.
+The optional API command `skills/imagegen/scripts/image_gen.py` uses `gpt-image-2` by default.
+To select a 2.5 model, use `--model gpt-image-2.5-flare` or `--model gpt-image-2.5-sunburst`. You can also select their `2026-09-08` snapshots.
+
+Both 2.5 models support these options:
+
+- **Quality:** Use `--quality xhigh` or `--quality max` in addition to the existing settings.
+- **Size:** Use `--size auto` or specify dimensions such as `1536x864`. See the [size limits](skills/imagegen/references/image-api.md#flexible-sizes-gpt-image-2-and-25). Resolutions above `2560x1440` are experimental.
 
 The CLI uses `OPENAI_API_KEY` and separate API billing. You do not need it for native transparency in the Pi subscription tools.
 

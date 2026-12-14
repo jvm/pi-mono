@@ -1,6 +1,6 @@
 # pi-fast
 
-Request faster processing for a Pi session without changing models. Fast mode is off by default. It can cost more or use more of your subscription quota, and the provider may still return the default tier.
+Request faster processing without changing the model in Pi. Fast mode is off by default. It can cost more or use more of your subscription quota. The provider can still use the default tier.
 
 ## Install
 
@@ -8,9 +8,11 @@ Request faster processing for a Pi session without changing models. Fast mode is
 pi install npm:pi-fast
 ```
 
-Select a [supported OpenAI model](#supported-models) in Pi. Run `/fast on` to request Fast mode or `/fast off` to return to normal processing.
+1. Select a [supported OpenAI model](#supported-models) in Pi.
+2. Run `/fast on` to request Fast mode.
+3. To return to normal processing, run `/fast off`.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -147,7 +149,9 @@ Fast mode remains off by default. To start every session with Fast mode enabled 
 }
 ```
 
-This is a global opt-in because Fast processing can increase API charges or subscription usage. Unsupported provider/model pairs remain unchanged. `/fast off` disables Fast mode for the current session; starting, switching, or reloading a session restores the configured default.
+Enable this setting only if you accept higher API charges or subscription usage. It does not affect unsupported providers or models.
+
+Run `/fast off` to disable Fast mode for this session. Pi restores the configured default when you start, switch, or reload a session.
 
 Install/update telemetry can be disabled with `PI_OFFLINE=1` or `PI_TELEMETRY=0`.
 

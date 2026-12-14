@@ -1,19 +1,19 @@
 # Contributing
 
-Thanks for your interest in contributing to `pi-processes`.
-
 ## Development setup
+
+Run these commands from `packages/pi-processes`:
 
 ```bash
 npm install
 npm run check
 ```
 
-This package is source-distributed: Pi loads the TypeScript extension files directly. There is no build step for runtime use.
+Pi loads the TypeScript files directly. You do not need a build step.
 
 ## Local testing
 
-Install this checkout into a temporary Pi project:
+To test a local installation, replace `<test-project>` and `/path/to/pi-mono` with your paths. Then run:
 
 ```bash
 mkdir -p <test-project>
@@ -22,7 +22,7 @@ pi install -l /path/to/pi-mono/packages/pi-processes
 pi
 ```
 
-For a one-off run without changing settings:
+To test the extension for one session without changing your settings, run:
 
 ```bash
 pi -e /path/to/pi-mono/packages/pi-processes --print "list loaded extensions"
@@ -30,22 +30,20 @@ pi -e /path/to/pi-mono/packages/pi-processes --print "list loaded extensions"
 
 ## Pull request checklist
 
-Before opening a pull request:
-
 - Run `npm run check`.
 - Run `npm audit --omit=dev`.
-- Run `npm run pack:dry-run` and confirm the package contents are intentional.
+- Run `npm run pack:dry-run` and check the file list.
 - Update `README.md` if user-facing behavior changes.
 - Update `CHANGELOG.md` for notable changes.
 - Keep examples and paths generic; do not commit machine-specific paths, API keys, tokens, or provider config containing secrets.
 
 ## Coding guidelines
 
-- Keep `extensions/index.ts` focused on Pi extension wiring and move reusable implementation details into `src/`.
+- Register Pi tools and event handlers in `extensions/index.ts`. Put reusable code in `src/`.
 - Keep process ownership and input approvals independent from rendering.
 - Treat config keys and environment variables as public interface; changes to defaults or precedence are breaking changes.
 - Test both pipe and PTY execution, cancellation, and process-group cleanup.
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

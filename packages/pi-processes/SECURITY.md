@@ -1,10 +1,25 @@
 # Security Policy
 
-With the matching `pi-dcg` installed, managed startup rechecks the canonical directory, device and inode after policy approval. This detects replacements during the check, not arbitrary concurrent filesystem changes between the last check and OS process creation.
-
 ## Reporting
 
-Report suspected vulnerabilities privately through the repository maintainer's GitHub security contact. Do not include credentials or sensitive process output in public issues. Security fixes target the latest released version.
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
+
+Security fixes apply to the latest release.
+
+## Directory checks
+
+With the matching `pi-dcg` installed, managed startup rechecks the canonical directory, device and inode after policy approval. This detects replacements during the check, not arbitrary concurrent filesystem changes between the last check and OS process creation.
 
 ## Execution boundary
 

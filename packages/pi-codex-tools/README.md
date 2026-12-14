@@ -1,8 +1,8 @@
 # pi-codex-tools
 
-Let Pi edit several files in one patch. Supported OpenAI and Codex models get `apply_patch` directly; other models keep their usual editing tools.
+Edit several files in one patch. Pi gives supported OpenAI and Codex models the `apply_patch` tool. Other models keep their usual editing tools.
 
-On supported models, the extension activates `apply_patch` even if you omit it from your tool selection. Restricting `edit` and `write` alone does not prevent patch writes. Apply approval rules to `apply_patch` separately.
+**Set approval rules for `apply_patch` separately.** On supported models, Pi activates this tool even if you omit it from your selection. Restrictions on `edit` and `write` do not prevent changes through `apply_patch`.
 
 ## Install
 
@@ -12,7 +12,7 @@ pi install npm:pi-codex-tools
 
 In Pi, select a model that supports OpenAI grammar tools. Try: “Use `apply_patch` to rename this helper and update its tests in the same patch.”
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -77,7 +77,7 @@ ordinary effective request, including this tool's grammar, calls and results.
 - Symlink loops are rejected.
 - Patches operate on regular text files, not directories, devices, sockets, or pipes.
 
-Like native Pi tools, normal path-based I/O does not protect against another process replacing a path during execution. Preflight is not a transaction; an I/O failure can leave earlier files changed. See [SECURITY.md](./SECURITY.md).
+Another process can replace a path while Pi edits a file. The initial checks do not make a patch atomic. If a write fails, earlier changes can remain on disk. See [Security](./SECURITY.md).
 
 ### Text format
 

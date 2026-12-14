@@ -1,6 +1,6 @@
 # pi-processes
 
-Run a test suite in the background while Pi works on something else, or keep a development server running. On macOS and Linux, Pi can report when a background job finishes without repeatedly checking its status.
+Run tests in the background or keep a development server running while you work in Pi. On macOS and Linux, Pi can report when a background job ends. You do not need to check its status repeatedly.
 
 ## Install
 
@@ -12,9 +12,9 @@ pi install npm:pi-processes
 
 Ask Pi: “Run `npm test` in the background while you review the README.” Open `/processes` to follow output or stop the job.
 
-Use service mode for a development server that should run during this Pi session, for up to 24 hours. Reloading Pi, switching sessions, or quitting stops the server.
+Use service mode to run a development server for up to 24 hours. The server stops if you reload Pi, switch sessions, or quit.
 
-[Requirements and migration](#requirements-and-migration) · [Tools](#tools) · [Command policy](#command-policy) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Requirements and migration](#requirements-and-migration) · [Tools](#tools) · [Command policy](#command-policy) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -181,7 +181,24 @@ Every managed execution/poll result includes:
 
 IDs are strings, not Codex's numeric IDs; this is an inspired API, not a drop-in Codex protocol. Terminal escape/control sequences are removed from returned output. Nonzero exits remain process data, not a failed polling operation.
 
-Each process retains the latest 1 MiB of unread legacy polling output, an independent 64,000-byte latest-output tail, and up to 8 MiB of raw output in private temporary storage. Disk storage is capped at 32 MiB per runtime; overflow is explicit, not a complete archive. Temporary directories/files use 0700/0600 permissions. At most 32 records are retained; when the cap is reached, the oldest completed record without active readers is evicted as a new job starts. In terminal mode, unacknowledged background and service failures are evicted only after every other completed record, so pending human attention never blocks new work. A failed foreground command already returned its result in the tool call and is evicted like other completed records. Admission fails only when all 32 records are running or in use by a reader. Output logs are removed on explicit cleanup, eviction, and orderly teardown. SIGKILL/crash can leave temporary logs behind; there is no restart recovery. See SECURITY for the sensitive-data implications.
+Pi keeps three separate output buffers for each process:
+
+| Output | Limit |
+| --- | --- |
+| Unread output for legacy polling | Latest 1 MiB |
+| Most recent output, independent of polling | Latest 64,000 bytes |
+| Raw output in private temporary files | 8 MiB per process, 32 MiB per runtime |
+
+Pi reports when output exceeds a limit. Do not use the log as a complete archive. Temporary directories use permissions `0700`. Files use `0600`.
+
+Pi keeps up to 32 process records. When you start another job at this limit:
+
+1. Pi finds the oldest completed record that has no active readers.
+2. In terminal mode, Pi removes unacknowledged background and service failures last. Foreground failures have already returned their results, so they have no special priority.
+3. If all records belong to running jobs or have active readers, Pi cannot start the job.
+
+Pi deletes logs when you request cleanup, when it removes a record, or when it shuts down normally.
+A crash or `SIGKILL` can leave logs on disk. Pi cannot recover them after a restart. See [Security](./SECURITY.md) for risks to sensitive data.
 
 Ordinary foreground execution and services create no completion message. Explicit background mode delivers bounded output through the task coordinator. Completion context never attaches command or PTY input arguments, although output can echo either. The completion tail uses the initial `max_output_tokens` byte budget (16,000 bytes by default; maximum 64,000 bytes). It is independent of polling and log reads, and can duplicate output already read.
 

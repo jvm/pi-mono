@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for your interest in contributing to `pi-skillful`.
-
 ## Development setup
+
+Run these commands from `packages/pi-skillful`:
 
 ```bash
 npm install
@@ -14,7 +14,7 @@ The package is source-distributed: Pi loads the TypeScript extension files direc
 
 ## Local testing
 
-Install this checkout into a temporary Pi project:
+To test a local installation, replace `<test-project>` and `/path/to/pi-mono` with your paths. Then run:
 
 ```bash
 mkdir -p <test-project>
@@ -25,7 +25,7 @@ pi
 
 Then run `/skillful` inside Pi.
 
-For a one-off run without changing settings:
+To test the extension for one session without changing your settings, run:
 
 ```bash
 pi -e /path/to/pi-mono/packages/pi-skillful
@@ -41,11 +41,9 @@ node --import tsx --test tests/structured-prompts.test.mjs
 
 These load both Skillful and Scout through Pi's SDK, inspect serialized provider requests and session history, and exercise the toggle editor wrapper. They use disposable profiles, synthetic credentials, temporary reference directories, and mocked provider responses; they do not use a live model or existing user settings. Coverage includes extension load order, explicit prompt overrides, hidden skill invocation, codemode, reload, resume, fork/tree navigation, and providers that collapse system updates.
 
-Before opening a pull request:
-
 - Run `npm run check`.
 - Run `npm test`.
-- Run `npm run pack:dry-run` and confirm the package contents are intentional.
+- Run `npm run pack:dry-run` and check the file list.
 - Update `README.md` if user-facing behavior changes.
 - Update `CHANGELOG.md` for notable changes.
 - Keep examples and paths generic; do not commit machine-specific paths or credentials.
@@ -59,7 +57,8 @@ Before opening a pull request:
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## Pi terminal contract tests
 
 From the monorepo root, run `node --import tsx --test tests/tui-contracts.test.mjs`

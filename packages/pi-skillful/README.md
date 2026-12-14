@@ -1,6 +1,6 @@
 # pi-skillful
 
-Use several skills in one Pi prompt. Choose which skills the model can discover automatically without editing their source files.
+Use one or more skills in a Pi prompt. Choose which skills the model can find automatically. You do not need to edit the skill files.
 
 ## Install
 
@@ -8,9 +8,11 @@ Use several skills in one Pi prompt. Choose which skills the model can discover 
 pi install npm:pi-skillful
 ```
 
-Run `/skillful` in Pi to manage visibility. To invoke a skill explicitly, type `/skill:name` anywhere in your prompt, replacing `name` with an installed skill's name.
+Run `/skillful` in Pi to choose which skills the model can see.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+To use a specific skill, type `/skill:name` anywhere in your prompt. Replace `name` with the name of an installed skill.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -99,7 +101,11 @@ Assign skills to up to nine prompt-editor slots with JSON settings:
 }
 ```
 
-Configured slots appear on the prompt editor's top border as `N skill-name`. Project `toggleSlots`, when defined as part of a project override, replace global `toggleSlots`; otherwise global slots are used and shown in the Project tab. Long names are truncated per slot when needed so all configured slot numbers remain visible. Active slots use the theme accent color; inactive slots use the muted color. Press `alt+1` through `alt+9` by default to toggle a slot for the current session only. Only the configured modifier and assigned slot numbers are consumed while the prompt editor has focus; no modifier-number keys are reserved when no slots are configured.
+The top border of the prompt editor shows each slot as `N skill-name`. The editor shortens long names to keep all slot numbers visible. Active slots use the accent color. Inactive slots use the muted color.
+
+By default, press `alt+1` through `alt+9` to switch a slot on or off for this session. The editor handles only the configured modifier and assigned numbers while it has focus. If you have no slots, it reserves no shortcuts.
+
+If a project override defines `toggleSlots`, it replaces the global list. Otherwise, the Project tab shows the global slots and the editor uses them.
 
 `toggleModifier` defaults to `"alt"`. Supported values are `"alt"`, `"ctrl"`, `"ctrl+shift"`, `"alt+shift"`, `"ctrl+alt"`, and `"ctrl+alt+shift"`. Change it if your terminal reserves `alt+number` shortcuts. An explicitly configured project value takes precedence over the global value, including explicit `"alt"`. Unsupported explicit values fall back to `"alt"` in that scope.
 

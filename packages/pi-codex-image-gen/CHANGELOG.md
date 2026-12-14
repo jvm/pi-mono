@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.3.4] - 2026-12-14
 
 - Add a package banner and clarify subscription setup, session privacy, and when retries can consume quota.
@@ -154,7 +158,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Install/update telemetry ping to `mocito.dev`, gated by Pi telemetry/offline settings and deduplicated per package version.
+- Install/update telemetry, gated by Pi telemetry/offline settings and deduplicated per package version.
 
 ## [0.1.6] - 2026-05-09
 

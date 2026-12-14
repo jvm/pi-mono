@@ -1,5 +1,26 @@
 # Security Policy
 
+## Supported versions
+
+Security fixes apply to the latest release of `pi-web-kit`.
+
+## Reporting a vulnerability
+
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
+
+The maintainer will acknowledge your report as soon as possible. When a fix or workaround is available, the maintainer will coordinate disclosure with you.
+
 ## Shared admission and cached finding
 
 HTTP admission is bounded per provider origin and account/header scope using
@@ -15,23 +36,6 @@ with bounded terms, excerpts and match counts. It accepts no regex, path or
 persistent response handle. Search errors contain bounded transport messages,
 not backend response bodies. Validation, policy and cancellation failures are
 not converted into successful empty searches.
-
-## Supported versions
-
-Security fixes are provided for the latest released version of `pi-web-kit`.
-
-## Reporting a vulnerability
-
-Please do not open a public issue for suspected security vulnerabilities.
-
-Report privately by contacting the repository maintainer through GitHub. Include:
-
-- a description of the issue;
-- steps to reproduce;
-- affected versions or commits, if known;
-- any suggested mitigation.
-
-The maintainer will acknowledge reports as soon as practical and coordinate disclosure once a fix or mitigation is available.
 
 ## Security model
 

@@ -2,39 +2,38 @@
 
 ## Our Pledge
 
-We as members, contributors, and leaders pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
+We want everyone to participate without harassment. Members, contributors, and maintainers share responsibility for a welcoming and inclusive community.
 
-We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and healthy community.
+This pledge applies regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity or expression, experience, education, socioeconomic status, nationality, appearance, race, caste, color, religion, sexual identity, or sexual orientation.
 
 ## Our Standards
 
-Examples of behavior that contributes to a positive environment include:
+- Treat others with kindness and respect, even when you disagree.
+- Give constructive feedback and listen to feedback from others.
+- Take responsibility for mistakes. Apologize to those affected and learn from the experience.
+- Consider the needs of the whole community.
 
-- Demonstrating empathy and kindness toward other people
-- Being respectful of differing opinions, viewpoints, and experiences
-- Giving and gracefully accepting constructive feedback
-- Accepting responsibility and apologizing to those affected by our mistakes
-- Focusing on what is best not just for us as individuals, but on what is best for the overall community
+Do not:
 
-Examples of unacceptable behavior include:
-
-- The use of sexualized language or imagery, and sexual attention or advances
-- Trolling, insulting or derogatory comments, and personal or political attacks
-- Public or private harassment
-- Publishing others' private information without explicit permission
-- Other conduct that could reasonably be considered inappropriate in a professional setting
-
-## Enforcement Responsibilities
-
-Project maintainers are responsible for clarifying and enforcing standards of acceptable behavior and may remove, edit, or reject comments, commits, code, wiki edits, issues, and contributions that are not aligned with this Code of Conduct.
+- Use sexual language or images, or make sexual advances.
+- Troll, insult, or attack people for personal or political reasons.
+- Harass anyone in public or in private.
+- Share another person's private information without their explicit permission.
+- Behave in other ways that a reasonable person would find inappropriate in a professional setting.
 
 ## Scope
 
-This Code of Conduct applies within all project spaces and also applies when an individual is officially representing the project in public spaces.
+These rules apply in all project spaces. They also apply when you officially represent the project in public, online or in person.
+
+## Enforcement Responsibilities
+
+Maintainers explain and enforce these rules. They must act fairly and choose a response that fits the violation. Maintainers can remove, edit, or reject contributions that break these rules.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainers through GitHub. Complaints will be reviewed and investigated promptly and fairly.
+Report violations privately to the maintainers. If you need contact instructions, ask on GitHub without naming anyone or describing the incident.
+
+Maintainers will review and investigate each report promptly and fairly. They must protect the privacy and safety of the person who reports the incident.
 
 ## Attribution
 

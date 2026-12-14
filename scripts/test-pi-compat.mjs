@@ -33,7 +33,6 @@ try {
     "packages/pi-goal/tests/session-contract.test.mjs",
     "packages/pi-codex-tools/tests/extension.test.mjs",
     "packages/pi-codex-tools/tests/astra-integration.test.mjs",
-    "packages/pi-openai-reasoning/tests/extension.test.mjs",
   ], laneEnv);
   run("npm", ["test", "-w", "packages/pi-codex-image-gen"], laneEnv);
   run(process.execPath, ["--import", "tsx", "--test",

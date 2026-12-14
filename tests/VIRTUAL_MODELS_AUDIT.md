@@ -40,7 +40,7 @@ not a supported user-facing example or a production implementation.
 | `pi-fast` | Existing allowlist and per-request auth choose `fast` for public API keys or `priority` for subscription access | No extension-added tier | No extension-added tier, even after enabling Fast on a supported physical selection |
 | `pi-codex-tools` | Responses API **and** advertised grammar capability activate model-only `apply_patch`; selected native file declarations are hidden, not replaced | `apply_patch` unavailable; native tools remain | Same conservative unavailability; supported physical dispatch does not activate the extension |
 | `pi-codex-compaction` | Official public OpenAI Responses requests may opt into automatic compaction; checkpoint identity binds model/endpoint/auth mode/credential/relevant headers | No automatic opt-in or opaque replay | No automatic opt-in or opaque replay, even back to the same public model; an existing checkpoint supplies only its bounded readable fallback |
-| `pi-openai-reasoning` | No hook on Pi 1.6 | Ordinary Pi thinking behavior | The underlying Codex serializer may emit native updates; these match an extension-free route |
+| Pi thinking controls | Native effort updates on supported Codex models | Ordinary Pi thinking behavior | The underlying Codex serializer may emit native updates; these match an extension-free route |
 | `pi-goal` | Counts persisted assistant/tool/summary/usage entries | Same accounting | Physical assistant usage and persisted parent-tool classifier usage count once; unrecorded raw router classifier results cannot be counted |
 
 This matrix concerns these extensions, not an arbitrary trusted extension's

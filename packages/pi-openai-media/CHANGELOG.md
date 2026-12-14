@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.1.1] - 2026-12-14
 
 - Add a package banner and distinguish local inspection from approval-gated, separately billed analysis.

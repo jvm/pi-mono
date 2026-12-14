@@ -1,13 +1,21 @@
 # Security Policy
 
-Security fixes are provided for the latest released version of `pi-subs-usage`.
+Security fixes apply to the latest release of `pi-subs-usage`.
 
 ## Reporting a vulnerability
 
-Do not open a public issue for suspected vulnerabilities. Report privately through
-[GitHub Security Advisories](https://github.com/jvm/pi-mono/security/advisories/new)
-or contact the repository maintainer through GitHub. Include affected versions,
-reproduction steps, and the security impact.
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
 
 ## Trust boundary
 
@@ -115,7 +123,7 @@ the package neither opens a browser nor assumes that its login matches Pi.
 ## Install telemetry
 
 `@mocito/install-telemetry` reports one successful install/update per package
-version to `https://mocito.dev/api/report-install`, using a five-second timeout.
+version to the project's telemetry service, using a five-second timeout.
 The report contains package name/version and platform/runtime/architecture from
 the User-Agent, not provider credentials, usage, prompts, paths, or settings.
 It respects CI, `PI_OFFLINE`, `PI_TELEMETRY`, and global Pi
