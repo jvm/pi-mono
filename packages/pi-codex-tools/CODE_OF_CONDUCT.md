@@ -2,40 +2,38 @@
 
 ## Our Pledge
 
-We pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, religion, or sexual identity and orientation.
+We want everyone to participate without harassment. Members, contributors, and maintainers share responsibility for a welcoming and inclusive community.
+
+This pledge applies regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity or expression, experience, education, socioeconomic status, nationality, appearance, race, caste, color, religion, sexual identity, or sexual orientation.
 
 ## Our Standards
 
-Examples of behavior that contributes to a positive environment include:
+- Treat others with kindness and respect, even when you disagree.
+- Give constructive feedback and listen to feedback from others.
+- Take responsibility for mistakes. Apologize to those affected and learn from the experience.
+- Consider the needs of the whole community.
 
-- Demonstrating empathy and kindness toward other people
-- Being respectful of differing opinions, viewpoints, and experiences
-- Giving and gracefully accepting constructive feedback
-- Accepting responsibility and apologizing to those affected by our mistakes, and learning from the experience
-- Focusing on what is best for the community, rather than us as individuals
+Do not:
 
-Examples of unacceptable behavior by participants include:
-
-- Trolling, insulting or derogatory comments, and personal or political attacks
-- Public or private harassment
-- Publishing others' private information, such as a physical or electronic address, without explicit permission
-- Other conduct which could reasonably be considered inappropriate in a professional setting
-
-## Enforcement Responsibilities
-
-Community leaders are responsible for clarifying and enforcing our standards of acceptable behavior and will take appropriate and fair corrective action in response to any behavior that they deem inappropriate, threatening, offensive, or harmful.
-
-Community leaders have the right and responsibility to remove, edit, or reject comments, commits, code, wiki edits, issues, and other contributions that are not aligned to this Code of Conduct, or to ban temporarily or permanently any contributor for other behaviors that they deem inappropriate, threatening, offensive, or harmful.
+- Use sexual language or images, or make sexual advances.
+- Troll, insult, or attack people for personal or political reasons.
+- Harass anyone in public or in private.
+- Share another person's private information without their explicit permission.
+- Behave in other ways that a reasonable person would find inappropriate in a professional setting.
 
 ## Scope
 
-This Code of Conduct applies within all community spaces, and also applies when an individual is officially representing the community in public spaces. Examples of representing our community include using an official e-mail address, posting via an official social media account, or acting as an appointed representative at an online or offline event.
+These rules apply in all project spaces. They also apply when you officially represent the project in public, online or in person.
+
+## Enforcement Responsibilities
+
+Maintainers explain and enforce these rules. They must act fairly and choose a response that fits the violation. Maintainers can remove, edit, or reject contributions that break these rules. They can also exclude a contributor temporarily or permanently for inappropriate, threatening, offensive, or harmful behavior.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at jose@mocito.dev. All complaints will be reviewed and investigated promptly and fairly.
+Report violations privately to the maintainers. If you need contact instructions, ask on GitHub without naming anyone or describing the incident.
 
-Community leaders are obligated to respect the privacy and security of the reporter of any incident.
+Maintainers will review and investigate each report promptly and fairly. They must protect the privacy and safety of the person who reports the incident.
 
 ## Attribution
 

@@ -1,6 +1,6 @@
 # pi-scout
 
-Compare how another project solves a problem without adding its source to your working tree. Pi Scout keeps a local Git clone that Pi can inspect again in later sessions.
+Inspect another project without adding its files to your working tree. Pi Scout keeps a separate local Git clone. You can use the same clone in later sessions.
 
 ## Install
 
@@ -8,9 +8,11 @@ Compare how another project solves a problem without adding its source to your w
 pi install npm:pi-scout
 ```
 
-Run `/scout jvm/pi-mono` in Pi, then ask: “How do the extensions in pi-mono register slash commands?” Use `/scout` to see your references.
+1. In Pi, run `/scout jvm/pi-mono`.
+2. Ask: “How do the extensions in pi-mono register slash commands?”
+3. Run `/scout` to see your references.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -47,7 +49,9 @@ the reference count and listing recipe instead of injecting every path.
 When `scout_list` is inactive/excluded, full context is preserved as a fallback.
 This flag does not authorize registration/removal or override tool exclusions.
 
-Registered repositories are cloned in a private, per-user directory under the OS temp directory (`<temp>/pi-scout-<uid>` on Unix-like systems). Root and clone permissions are restricted to the current user on Unix. Set `PI_SCOUT_TMPDIR` to override the parent temp directory. Pi Scout keeps records in Pi's agent directory and reuses them across sessions while the cloned directories still exist.
+Pi Scout stores clones in a private directory under the system temporary directory. On Unix, only the current user can access `<temp>/pi-scout-<uid>` and its clones. To change the parent directory, set `PI_SCOUT_TMPDIR`.
+
+Pi Scout stores registration records in Pi's agent directory. Later sessions can reuse a clone while its directory exists.
 
 Pi Scout requests a shallow clone with `--depth 1`. Git ignores this option for plain local paths and can copy the full history. For a shallow local clone, use a `file://` URL when you first register the repository. Switching to the equivalent URL later reuses the existing clone.
 
@@ -183,7 +187,7 @@ transition can activate it again. Use a CLI exclusion for a lasting prohibition.
 
 ## Notes
 
-- On startup, Pi Scout sends a best-effort install/update telemetry ping once per package version unless Pi telemetry is disabled, offline mode is enabled, or Pi runs in CI.
+- Install telemetry runs at most once per version. Set `PI_TELEMETRY=0` to opt out.
 - Pi Scout uses local file access for exploration. It does not provide web search or remote content-fetching tools.
 - Registering a Git URL still uses `git clone`, and `refresh` uses `git fetch`, so Git may contact the configured remote.
 - Registered repositories are intended as read-only references unless the user explicitly asks otherwise.

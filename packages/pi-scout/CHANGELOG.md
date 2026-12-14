@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.4.2] - 2026-12-14
 
 - Add a package banner and document clone reuse and Git's shallow-clone behavior for local paths.
@@ -90,7 +94,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Add install/update telemetry ping to `mocito.dev`, gated by Pi telemetry/offline settings and disabled in CI.
+- Add install/update telemetry, gated by Pi telemetry/offline settings and disabled in CI.
 
 ## [0.1.0] - 2026-05-21
 

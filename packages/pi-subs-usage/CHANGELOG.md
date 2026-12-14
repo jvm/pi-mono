@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.2.2] - 2026-12-14
 
 - Add a package banner and clarify how to read subscription usage and reset times.

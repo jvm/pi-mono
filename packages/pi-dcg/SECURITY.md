@@ -2,11 +2,22 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest released version of `pi-dcg`.
+Security fixes apply to the latest release of `pi-dcg`.
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Report privately through the repository maintainer's GitHub security contact. Include a description, reproduction steps, affected versions, and suggested mitigation when available.
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
 
 ## Security model
 

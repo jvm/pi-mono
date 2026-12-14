@@ -1,6 +1,6 @@
 # @mocito/pi-goal
 
-Give Pi a task that takes more than one turn. `/goal` keeps the objective on the current session branch, tracks progress, and asks the model for evidence before it marks the work complete.
+Use `/goal` to keep Pi working on a task across turns. Pi tracks progress on the current session branch. It asks the model for evidence before the model marks the task complete.
 
 ## Install
 
@@ -8,11 +8,11 @@ Give Pi a task that takes more than one turn. `/goal` keeps the objective on the
 pi install npm:@mocito/pi-goal
 ```
 
-A token budget stops automatic continuation once recorded usage reaches the budget. It is not a spending cap: a request already in progress can exceed it.
+A token budget is not a spending limit. Pi stops automatic continuation when recorded usage reaches the budget. A request in progress can exceed it.
 
 In Pi, try `/goal --budget 50000 Fix the failing test and rerun the suite.` Check progress with `/goal status` or stop automatic continuation with `/goal pause`.
 
-[Commands](#commands) · [Examples](#examples) · [Limits](#limitations) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Commands](#commands) · [Examples](#examples) · [Limits](#limitations) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -52,7 +52,16 @@ Replacing a non-complete goal asks for confirmation when UI is available.
 
 Use `/goal --persistent --time 45m verify the migration and check the rollout logs` to give Pi a wall-clock limit in addition to its normal goal checks. Use whole minutes (`1m`–`1440m`) or hours (`1h`–`24h`). Start with `--persistent`; `--time` and `--budget` can follow in either order. The model cannot enable timed mode or renew it.
 
-The deadline is absolute UTC, visible in the widget, `/goal status` and `get_goal`. Pausing, closing Pi, waiting on a tool, switching models and compacting history do not extend it. While active, Pi supplies the current UTC minute and restores missing goal instructions after compaction. When time runs out the goal pauses at the next lifecycle check. To continue, use `/goal renew 1h` followed by `/goal resume`. A token budget still applies.
+The widget, `/goal status`, and `get_goal` show the deadline in UTC. The deadline does not change if you pause the goal, close Pi, or switch models. Tool waits and history compaction do not extend it.
+
+While the goal is active, Pi supplies the current UTC minute. After compaction, Pi restores any missing goal instructions.
+
+When the deadline passes, Pi pauses the goal at the next lifecycle check. To continue for another hour:
+
+1. Run `/goal renew 1h`.
+2. Run `/goal resume`.
+
+The token budget still applies.
 
 This is client-managed, not OpenAI's persistent reasoning API. It works with your selected provider and reasoning level. Pi does not renew automatically, run a daemon, or restart cancelled work. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work. Long-running tasks can use substantial quota.
 
@@ -358,4 +367,4 @@ Pi packages execute arbitrary code with your user permissions. Install only from
 
 `pi-goal` does not require API keys and does not read provider credentials. Goal state is stored in local Pi session entries and goal objectives may be sent to the active model as hidden continuation context. Do not put secrets, credentials, tokens, or private data into goal objectives.
 
-On startup, Pi Goal sends a best-effort install/update telemetry ping once per package version unless Pi telemetry is disabled, offline mode is enabled, or Pi runs in CI. See [SECURITY.md](./SECURITY.md) for the full security model and reporting instructions.
+Install telemetry runs at most once per version. Set `PI_TELEMETRY=0` to opt out. See [SECURITY.md](./SECURITY.md) for the full security model and reporting instructions.

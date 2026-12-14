@@ -1,6 +1,6 @@
 # pi-web-kit
 
-Look up a library version, find examples of an API in use, or check a claim against a web page. Pi can read a long page in chunks and search the cached text without fetching it again.
+Search the web, find code examples, and check library documentation in Pi. Pi can read a long page in sections. It can then search the saved text without another download.
 
 ## Install
 
@@ -13,9 +13,9 @@ Set the keys for the tools you want before starting Pi:
 - `EXA_API_KEY` enables `code_search` and the default web search and page fetch tools. You can choose another [provider](#providers) for search and fetch.
 - `CONTEXT7_API_KEY` enables `library_search` and `library_docs` for version-specific library documentation.
 
-To fetch a page without an API key, start `pi --web-provider-fetch markdown_new` and ask: “Read https://example.com and summarize it.”
+To fetch a page without an API key, run `pi --web-provider-fetch markdown_new`. Then ask: “Read https://example.com and summarize it.”
 
-[Examples](#usage) · [Providers](#providers) · [Configuration](#configuration) · [Tools](#tools) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Examples](#usage) · [Providers](#providers) · [Configuration](#configuration) · [Tools](#tools) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -423,7 +423,16 @@ Fetches page content with the active fetch provider. Results are cached in memor
 | `refresh` | boolean | Refetch even if cached. |
 | `maxAgeMs` | integer | Desired maximum local/provider-cached page age in milliseconds. `0` requests live content where supported. |
 
-Provider-specific parameters are exposed only for the configured provider. TinyFish supports `purpose`, `format`, links/images, selectors, per-URL timeout, and a seconds-based `ttl` alias. Exa supports the hours-based `maxAgeHours` alias. markdown.new supports `method` / `retainImages`. Firecrawl supports `format`, `waitFor`, `mobile`, structured `location`, and its existing `maxAge` alias. `refresh: true` also requests live content from Exa, TinyFish, and Firecrawl instead of only bypassing the local cache.
+Pi shows only the options for the configured provider.
+
+| Provider | Additional options |
+| --- | --- |
+| TinyFish | `purpose`, `format`, links, images, selectors, timeout per URL, and `ttl` in seconds |
+| Exa | `maxAgeHours` in hours |
+| markdown.new | `method` and `retainImages` |
+| Firecrawl | `format`, `waitFor`, `mobile`, structured `location`, and `maxAge` |
+
+Set `refresh: true` to bypass the local cache. For Exa, TinyFish, and Firecrawl, this also requests live content from the provider.
 
 Use **one** freshness unit, never `maxAgeMs` together with an alias. Check
 `servedBy`, `fetchedAt`, `freshness`, `fallbackReason` and status/cache

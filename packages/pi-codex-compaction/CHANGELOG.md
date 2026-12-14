@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.3.1] - 2026-12-14
 
 - Add a package banner and explain how server-side checkpoints work on supported requests.

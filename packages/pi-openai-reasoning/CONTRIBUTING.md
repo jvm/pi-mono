@@ -1,6 +1,8 @@
 # Contributing
 
-Use the repository's npm workspace environment.
+## Development setup
+
+Run these commands from the repository root:
 
 ```bash
 npm run -w packages/pi-openai-reasoning check
@@ -8,9 +10,14 @@ npm test -w packages/pi-openai-reasoning
 npm run -w packages/pi-openai-reasoning pack:dry-run
 ```
 
-Keep model eligibility conservative. Backend protocol changes need real Pi
-integration regressions and the documented opt-in smoke test. Normal tests must
-not contact providers. Do not commit credentials, sessions or machine paths.
-Update README, CHANGELOG and SECURITY when their documented behavior changes.
+## Pull request checklist
 
-This project follows the [Code of Conduct](./CODE_OF_CONDUCT.md).
+- Enable only models that you have verified.
+- For protocol changes, add a regression test that uses Pi. Run the optional live smoke test in the README.
+- Keep provider requests out of the regular test suite.
+- Do not commit credentials, sessions, or local paths.
+- Update the README, changelog, and security policy when the change affects them.
+
+## Code of conduct
+
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

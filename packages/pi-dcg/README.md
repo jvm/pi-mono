@@ -1,6 +1,6 @@
 # pi-dcg
 
-Check shell commands against your [Destructive Command Guard (dcg)](https://github.com/Dicklesworthstone/destructive_command_guard) policy before Pi runs them. This covers agent commands and your own `!` and `!!` commands.
+Check commands against your [Destructive Command Guard (dcg)](https://github.com/Dicklesworthstone/destructive_command_guard) policy before Pi runs them. The check applies to agent commands and to your `!` and `!!` commands.
 
 ## Install
 
@@ -10,9 +10,11 @@ Install the separate `dcg` executable first. See [Requirements](#requirements) f
 pi install npm:pi-dcg
 ```
 
-Run `/dcg` in Pi to check availability. **By default, commands can run if the check fails.** Start Pi with `PI_DCG_ON_ERROR=block` to block commands on bridge errors instead.
+**By default, commands can run if the check fails.** To block commands on bridge errors, set `PI_DCG_ON_ERROR=block` before you start Pi.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+Run `/dcg` in Pi to check that the guard is available.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -94,7 +96,12 @@ For `exec_command`, DCG canonicalizes `workdir`, checks `cmd` there, and seals a
 
 Hard denials stop the original call without prompting. The agent sees a policy block, the reason and any safer alternative, not a redemption code. A user denial tells the agent not to retry an equivalent command without new instructions. Cancellation tells it to stop. A guard failure in blocking mode asks it to report the problem instead of trying again.
 
-DCG confirmation dialogs run one at a time per extension instance, so parallel bash calls cannot replace each other's DCG prompt. Policy checks and allowed commands remain concurrent. Turn cancellation dismisses the active confirmation and blocks queued confirmations; runtime shutdown, including reload or session replacement, also cancels pending checks and confirmations. Cancellation blocks even with `PI_DCG_ON_ERROR=allow`, and a late dialog response cannot approve a cancelled call.
+Each extension instance shows one confirmation at a time. Parallel shell calls cannot replace a prompt. Policy checks and approved commands can still run in parallel.
+
+- If you cancel a turn, Pi closes the active prompt and blocks queued confirmations.
+- If you reload Pi, switch sessions, or shut down the runtime, Pi also cancels pending checks and confirmations.
+
+Cancellation blocks the call even with `PI_DCG_ON_ERROR=allow`. A late response cannot approve a cancelled call.
 
 ### Review a command
 
@@ -196,7 +203,7 @@ Use real pack or category IDs reported by `dcg packs`.
 - dcg's human stderr output is captured rather than copied into Pi logs or model context.
 - Denial text sent back to Pi is bounded to prevent context flooding.
 
-On startup, this package also sends the monorepo-standard best-effort install/update telemetry ping to `mocito.dev`, once per package version. It is disabled in CI and respects Pi offline and telemetry settings. It contains the package name/version and platform/runtime/architecture only—never commands, paths, dcg output, or policy.
+Install telemetry reports package and runtime details once per version, never commands, paths, dcg output, or policy. Set `PI_TELEMETRY=0` to opt out.
 
 ## Limitations
 

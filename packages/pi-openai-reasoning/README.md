@@ -1,10 +1,8 @@
 # pi-openai-reasoning
 
-**Pi 1.6 and later do not need this extension.** Use Pi's thinking selector or
-SDK `setThinkingLevel`; Pi's Codex provider handles effort updates. Leaving this
-package installed registers no request hook, changes no payload and writes no new
-effort entries. Existing `pi-openai-reasoning:v1` entries are left untouched.
-You do not need to migrate sessions or change providers.
+**Pi 1.6 and later do not need this extension.** Use the thinking selector in Pi or `setThinkingLevel` in the SDK. The Codex provider updates the reasoning effort.
+
+If you keep the extension installed, it does not register a request hook or change requests. It does not write new effort entries or change existing `pi-openai-reasoning:v1` entries. You do not need to migrate sessions or change providers.
 
 Pi's model catalog and `compat.supportsMidConvoEffort` determine native support.
 The old adapter's allowlist and wire format described below do not apply.
@@ -18,9 +16,9 @@ Install only for a stable Pi release before 1.6 with an existing
 pi install npm:pi-openai-reasoning
 ```
 
-Use Pi's thinking selector or SDK `setThinkingLevel` to change the reasoning effort. On supported legacy requests, the adapter sends the change without rewriting the cached request prefix. It does not support the public OpenAI API or fall back to an API key.
+Use the thinking selector in Pi or `setThinkingLevel` in the SDK to change reasoning effort. For supported legacy requests, the adapter sends the change without rewriting the cached request prefix. It does not support the public OpenAI API. It does not use an API key as a fallback.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Legacy support and limits
 

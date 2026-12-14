@@ -1,6 +1,21 @@
 # Security
 
-Report vulnerabilities privately through the repository's security advisories. Do not include real recordings or credentials.
+## Reporting a vulnerability
+
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples. Do not include real recordings.
+
+## Security model
 
 Pi extensions and other processes run with your permissions. Only run this package in a trusted workspace with trusted local media and up-to-date system FFmpeg binaries. The decoders are not sandboxed. The tool resolves paths under the working directory, rejects non-regular files and decodes a temporary private copy. Normal cleanup removes the snapshot; a crash can leave private files in the OS temporary directory.
 

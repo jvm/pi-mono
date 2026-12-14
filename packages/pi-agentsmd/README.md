@@ -1,6 +1,6 @@
 # pi-agentsmd
 
-Give coding agents the test commands, build steps, and conventions they need to work in your repository. `/init` asks Pi's active model to draft `AGENTS.md` from the files already in the project.
+Use `/init` to draft `AGENTS.md` for your repository. Pi asks the active model to read project files and identify build steps, test commands, and coding conventions.
 
 ## Install
 
@@ -8,9 +8,11 @@ Give coding agents the test commands, build steps, and conventions they need to 
 pi install npm:pi-agentsmd
 ```
 
-Open Pi at the repository root and run `/init`. Review the generated commands before committing the file. The model is instructed not to run them.
+1. Start Pi at the repository root.
+2. Run `/init`.
+3. Check each command in the draft before you commit `AGENTS.md`. The prompt tells the model not to run the commands.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Usage
 
@@ -39,7 +41,7 @@ Without `--force`, `/init` leaves an existing file alone. With `--force`, the mo
 
 ## How it works
 
-The `/init` command sends a structured prompt to the active AI model. The model uses its file tools to inspect the repository and generate an `AGENTS.md` file tailored to the project. The package itself does not write the file — it delegates entirely to the model.
+`/init` sends a structured prompt to the active model. The model uses its file tools to inspect the repository and write `AGENTS.md`. The extension does not write the file itself.
 
 ## Development
 

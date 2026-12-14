@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved the clarity and consistency of user and contributor documentation.
+
 ## [0.5.5] - 2026-12-14
 
 - Refresh the package description and explain how to invoke skills and manage automatic discovery.
@@ -144,7 +148,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Install/update telemetry ping to `mocito.dev`, gated by Pi telemetry/offline settings and deduplicated per package version.
+- Install/update telemetry, gated by Pi telemetry/offline settings and deduplicated per package version.
 
 ## [0.3.0] - 2026-05-09
 

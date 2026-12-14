@@ -2,20 +2,24 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest released version of `pi-goal`.
+Security fixes apply to the latest release of `pi-goal`.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for suspected security vulnerabilities.
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
 
-Report privately by contacting the repository maintainer through GitHub. Include:
+In the private report, include:
 
-- a description of the issue;
-- steps to reproduce;
-- affected versions or commits, if known;
-- any suggested mitigation.
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
 
-The maintainer will acknowledge reports as soon as practical and coordinate disclosure once a fix or mitigation is available.
+Remove credentials, personal data, and sensitive output from examples.
+
+The maintainer will acknowledge your report as soon as possible. When a fix or workaround is available, the maintainer will coordinate disclosure with you.
 
 ## Security model
 

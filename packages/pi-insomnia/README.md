@@ -1,6 +1,6 @@
 # pi-insomnia
 
-Keep your Mac or Linux machine from going to sleep while Pi works. When the agent finishes, the extension releases the sleep lock so your normal power settings apply again.
+Keep your Mac or Linux computer awake while Pi works. When the task ends, the extension releases the sleep lock. Your usual power settings then apply.
 
 ## Install
 
@@ -8,9 +8,11 @@ Keep your Mac or Linux machine from going to sleep while Pi works. When the agen
 pi install npm:pi-insomnia
 ```
 
-Start a task in Pi. A coffee cup appears in the footer while the lock is active. No command is needed. Linux requires `systemd-inhibit` and permission to acquire the lock.
+On Linux, you need `systemd-inhibit` and permission to acquire the sleep lock.
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+Start a task in Pi. A coffee cup in the footer shows that the lock is active. You do not need a separate command.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
@@ -63,7 +65,9 @@ systemd added `--no-ask-password` in version 257. When an older `systemd-inhibit
 
 The lock blocks idle handling and suspend/hibernate, not shutdown. `systemd-inhibit` holds it until `cat` exits. `cat` reads a pipe from Pi, so the lock ends when the extension terminates the helper on settle or shutdown, and also when Pi exits unexpectedly and the pipe closes.
 
-If `systemd-inhibit` is not installed, or logind refuses the lock (for example in a remote SSH session where polkit requires interactive authentication, or in a container without logind), the extension shows one warning in the TUI and stays inactive for the rest of the session. It never prompts for a password. Print, JSON, and RPC modes show no notice.
+If `systemd-inhibit` is missing or logind refuses the lock, the extension stays inactive for the rest of the session. This can occur in an SSH session that requires interactive polkit authentication or in a container without logind.
+
+The terminal interface shows one warning. Print, JSON, and RPC modes show no warning. The extension never asks for a password.
 
 ## Configuration
 
@@ -78,7 +82,7 @@ If `systemd-inhibit` is not installed, or logind refuses the lock (for example i
 
 - The extension inhibits idle system sleep, not display sleep. It does not use `caffeinate -d`.
 - The extension does not request elevated privileges.
-- On startup, Pi Insomnia sends a best-effort install/update telemetry ping once per package version unless Pi telemetry is disabled, offline mode is enabled, or Pi runs in CI.
+- Install telemetry runs at most once per version. Set `PI_TELEMETRY=0` to opt out.
 
 ## Development
 

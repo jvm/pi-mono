@@ -1,8 +1,21 @@
 # Security Policy
 
 Security fixes apply to the latest released version.
-Report suspected vulnerabilities privately through
-[GitHub Security Advisories](https://github.com/jvm/pi-mono/security/advisories/new).
+
+## Reporting a vulnerability
+
+Do not post a vulnerability report in a public issue or pull request.
+If you need a private contact, ask the maintainer on GitHub how to send a private report.
+Do not include details in that request.
+
+In the private report, include:
+
+- The package name and affected version or commit, if known.
+- The problem and its security impact.
+- Steps to reproduce the problem with test data.
+- A possible fix or workaround, if you know one.
+
+Remove credentials, personal data, and sensitive output from examples.
 
 ## Security model
 
@@ -34,7 +47,7 @@ request hooks remain the only runtime transformation path. Pi's standard
 summarizer and its persisted compaction boundary remain supported.
 
 Install telemetry sends only package/version/runtime metadata to
-`https://mocito.dev/api/report-install`, once per version, with a five-second
+the project's telemetry service once per version, with a five-second
 timeout. It respects CI, `PI_OFFLINE`, `PI_TELEMETRY` and the global
 `enableInstallTelemetry: false` setting. No tokens or conversation data are sent.
 Live smoke tests are explicit opt-in and use the existing subscription.

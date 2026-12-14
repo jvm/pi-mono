@@ -1,24 +1,22 @@
 # Contributing
 
-Thanks for your interest in contributing to `pi-fast`.
-
 ## Development setup
+
+Run these commands from the repository root:
 
 ```bash
 npm install
 npm run -w packages/pi-fast check
 ```
 
-This package is source-distributed: Pi loads the TypeScript extension files directly. There is no build step for runtime use.
+Pi loads the TypeScript files directly. You do not need a build step.
 
 ## Pull request checklist
-
-Before opening a pull request:
 
 - Run `npm run -w packages/pi-fast check`.
 - Run `npm test -w packages/pi-fast`.
 - Run `npm audit --omit=dev`.
-- Run `npm run -w packages/pi-fast pack:dry-run` and confirm the package contents are intentional.
+- Run `npm run -w packages/pi-fast pack:dry-run` and check the file list.
 - Update `README.md` if user-visible behavior changes.
 - Update `CHANGELOG.md` for notable changes.
 - Keep examples and paths generic; do not commit API keys, tokens, auth headers, local settings, or provider configuration containing secrets.
@@ -31,4 +29,4 @@ Before opening a pull request:
 
 ## Code of conduct
 
-This project follows the Contributor Covenant Code of Conduct.
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

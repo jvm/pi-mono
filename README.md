@@ -1,24 +1,32 @@
 # pi-mono
 
-I built these extensions for things I do every day in [Pi](https://pi.dev): keep a task moving across turns, check how another project solved a problem, or run tests while I work on something else.
+A collection of extensions for the [Pi](https://pi.dev) coding agent. Each extension is published separately, so you can use it on its own or combine it with others.
 
 ## Install
 
-Install only the extensions you need. For example, to give Pi a goal that lasts across turns:
+Use Node.js 22.19.0 or later. Extensions run with your permissions. Before you install an extension, review its source and security notes.
+
+Choose a package from the [index](#find-a-package). For example, to give Pi a goal that lasts across turns, install `@mocito/pi-goal`:
 
 ```bash
 pi install npm:@mocito/pi-goal
 ```
 
-In Pi, try `/goal Find the cause of the failing test, fix it, and rerun the test.` Use `/goal status` to check progress or `/goal pause` to stop automatic continuation.
+In Pi, try `/goal Find the cause of the failing test, fix it, and rerun the test.`
 
-To try an extension for one session, use `pi -e npm:@mocito/pi-goal`. To install it only for a trusted project, use `pi install -l npm:@mocito/pi-goal`. Substitute the exact package name from the index below.
+- To check progress, run `/goal status`.
+- To stop automatic continuation, run `/goal pause`.
 
-Each package below links to its own setup, examples, and limits. Use Node.js 22.19.0 or later. Extensions run with your permissions. Review the source and the package's security notes before installing.
+For a different installation scope, use one of these commands instead:
 
-On startup, each extension tries to report an install or update to `mocito.dev` once per version. To opt out, set `PI_TELEMETRY=0` before starting Pi or set `enableInstallTelemetry` to `false` in Pi's global settings. This does not disable provider requests.
+| Scope | Command |
+| --- | --- |
+| One session, without installation | `pi -e npm:@mocito/pi-goal` |
+| Current trusted project only | `pi install -l npm:@mocito/pi-goal` |
 
 ## Find a package
+
+Use the exact package name in the install command. Select a package below for setup instructions, examples, and limits.
 
 ### Guide the agent
 
@@ -75,7 +83,9 @@ npm run validate
 npm run test:host
 ```
 
-`npm run validate` checks the package structure, runs type checks and tests, audits production dependencies, and previews the npm packages. To work on one extension, use the workspace path, even for scoped packages:
+`npm run validate` checks package structure and types. It also runs tests, checks production dependencies for vulnerabilities, and previews the npm packages.
+
+To work on one extension, use its workspace path. This also applies to scoped packages:
 
 ```bash
 npm run -w packages/pi-goal check
@@ -86,13 +96,13 @@ pi -e ./packages/pi-goal
 
 See [Contributing](./CONTRIBUTING.md) and each package's development notes for additional checks.
 
-`test:host` verifies the pinned Pi host in a disposable installation.
-Run it after root validation, not concurrently: image OAuth fixtures share a
-loopback callback port.
+Wait for `npm run validate` to finish before you run `npm run test:host`.
+Both test suites use the same local port for image OAuth callbacks.
+The host test uses a temporary installation of the pinned Pi version.
 
 ## Security
 
-Security policy and vulnerability reporting instructions are in [SECURITY.md](./SECURITY.md). GitHub security automation includes TruffleHog, Semgrep, CodeQL, zizmor, OpenSSF Scorecard, pinned action SHAs, Dependabot, and production dependency auditing.
+Report suspected vulnerabilities privately. See [SECURITY.md](./SECURITY.md) for reporting instructions and automated checks.
 
 Never commit API keys, tokens, auth headers, local Pi settings, provider configuration containing secrets, or machine-specific paths.
 
@@ -100,17 +110,23 @@ Never commit API keys, tokens, auth headers, local Pi settings, provider configu
 
 Maintainers publish each workspace independently. The root npm package is private. Before release, check the package's version, changelog, and `pack:dry-run` output. GitHub release tags use `<package>@<version>`, including the npm scope when present.
 
-The publish workflow dynamically resolves `packages/<package-slug>/package.json`, validates that the tag version matches the selected package's `package.json` version, then runs `npm publish --workspace packages/<package-slug> --provenance --access public`.
+The publish workflow reads `packages/<package-slug>/package.json`. It checks that the tag version matches the package version. It then runs `npm publish --workspace packages/<package-slug> --provenance --access public`.
 
-For a new npm package, an authenticated maintainer must publish the first version before configuring its GitHub trusted publisher. That bootstrap publication has no CI provenance. The workflow checks npm before publishing: it skips an existing version only when its SHA-512 tarball integrity matches the local package exactly. A different artifact or registry error fails the release instead of being treated as a successful publication.
+For a new npm package, sign in to npm as a maintainer. Publish the first version before you configure GitHub trusted publishing. This first release has no CI provenance.
 
-When working in Pi, the project-local `/release-package` command discovers publishable workspaces from `packages/*/package.json`, performs the validation, prints the exact commands it will run, asks for confirmation, then tags, pushes, and creates the GitHub release without invoking the agent:
+The workflow checks npm before each release. It skips an existing version only if the local and published tarballs have the same SHA-512 hash. A different hash or a registry error stops the release.
+
+To release a package from Pi, use the project command:
 
 ```text
 /release-package <package> <version>
 ```
 
-The confirmation lists validation and release steps separately. During validation, press **Esc** to stop after the current check. Pi will not stage, commit, tag or push. It restores prepared version files only if they have not changed since preparation. Once validation succeeds, release steps start automatically and cancellation is locked.
+The command finds publishable workspaces in `packages/*/package.json`. It does not call the agent.
+
+1. Review the validation and release commands before you confirm.
+2. During validation, press **Esc** if you need to stop after the current check. Pi will not stage, commit, tag, or push. It restores only the version files that have not changed since preparation.
+3. If validation succeeds, Pi starts the release automatically. It creates the tag, pushes it, and creates the GitHub release. You cannot cancel this step.
 
 ## License
 

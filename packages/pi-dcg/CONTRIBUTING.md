@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for your interest in contributing to `pi-dcg`.
-
 ## Development setup
+
+Run these commands from the repository root:
 
 ```bash
 npm install
@@ -10,7 +10,7 @@ npm run -w packages/pi-dcg check
 npm run -w packages/pi-dcg test
 ```
 
-This package is source-distributed: Pi loads its TypeScript extension files directly. There is no runtime build step.
+Pi loads the TypeScript files directly. You do not need a build step.
 
 ## Local testing
 
@@ -70,4 +70,4 @@ An upstream fix must preserve input identity from the start of dispatch. Do not 
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

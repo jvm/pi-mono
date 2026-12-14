@@ -1,8 +1,9 @@
 # Code of Conduct
 
-Treat all contributors with respect. Harassment, discrimination, threats and
-publication of private information are not permitted in this project.
+Treat all contributors with respect. Do not harass, discriminate against, or threaten others. Do not publish private information.
 
-Report violations privately to jose@mocito.dev. The maintainer will review
-reports, protect reporter privacy and take proportionate action, including
-removal of content or exclusion from the project.
+## Report a violation
+
+Report violations privately to the maintainer. If you need contact instructions, ask on GitHub without naming anyone or describing the incident.
+
+The maintainer will review the report and protect your privacy. Action depends on the severity of the violation. The maintainer can remove content or exclude a person from the project.

@@ -2,27 +2,33 @@
 
 ## Development
 
-Use the Node.js range in the root `package.json`. All workspaces test against the same Pi release, pinned in their `devDependencies` and the root lockfile. That pin identifies the test environment, not a minimum runtime version or a guarantee for other hosts.
+Use a Node.js version that matches the range in the root `package.json`. All workspaces test against the same Pi release. See `devDependencies` and the root lockfile for the exact version. This version identifies the test environment. It does not set a minimum Pi version or guarantee compatibility with other hosts.
 
-In user documentation, describe the capability people need. Include a version when it changes setup or compatibility, identifies a known limitation, or makes a measurement reproducible. Keep release history in the changelog.
-
-Run the root validation loop before opening a pull request unless the change is documentation-only:
+Run these commands from the repository root before you open a pull request. For documentation changes only, run `git diff --check` instead.
 
 ```bash
-npm install
+npm ci
 npm run validate
 ```
 
-Package-specific smoke tests and release checks are documented in each package's README and `AGENTS.md`.
+See the package README and `AGENTS.md` for smoke tests and release checks.
+
+## Documentation
+
+- Start with the result the user needs. Give one action per step.
+- Keep command names, configuration keys, and examples exact.
+- Put development and release instructions after the user guide.
+- Include a version only when it affects setup, compatibility, a known limit, or a measurement.
+- Record release history in the package changelog.
 
 ## Pull requests
 
-Keep pull requests focused and include:
+Keep each pull request focused on one change. Follow the code of conduct in the package directory.
 
-- a concise summary of the change;
-- validation commands run;
-- package-specific smoke-test notes when behavior changes;
-- security/privacy notes for config, provider, network, auth, logging, or packaging changes.
+- Summarize the change.
+- List the checks you ran and their results.
+- If behavior changes, include the package smoke test results.
+- Explain security and privacy effects for changes to configuration, providers, network access, authentication, logs, or packaging.
 
 ## Security checklist
 

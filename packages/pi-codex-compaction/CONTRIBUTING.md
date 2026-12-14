@@ -1,10 +1,8 @@
 # Contributing
 
-Thanks for your interest in contributing to `pi-codex-compaction`.
-
 ## Development setup
 
-Run from the monorepo root:
+Run these commands from the repository root:
 
 ```bash
 npm install
@@ -62,4 +60,4 @@ passing protocol tests as proof of long-session latency or cost savings.
 
 ## Code of conduct
 
-This project follows the Contributor Covenant Code of Conduct.
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

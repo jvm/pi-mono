@@ -1,6 +1,6 @@
 # pi-openai-media
 
-Find the moment a menu disappears in a screen recording or two speakers start talking over each other. Pi can inspect the file locally. Audio and video analysis sends media to OpenAI and requires your approval for each call.
+Inspect a recording locally in Pi. To find when a menu disappears or two speakers talk at once, request video or audio analysis. Each analysis sends media to OpenAI and requires your approval.
 
 ## Install
 
@@ -8,9 +8,13 @@ Find the moment a menu disappears in a screen recording or two speakers start ta
 pi install npm:pi-openai-media
 ```
 
-With FFmpeg and ffprobe installed, put a trusted recording in your trusted working directory. Ask Pi: “Use `inspect_media` to check the duration of demo.mp4.” This step does not upload the recording or require an API key.
+1. Install FFmpeg and ffprobe. See [Requirements](#requirements).
+2. Put a recording you trust in a trusted working directory.
+3. Ask Pi: “Use `inspect_media` to check the duration of demo.mp4.”
 
-[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+This check does not upload the recording or require an API key.
+
+[Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Requirements
 
@@ -29,7 +33,15 @@ Only use trusted recordings inside a trusted working directory. Analysis require
 
 ## Limits
 
-MP4, WebM, M4A, WAV, MP3 and Ogg. Source files up to 64 MiB; audio-only recordings up to 20 minutes. Inline WAV is limited to 50 MiB **including base64**, about 13½ minutes. Shorten longer audio or explicitly request hosted audio. Local sampling counts up to 64 MiB of decoded audio across the request history, including previous reads. Duration estimates use actual decoded sample counts rather than trusting container metadata.
+| Input | Limit |
+| --- | --- |
+| File formats | MP4, WebM, M4A, WAV, MP3, Ogg |
+| Source file | 64 MiB |
+| Audio-only recording | 20 minutes |
+| Inline WAV | 50 MiB **including base64**, about 13½ minutes |
+| Local sampling | 64 MiB of decoded audio across the request history, including previous reads |
+
+If the audio exceeds the inline limit, shorten it or explicitly request hosted audio. Pi estimates duration from decoded samples, not file metadata.
 
 Video is limited to 10 minutes, 4096 × 2160 pixels in total and 240 fps. Requires readable duration and frame rate. Client reads support up to 30 fps, with output dimensions up to 1280 pixels. Extraction seeks by timestamp; verify findings against the recording. Each call has a three-minute deadline including approval. Hosted video reads are managed by OpenAI, not subject to the local sampling budget.
 
