@@ -1,7 +1,7 @@
 {
   "name": "pi-codex-image-gen",
-  "version": "0.3.3",
-  "description": "Image generation and editing for Pi using your ChatGPT Codex login.",
+  "version": "0.3.4",
+  "description": "Generate and edit images in Pi with a ChatGPT subscription, using prompts or up to five reference images.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Jose Mocito",
@@ -20,7 +20,8 @@
     "pi",
     "codex",
     "image-generation",
-    "gpt-image-2"
+    "image-editing",
+    "chatgpt"
   ],
   "exports": {
     ".": "./src/index.ts"
@@ -30,6 +31,7 @@
     "extensions",
     "src",
     "skills",
+    "banner.png",
     "README.md",
     "NOTICE",
     "LICENSE",

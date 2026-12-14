@@ -1,12 +1,24 @@
 # pi-dcg
 
-Stop destructive shell commands before they damage your system.
+Check shell commands against your [Destructive Command Guard (dcg)](https://github.com/Dicklesworthstone/destructive_command_guard) policy before Pi runs them. This covers agent commands and your own `!` and `!!` commands.
 
-`pi-dcg` brings [Destructive Command Guard (dcg)](https://github.com/Dicklesworthstone/destructive_command_guard) policy checks into Pi, screening both agent-generated shell calls and your own `!` commands before execution.
+## Install
+
+Install the separate `dcg` executable first. See [Requirements](#requirements) for installation and license details.
+
+```bash
+pi install npm:pi-dcg
+```
+
+Run `/dcg` in Pi to check availability. **By default, commands can run if the check fails.** Start Pi with `PI_DCG_ON_ERROR=block` to block commands on bridge errors instead.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
-- **Pre-execution protection** — block dangerous commands before Pi runs them.
+![pi-dcg](./banner.png)
+
+- **Policy enforcement** — block commands that dcg denies.
 - **Guard agent and user commands** — cover `bash` and `exec_command` startup calls plus `!command` and `!!command` invocations.
 - **Recover from a block** — use `/dcg blocked` to see a safer alternative, grant one future check or change one rule to ask every time.
 - **Redirect the agent** — deny a request and tell the agent what to do instead.
@@ -42,7 +54,7 @@ terminal font.
 ## Requirements
 
 - Node.js 22.19.0 or newer
-- Pi 1.10.0, supplied by the host and used for development and contract tests
+- Pi with the `tool_call` and `user_bash` hooks
 - A separately installed `dcg` executable; dcg 0.6.8 or newer is recommended
 
 Install dcg using its [upstream installation instructions](https://github.com/Dicklesworthstone/destructive_command_guard#installation), review its release-verification guidance, and confirm that the binary is visible in the same environment as Pi:
@@ -53,37 +65,21 @@ dcg --version
 
 > **Separate license:** dcg is external software with its own nonstandard license, including an OpenAI/Anthropic rider. It is not included in this package. Review the [dcg license](https://github.com/Dicklesworthstone/destructive_command_guard/blob/main/LICENSE) before installing or using it.
 
-## Install
-
-```bash
-pi install npm:pi-dcg
-```
-
-For project-local installation:
-
-```bash
-pi install -l npm:pi-dcg
-```
-
-For a one-off checkout test:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-dcg
-```
-
 ## What it guards
 
 By default, the extension checks both Pi shell events available to extensions:
 
 - agent calls to Pi's `bash` tool, including the managed modes from `pi-processes` and nested calls through codemode (`on` and `only`) or `ctx.executeTool()`;
-- third-party `exec_command` startup calls, checked in their resolved `workdir` (`pi-processes` now uses `bash`);
+- third-party `exec_command` startup calls, checked in their resolved `workdir` (`pi-processes` uses `bash`);
 - user `!command` and `!!command` invocations.
 
 Pi's separate RPC control-channel `{"type":"bash"}` command does not emit either event in current Pi releases and cannot be intercepted by `pi-dcg`; see [Limitations](#limitations).
 
 For every non-empty command, the extension starts dcg directly without a shell, sends a Claude-compatible `PreToolUse` payload on stdin, and waits for dcg's decision before Pi executes the command.
 
-Pi allows `tool_call` handlers to rewrite tool arguments in sequence. `pi-dcg` checks **in-place** mutations made by earlier handlers, then seals the approved `command`, freezes all startup arguments, and seals their input reference. Changes during asynchronous checks or later changes to mode, cwd, or command block execution. Managed bash working directories are canonicalized before policy checks and execution, but only when the registered executor advertises the local `pi-processes.bash-workdir.v1` capability and the call uses an explicit managed mode. Ordinary bash ignores extra `workdir` arguments, so those arguments never select its policy directory. Pi 1.10.0 has a separate argument-identity limitation when an earlier handler replaces the entire input object; see [Limitations](#limitations).
+Pi allows `tool_call` handlers to rewrite tool arguments in sequence. `pi-dcg` checks **in-place** mutations made by earlier handlers, then seals the approved `command`, freezes all startup arguments, and seals their input reference. Changes during asynchronous checks or later changes to mode, cwd, or command block execution. If an earlier handler replaces the entire input object, the checked arguments can differ from those executed. See [Limitations](#limitations).
+
+Managed bash working directories are canonicalized before policy checks and execution, but only when the registered executor advertises the local `pi-processes.bash-workdir.v1` capability and the call uses an explicit managed mode. Ordinary bash ignores extra `workdir` arguments, so those arguments never select its policy directory.
 
 DCG does not replace the bash executor, activate excluded tools, or bypass another extension's approval hooks.
 
@@ -131,7 +127,7 @@ Run `/dcg` to probe the binary and show the active bridge configuration.
 
 Both require an idle, trusted session. Page through the confirmation with **Space**. **G** or **S** works only on the last page. Enter never commits a change. **Nothing reruns automatically.** Ask for a retry when ready; the new call still goes through dcg.
 
-The review list holds up to ten distinct command/directory pairs in memory until reload or session shutdown. Pairs over 65,536 characters aren't retained. The recovery operations use dcg's structured CLI output, tested with 0.18.1. An expired or unverifiable ticket, an explicit blocklist override, or an incompatible CLI can prevent a grant. Use `dcg allow-once list` to inspect dcg's records. RPC retains its separate manual authorization notification; the new actions are terminal-only.
+The review list holds up to ten distinct command/directory pairs in memory until reload or session shutdown. Pairs over 65,536 characters aren't retained. Recovery requires dcg's structured CLI output. An expired or unverifiable ticket, an explicit blocklist override, or an incompatible CLI can prevent a grant. Use `dcg allow-once list` to inspect dcg's records. Recovery actions are terminal-only. RPC sends a separate manual authorization notification.
 
 **Policy files:** the extension updates just the matching `[policy.rules]` entry in the user `dcg/config.toml` under `$XDG_CONFIG_HOME` or `~/.config`. For a plain file managed by chezmoi it edits the matching source and applies that file. It refuses explicit `DCG_CONFIG` overrides, templates, symlinks, drift, or changes it cannot verify. To undo, restore the previous entry or remove the added key in the same file, then apply it if managed.
 
@@ -216,14 +212,10 @@ This extension intercepts Pi events, not operating-system process execution. It 
 
 `user_bash` handlers are first-result-wins in Pi. An earlier extension that fully handles `!` commands can prevent later handlers, including `pi-dcg`, from seeing them.
 
-Host composition characterization (Pi 1.10.0):
+When combining extensions:
 
 - If an earlier `tool_call` handler assigns a new object to `event.input`, Pi can execute the original arguments while DCG checks the replacement. Integrations must mutate argument fields in place, not replace the input object. DCG cannot repair this host contract after the replacement has occurred.
-- The confirmation queue covers this DCG instance, not other extensions' dialogs. Pi 1.10.0 has a host-owned dialog stack: closing the top prompt restores the preceding prompt. Mixed DCG startup/process-input tests exercise this restoration and separate denials. No local scheduler or executor patch is installed.
-
-The earlier-input-object replacement defect remains reproduced on Pi 1.10.0.
-This is a known host limitation, not a passing safety guarantee. D4's approved
-outcome is to document/track it at the host ownership layer, not weaken the guard.
+- The confirmation queue covers this DCG instance, not other extensions' dialogs. Pi manages the dialog stack. A startup confirmation and a process-input confirmation are separate decisions.
 
 Use a container, VM, sandbox, restricted credentials, backups, and review controls when a hard security boundary is required.
 

@@ -1,22 +1,25 @@
-<p>
-  <img src="./banner.png" alt="pi-skillful" width="1100">
-</p>
-
 # pi-skillful
 
-Make [Pi](https://pi.dev) skills easier to invoke, curate, and control without editing their source files.
+Use several skills in one Pi prompt. Choose which skills the model can discover automatically without editing their source files.
 
-`pi-skillful` provides four focused upgrades:
+## Install
+
+```bash
+pi install npm:pi-skillful
+```
+
+Run `/skillful` in Pi to manage visibility. To invoke a skill explicitly, type `/skill:name` anywhere in your prompt, replacing `name` with an installed skill's name.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+
+## Features
+
+![pi-skillful](./banner.png)
 
 - **Progressive skill loading**: discover `.agents/skills/` from every ancestor directory (like `AGENTS.md`), not just within the git repo boundary.
 - **Inline skill invocation**: invoke one or more skills anywhere in a prompt with `/skill:name`.
 - **Skill prompt visibility**: choose which skills are hidden from the model's automatic skill-discovery prompt while keeping them explicitly invokable.
 - **Session skill toggles**: assign up to nine skills to number slots and toggle model visibility while writing a prompt.
-
-> [!WARNING]
-> Pi packages can execute arbitrary code through extensions. Review package source before installing any third-party Pi package.
-
-## Features
 
 ### Progressive skill loading
 
@@ -107,39 +110,13 @@ On app startup, non-hidden skills are active and hidden skills are inactive. Wit
 Toggle-border colors follow the current theme without another toggle or reload.
 At very narrow widths, the complete border is clipped to the available columns.
 
-Visibility and toggles target Pi 1.10.0's structured `systemPromptOptions.skills` API, not text replacement of the full system prompt. Pi records skill-list changes in the session transcript, alongside independent updates from other extensions such as Scout.
+Visibility controls and toggles use Pi's structured `systemPromptOptions.skills` API instead of rewriting the full system prompt. Pi records skill-list changes in the session transcript alongside updates from other extensions such as Scout.
 
 An active slot can lift a restriction from `skillful.hiddenSkills`, but does not clear `disable-model-invocation` frontmatter or a restriction applied by an earlier prompt handler. Later handlers see the updated list and can apply their own policy. Package-bundled skills remain outside Skillful's visibility controls and toggle slots.
 
 A deliberate full-prompt override from another extension (`systemPrompt` or `forceSystemPrompt`) takes precedence. Skillful updates the structured skill list but does not rewrite that override; its author controls any skill descriptions embedded in the replacement text. Explicit skill invocation remains available.
 
 Structured changes let Pi update individual prompt sections. Providers that cannot accept mid-conversation system changes may still need a full prompt checkpoint; cache savings are not guaranteed.
-
-## Installation
-
-Install from npm:
-
-```bash
-pi install npm:pi-skillful
-```
-
-Install project-locally with Pi's `-l` flag:
-
-```bash
-pi install -l npm:pi-skillful
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-skillful
-```
-
-For a one-off test run without installing:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-skillful
-```
 
 ## Usage
 
@@ -159,18 +136,13 @@ Please analyze this using /skill:code-security, then summarize the risk.
 
 This package is source-distributed. Pi loads the TypeScript extensions directly via its extension loader.
 
-Requirements:
-
-- Node.js >= 22.19.0
-- npm for local development commands
-
-Common commands:
+From the monorepo root:
 
 ```bash
-npm install
-npm run check
-npm test
-npm run pack:dry-run
+npm ci
+npm run -w packages/pi-skillful check
+npm test -w packages/pi-skillful
+npm run -w packages/pi-skillful pack:dry-run
 ```
 
 ## Contributing

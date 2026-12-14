@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
+- Add a package banner and document clone reuse and Git's shallow-clone behavior for local paths.
+
 ## [0.4.1] - 2026-12-12
 
 - Prefer exact IDs and reject ambiguous names during removal. Check clone directories for links on Windows too.

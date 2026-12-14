@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+- Add a package banner and clarify how `/init` uses project files to draft `AGENTS.md`.
+
 ## [0.2.1] - 2026-10-30
 
 ### Changed

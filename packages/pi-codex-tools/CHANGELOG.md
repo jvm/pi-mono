@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-14
+
+- Add a package banner and clarify how `apply_patch` activation and approvals differ from native editing tools.
+
 ## [0.4.3] - 2026-12-12
 
 - Preserve original context text on lenient matches, align Windows mutation locks with Pi and respect UTF-8 bytes and operation changes in previews.

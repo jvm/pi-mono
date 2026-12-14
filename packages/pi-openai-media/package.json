@@ -1,7 +1,7 @@
 {
   "name": "pi-openai-media",
-  "version": "0.1.0",
-  "description": "Inspect local recordings and analyze audio and video with OpenAI Responses.",
+  "version": "0.1.1",
+  "description": "Inspect recordings locally in Pi and approve individual audio or video reviews through the paid OpenAI API.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -19,6 +19,7 @@
     "pi-extension",
     "pi",
     "audio",
+    "ffmpeg",
     "video",
     "openai"
   ],
@@ -34,6 +35,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

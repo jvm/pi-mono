@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-14
+
+- Add a package banner and clarify how Pi prevents idle sleep on macOS and Linux.
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

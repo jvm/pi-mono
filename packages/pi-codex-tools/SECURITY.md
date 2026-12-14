@@ -26,8 +26,13 @@ registered by a later-loaded extension during or after session startup. Nested
 calls use Pi's normal tool validation and `tool_call`/`tool_result` hooks.
 
 Hiding a declaration is presentation, not an execution or permission boundary:
-active tools remain executable. Tools excluded from the active selection are
-not introduced into codemode by this package. Older Pi runtimes without exposure
+active tools remain executable. This package does not introduce excluded native
+`edit` or `write` tools into codemode. On supported models it activates
+`apply_patch` independently at session startup and on model changes. Approval
+wrappers for `edit` and `write` do not cover `apply_patch`. If you require
+approval for file changes, enforce it for `apply_patch` too.
+
+Older Pi runtimes without exposure
 metadata retain the legacy tool-selection policy without nested-editing
 overrides. Tool selections are not an OS-level sandbox; `apply_patch` itself can
 modify files when enabled.

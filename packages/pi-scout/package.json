@@ -1,7 +1,7 @@
 {
   "name": "pi-scout",
-  "version": "0.4.1",
-  "description": "Register local reference codebases for Pi agent exploration.",
+  "version": "0.4.2",
+  "description": "Clone Git repositories as local references that Pi can search and reuse across sessions.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -34,6 +34,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

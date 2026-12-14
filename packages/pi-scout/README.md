@@ -1,17 +1,23 @@
 # pi-scout
 
-Give [Pi](https://pi.dev) proven codebases to learn from before it changes yours.
+Compare how another project solves a problem without adding its source to your working tree. Pi Scout keeps a local Git clone that Pi can inspect again in later sessions.
 
-`pi-scout` clones and registers reference repositories, then exposes their local paths to the agent for fast, tool-native exploration across sessions.
+## Install
 
-> [!WARNING]
-> Pi packages can execute arbitrary code through extensions. Review package source before installing any third-party Pi package.
+```bash
+pi install npm:pi-scout
+```
+
+Run `/scout jvm/pi-mono` in Pi, then ask: “How do the extensions in pi-mono register slash commands?” Use `/scout` to see your references.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
-- **Reference-driven coding** — let Pi inspect real implementations, conventions, and patterns instead of guessing.
+![pi-scout](./banner.png)
+
 - **One-step registration** — add Git URLs, local paths, or GitHub `owner/repo` shorthand from `/scout` or natural-language requests.
-- **Fast local exploration** — shallow-clone references into a reusable private cache compatible with Pi's normal file tools.
+- **Local exploration** — inspect cached repositories with Pi's normal file tools.
 - **Cross-session memory** — keep registered references available while their cached clones exist.
 - **No duplicate clones** — adding an already registered source and branch reuses its clone; `refresh` fast-forwards it to upstream.
 - **Clean context** — tell the agent only which references exist and where to inspect them; stale clones are pruned automatically.
@@ -41,36 +47,11 @@ the reference count and listing recipe instead of injecting every path.
 When `scout_list` is inactive/excluded, full context is preserved as a fallback.
 This flag does not authorize registration/removal or override tool exclusions.
 
-Registered repositories are cloned in a private, per-user directory under the OS temp directory (`<temp>/pi-scout-<uid>` on Unix-like systems). Root and clone permissions are restricted to the current user on Unix. Set `PI_SCOUT_TMPDIR` to override the parent temp directory. Pi Scout uses shallow clones with depth `1` by default because it is for code exploration, not history exploration. Pi Scout keeps records in Pi's agent directory and reuses them across sessions while the cloned directories still exist.
+Registered repositories are cloned in a private, per-user directory under the OS temp directory (`<temp>/pi-scout-<uid>` on Unix-like systems). Root and clone permissions are restricted to the current user on Unix. Set `PI_SCOUT_TMPDIR` to override the parent temp directory. Pi Scout keeps records in Pi's agent directory and reuses them across sessions while the cloned directories still exist.
 
-## Installation
+Pi Scout requests a shallow clone with `--depth 1`. Git ignores this option for plain local paths and can copy the full history. For a shallow local clone, use a `file://` URL when you first register the repository. Switching to the equivalent URL later reuses the existing clone.
 
-Install from npm:
-
-```bash
-pi install npm:pi-scout
-```
-
-Install project-locally with Pi's `-l` flag:
-
-```bash
-pi install -l npm:pi-scout
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-scout
-```
-
-For a one-off test run without installing:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-scout --print "list your tools"
-```
-
-This is an npm-compatible TypeScript Pi package. There is no runtime build step.
-Use Pi 1.10.0 and Node.js >=22.19.0 for the supported structured tool contracts.
+Use Node.js 22.19.0 or later and a Pi host with structured tool results.
 
 ## Configuration
 
@@ -80,7 +61,7 @@ Use Pi 1.10.0 and Node.js >=22.19.0 for the supported structured tool contracts.
 | `PI_OFFLINE=1` | Disables install/update telemetry. |
 | `PI_TELEMETRY=0` | Disables install/update telemetry. |
 
-## Quick usage
+## Usage
 
 Open the Pi Scout menu:
 
@@ -105,7 +86,7 @@ After a repository is registered, the agent sees its local path in the system pr
 
 ### Prompt updates
 
-Pi Scout targets Pi 1.10.0's structured prompt API. It owns the `scout_repos` section and updates that section without replacing the full system prompt or other extensions' sections. When the last reference is removed or its directory disappears, the section is removed on the next prompt.
+Pi Scout uses Pi's structured prompt API to update only the `scout_repos` section. When the last reference is removed or its directory disappears, the section is removed on the next prompt.
 
 The section contains only repository names, local paths, and read-only usage guidance. Origin URLs, credentials, branch names, and other record metadata are not included.
 
@@ -211,9 +192,11 @@ transition can activate it again. Use a CLI exclusion for a lasting prohibition.
 
 ## Development
 
+From the monorepo root:
+
 ```bash
-npm install
-npm run check
-npm test
-npm run pack:dry-run
+npm ci
+npm run -w packages/pi-scout check
+npm test -w packages/pi-scout
+npm run -w packages/pi-scout pack:dry-run
 ```

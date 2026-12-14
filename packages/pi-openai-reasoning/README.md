@@ -1,7 +1,7 @@
 # pi-openai-reasoning
 
 **Pi 1.6 and later do not need this extension.** Use Pi's thinking selector or
-SDK `setThinkingLevel`; Pi's Codex provider now owns effort updates. Leaving this
+SDK `setThinkingLevel`; Pi's Codex provider handles effort updates. Leaving this
 package installed registers no request hook, changes no payload and writes no new
 effort entries. Existing `pi-openai-reasoning:v1` entries are left untouched.
 You do not need to migrate sessions or change providers.
@@ -9,26 +9,22 @@ You do not need to migrate sessions or change providers.
 Pi's model catalog and `compat.supportsMidConvoEffort` determine native support.
 The old adapter's allowlist and wire format described below do not apply.
 
-## Legacy adapter (stable Pi before 1.6)
+## Install
 
-If you still use Pi 1.5.2 with an existing `openai-codex` OAuth login, the
-package retains its previous behavior. Development and host tests target 1.10.0.
+Install only for a stable Pi release before 1.6 with an existing
+`openai-codex` OAuth login. Check [legacy support](#legacy-support-and-limits) first.
 
 ```bash
 pi install npm:pi-openai-reasoning
 ```
 
-For local development:
+Use Pi's thinking selector or SDK `setThinkingLevel` to change the reasoning effort. On supported legacy requests, the adapter sends the change without rewriting the cached request prefix. It does not support the public OpenAI API or fall back to an API key.
 
-```bash
-pi -e /path/to/pi-mono/packages/pi-openai-reasoning
-```
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
-Installing the package enables this behavior for supported requests. It does not
-change your selected effort. Use Pi's thinking selector or SDK `setThinkingLevel`.
-There is no public OpenAI API support in this first version and no API-key fallback.
+## Legacy support and limits
 
-### Legacy support and limits
+![pi-openai-reasoning](./banner.png)
 
 | Provider / API | Authentication and model | Behavior / fallback |
 | --- | --- | --- |
@@ -84,7 +80,7 @@ left unchanged, so an update that Pi or another extension already added is never
 duplicated. This package does not add async tools or mid-turn steering.
 
 Virtual-model selections are ineligible even when they dispatch to legacy
-Astra. On Pi 1.5.2, request hooks still see the virtual selection; this extension
+Astra. Request hooks see the virtual selection; this extension
 does not infer physical protocol support from a display name, payload, or prior
 response. Pi uses the router's ordinary physical thinking level without this
 extension's cache-preserving updates.
@@ -100,7 +96,7 @@ efforts, item positions and SHA-256 history fingerprints, not duplicate prompts.
 After successful compaction, a new request baseline and an explicit effort update
 after the checkpoint restore the selected effort. Failed compaction cannot change
 the saved pin.
-Pi 1.4's leading inline tool declarations stay in their original positions and
+Leading inline tool declarations stay in their original positions and
 remain fingerprinted; the checkpoint after them is the effort-reset boundary.
 
 `pi-codex-compaction` handles automatic in-stream compaction separately on

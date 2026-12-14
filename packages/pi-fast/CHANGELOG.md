@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-14
+
+- Add a package banner and clarify Fast mode eligibility, billing, and subscription usage.
+
 ## [0.4.4] - 2026-12-12
 
 - Support GPT-6.3 Astra and skip requests already marked for persistent reasoning.

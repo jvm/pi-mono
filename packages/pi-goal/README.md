@@ -1,16 +1,6 @@
 # @mocito/pi-goal
 
-Give Pi a durable objective and let it keep working until the job is verified done.
-
-`pi-goal` adds branch-aware, long-running goals modeled after Codex `/goal`, with automatic continuation, token budgets, progress visibility, and explicit completion checks.
-
-## Features
-
-- **Work beyond one turn** — Pi continues an active goal after successful runs, without restarting cancelled or failed work.
-- **Persistent branch-aware state** — goals survive reloads and follow session trees, forks, and clones without leaking across divergent branches.
-- **Budget control** — cap token use, monitor remaining budget, and pause or resume work at any time.
-- **Visible progress** — track status, active time, token usage, and budget from Pi's UI.
-- **Verified endings** — model tools require explicit completion evidence and stop repeated retries when work is blocked or provider limits intervene.
+Give Pi a task that takes more than one turn. `/goal` keeps the objective on the current session branch, tracks progress, and asks the model for evidence before it marks the work complete.
 
 ## Install
 
@@ -18,17 +8,23 @@ Give Pi a durable objective and let it keep working until the job is verified do
 pi install npm:@mocito/pi-goal
 ```
 
-Targets Pi 1.10.0 for complete usage accounting and the settlement
-and cache-warming hooks. Development and session-contract tests use Pi 1.10.0.
-There is no legacy fallback for nested terminal updates.
+A token budget stops automatic continuation once recorded usage reaches the budget. It is not a spending cap: a request already in progress can exceed it.
 
-For local development:
+In Pi, try `/goal --budget 50000 Fix the failing test and rerun the suite.` Check progress with `/goal status` or stop automatic continuation with `/goal pause`.
 
-```bash
-pi -e ./packages/pi-goal
-# or
-pi -e ./packages/pi-goal/extensions/index.ts
-```
+[Commands](#commands) · [Examples](#examples) · [Limits](#limitations) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+
+## Features
+
+![@mocito/pi-goal](./banner.png)
+
+- **Work beyond one turn** — Pi continues an active goal after successful runs. After Pi finishes its own retries, the extension can retry transient provider failures up to twice, which can use additional quota. It does not restart cancelled runs.
+- **Persistent branch-aware state** — goals survive reloads and follow session trees, forks, and clones without leaking across divergent branches.
+- **Budget control** — track the remaining token budget and pause or resume automatic continuation.
+- **Visible progress** — track status, active time, token usage, and budget from Pi's UI.
+- **Verified endings** — model tools require explicit completion evidence and stop repeated retries when work is blocked or provider limits intervene.
+
+For complete usage accounting, use a Pi host that exposes session usage entries and the settlement and cache-warming hooks. Only the model can call `update_goal` directly.
 
 ## Commands
 
@@ -78,7 +74,7 @@ verification evidence. Trusted extensions still run with the user's permissions.
 
 ### Structured script contract
 
-On Pi 1.10.0, `get_goal` and `create_goal` declare output schemas:
+`get_goal` and `create_goal` declare output schemas:
 
 - `get_goal` returns `{ goal: summary | null }`, including a stable `null` when
   no goal exists. Its direct no-goal text stays `No goal is set.`.
@@ -210,9 +206,9 @@ contracts are approved.
 
 Virtual-model selections do not change that rule: Pi records the physical
 assistant's usage, and codemode classifier usage is aggregated onto its parent
-tool result. However, a raw `ctx.modelRegistry.classify()` call inside a router
-does **not** automatically create a session usage entry in Pi 1.10.0. The goal
-cannot charge an unrecorded result. Paid automatic routers need an explicit,
+tool result. Do not assume a raw `ctx.modelRegistry.classify()` call inside a
+router creates a session usage entry. The goal cannot charge an unrecorded
+result. Paid automatic routers need an explicit,
 single-count attribution contract before they can be treated as budget-safe;
 do not infer free classification from an unchanged goal total. Classifier
 judgments are not completion evidence or permission to bypass approvals.
@@ -239,8 +235,8 @@ totals or reach their budgets after upgrading.
 
 Budget enforcement scans saved usage at turn end, before settlement, after
 compaction/tree navigation, on reload, before scheduled continuation, and when
-goals are queried or changed. Pi 1.1 has no extension notification for newly
-saved idle usage, so a session-scoped one-second poll checks for branch changes
+goals are queried or changed. To detect usage saved between turns, a
+session-scoped one-second poll checks for branch changes
 while idle. It does not make provider requests. A budget notice updates visible
 state and model context **without requesting another model turn**.
 
@@ -354,20 +350,6 @@ Before publishing, also run the root validation loop:
 
 ```bash
 npm run validate
-```
-
-## Publishing
-
-`@mocito/pi-goal` is published independently from this workspace. Release tags use the monorepo package format:
-
-```text
-@mocito/pi-goal@0.1.0
-```
-
-Use the project-local release command from the repository root when possible:
-
-```text
-/release-package @mocito/pi-goal 0.1.0
 ```
 
 ## Security and privacy

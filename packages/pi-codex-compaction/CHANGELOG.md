@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
+- Add a package banner and explain how server-side checkpoints work on supported requests.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

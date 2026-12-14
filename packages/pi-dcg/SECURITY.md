@@ -56,14 +56,13 @@ This setting cannot detect dcg's internal intentional fail-open paths, which may
 
 Turn abort and runtime shutdown cancel active and queued DCG confirmations. Late UI responses cannot reverse cancellation. Print/JSON sessions without UI block `ask`; RPC clients can answer through the extension UI protocol. This does not extend coverage to RPC control-channel shell commands.
 
-### Host composition limits (Pi 1.10.0)
+### Host composition limits
 
-Command sealing protects against later `tool_call` mutations, not a replacement of the entire input object by an earlier handler. Pi retains the original execution arguments in that case, but DCG sees the replacement. An upstream argument-identity fix is needed before claiming that every possible hook composition executes exactly the checked command. Earlier handlers must mutate argument fields in place.
+Command sealing protects against later `tool_call` mutations, not a replacement of the entire input object by an earlier handler. In tests on Pi 1.10.0, Pi retained the original execution arguments while DCG saw the replacement. Earlier handlers must mutate argument fields in place. Do not assume that every combination of hooks executes exactly the checked command.
 
-The confirmation queue is local to one DCG extension instance. Pi 1.10.0 owns
-a dialog stack that restores the preceding prompt when the visible prompt
-closes. Mixed DCG startup and process-input tests verify restoration and
-separate denials. The input-object replacement issue remains on Pi 1.10.0.
+The confirmation queue is local to one DCG extension instance. Pi owns
+the dialog stack. Mixed DCG startup and process-input tests verify that
+closing a prompt restores the preceding prompt and that denials are separate.
 No local host patch or approval bypass is authorized.
 
 The real-session tests record these host limitations explicitly. They are not passing safety guarantees. No global fail-open switch, model-callable bypass, executor replacement, new credential flow, or additional command logging is introduced.

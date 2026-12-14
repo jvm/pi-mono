@@ -1,7 +1,7 @@
 {
   "name": "pi-processes",
-  "version": "0.5.0",
-  "description": "Codex-inspired process execution for Pi on macOS and Linux.",
+  "version": "0.5.1",
+  "description": "Run background jobs and services in Pi on macOS and Linux. Inspect output and stop commands with /processes.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -20,7 +20,8 @@
     "pi",
     "process",
     "pty",
-    "codex"
+    "background-jobs",
+    "bash"
   ],
   "pi": {
     "extensions": [
@@ -31,6 +32,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

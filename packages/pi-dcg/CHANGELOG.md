@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+- Add a package banner and clarify dcg setup, command review, and recovery limits.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

@@ -1,7 +1,7 @@
 {
   "name": "@mocito/pi-goal",
-  "version": "0.5.0",
-  "description": "Persistent long-running goals for Pi.",
+  "version": "0.5.1",
+  "description": "Set a goal in Pi with /goal, continue across turns, and track progress against a token budget or deadline.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -19,6 +19,7 @@
     "pi-extension",
     "pi",
     "goal",
+    "token-budget",
     "automation"
   ],
   "exports": {
@@ -33,6 +34,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

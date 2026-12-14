@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-14
+
+- Add a package banner and clarify when Pi handles reasoning effort changes without this legacy adapter.
+
 ## [0.3.1] - 2026-11-24
 
 ### Changed

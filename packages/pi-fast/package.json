@@ -1,7 +1,7 @@
 {
   "name": "pi-fast",
-  "version": "0.4.4",
-  "description": "Toggle provider fast modes in Pi on demand.",
+  "version": "0.4.5",
+  "description": "Toggle Fast mode for supported OpenAI models in Pi with /fast, using an API key or ChatGPT subscription.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -35,6 +35,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

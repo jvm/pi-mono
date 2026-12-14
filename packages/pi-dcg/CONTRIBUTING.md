@@ -44,11 +44,11 @@ Private TUI method access is confined to `tests/ui-contract.test.mjs`; productio
 
 For an optional device smoke test, use a paired Moshi test session and a disposable DCG policy that asks on a harmless `printf` command. Check that the card shows the complete command, directory and reason. Deny once and verify no output, then repeat and allow once. Repeat with two consecutive spaces inside a quoted argument: only the terminal panel should offer a decision. Automated tests cover Pi's prompt events and selector, not delivery to iOS.
 
-### Upstream follow-ups from #166
+### Testing interactions with other extensions
 
-Pi 1.10.0 can detach `tool_call` event input from the actual execution arguments when an earlier handler replaces the object. The named test deliberately characterizes this behavior; it does not certify it as safe. Pi 1.10.0's dialog stack restores independent prompts; the mixed DCG/process test verifies separate denials.
+An earlier handler that replaces `tool_call` input can separate the arguments DCG checks from the arguments Pi executes. The host test records this behavior; it does not certify it as safe. The mixed DCG/process test verifies that independent prompts can be denied separately.
 
-An upstream fix must preserve input identity from the start of dispatch. Do not patch installed Pi files, replace bash, or weaken DCG policy to hide this gap. When the host fixes it, update the shared baseline and replace the characterization assertions with the desired guarantee. Do not treat the local #166 work as closing that upstream requirement.
+An upstream fix must preserve input identity from the start of dispatch. Do not patch installed Pi files, replace bash, or weaken DCG policy to hide this gap. When the host fixes it, update the shared baseline and replace the characterization assertions with the desired guarantee.
 
 ## Pull request checklist
 

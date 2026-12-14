@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
+- Add a package banner and explain which credentials enable web search, page fetch, library documentation, and code search.
+
 ## [0.6.0] - 2026-12-13
 
 - Fix Firecrawl target status and redirect handling, markdown.new JSON conversion, TinyFish pagination, Brave snippet limits, Exa citation labels and Context7 version reporting.

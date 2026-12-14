@@ -1,10 +1,22 @@
 # pi-codex-image-gen
 
-Create and edit images without leaving [Pi](https://pi.dev).
+Create an image from a prompt or edit up to five reference images in Pi. The Pi tools use your ChatGPT subscription's image quota. They do not require the Codex app or switch to API billing.
 
-`pi-codex-image-gen` turns natural-language requests and reference images into PNG, JPEG, or WebP assets through **ChatGPT subscription image generation**. Sign in from Pi; no Codex app or separate API key is required.
+## Install
+
+```bash
+pi install npm:pi-codex-image-gen
+```
+
+Pi session history can retain prompts, revised prompts, and inline images even with `save: "none"`. Review session files before sharing them.
+
+Run `/login codex-images` in Pi. Then try: “Create a transparent PNG of a blue coffee cup for my app's empty state.”
+
+[Examples](#usage) · [Authentication](#authentication) · [Save modes](#save-modes) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
+
+![pi-codex-image-gen](./banner.png)
 
 - **Generate images in conversation** — describe the asset you need and let Pi create it.
 - **Edit from references** — transform up to five local or recent conversation images.
@@ -64,39 +76,15 @@ entries, verified charges or subscription-quota measurements. Unknown costs are
 unknown, not zero. Goal token budgets do not enforce image quota. Image ledger
 mapping is explicitly deferred until a reliable provider contract is approved.
 
-## Install
-
-```sh
-pi install npm:pi-codex-image-gen
-```
-
-During local development from this monorepo:
-
-```sh
-pi install /path/to/pi-mono/packages/pi-codex-image-gen
-```
-
-For a one-off test run without installing:
-
-```sh
-pi -e /path/to/pi-mono/packages/pi-codex-image-gen
-```
-
-To uninstall:
-
-```sh
-pi remove npm:pi-codex-image-gen
-```
-
-## Quick usage
+## Usage
 
 In a Pi session:
 
 ```
-> Generate a pixel-art sword icon, 32×32, with a blue blade and gold hilt
+Create a pixel-art icon of a lighthouse at dusk. Save it as a PNG in the project.
 ```
 
-The agent will invoke `codex_generate_image` with your prompt, optionally include up to five local or recent conversation images for editing, stream the response from the Codex backend, and save the resulting image to disk. The `model` parameter controls the Codex routing model, not the image model. The backend selects the image model; `backendImageModel` is `"unknown"` unless the response explicitly reports an image model.
+`codex_generate_image` can use local files or recent conversation images as references. The `model` parameter controls the Codex routing model, not the image model. The backend selects the image model; `backendImageModel` is `"unknown"` unless the response explicitly reports an image model.
 
 The tool reports generation stages and the backend's returned size, quality, background, and format in `details.reportedImage`. These are server-reported values, not guarantees inferred from the prompt. `details.measuredImage`, when available, describes independently decoded pixels. `details.byteCount` records decoded bytes; `details.generationDurationMs` records elapsed generation/save/inspection time.
 
@@ -159,7 +147,7 @@ not establish server access.
 
 ### Direct and codemode tools
 
-Use Pi 1.10.0 and Node.js >=22.19.0.
+Use Node.js 22.19.0 or later.
 
 | Tool | Reachability | Delivery |
 | --- | --- | --- |
@@ -177,9 +165,7 @@ mutating, non-destructive (no overwrites), non-idempotent, and open-world.
 Generation can consume quota and write files; these hints never grant approval.
 Await `describeNamespace("codex_images")` or
 `searchTools("image artifact", { namespace: "codex_images" })` for the callable
-artifact tool, including with zero inline budget. The inline tool stays
-model-only and receives no new output schema. The artifact schema, delivery,
-recovery, explicit-request policy, and no-automatic-retry rules are unchanged.
+artifact tool, including with zero inline budget. The inline tool is model-only.
 
 ```js
 const result = await tools.codex_generate_image_artifact({
@@ -259,35 +245,21 @@ catalog entry. Pi's `models.generateImages()` and
 backend. Continue using the direct or artifact tool above. OpenRouter image
 models use their own credentials/billing and are not a subscription fallback.
 
-A native adapter remains deferred; the historical assessment used Pi 1.1.0. The generic image
-context provides text/image blocks, not this package's save modes, routing
-override, output-format control, or branch-aware recent-image selection.
-Generic calls also do not inherit the image tools' approval hooks or exclusions.
-Registering an image operation would add another callable surface, not merely
-another discovery label.
+Use the artifact tool for a recoverable original. Displaying an image with
+`image()` is not a substitute for saving it. Generic image calls do not
+inherit this extension's approval hooks, exclusions, or branch recovery.
 
-Generic codemode image results are held in memory until explicitly displayed.
-An undisplayed image has no automatically saved original or `/image-artifacts`
-record. VM memory or aggregate output limits can reject display after
-generation finishes. A successful `image()` display saves a temporary copy,
-but that is not this package's pre-generation reservation and branch-recovery
-contract. The artifact tool avoids transporting large originals as base64.
+The tools retain backend counters in `details.usage`. These are informational,
+not Pi ledger entries or verified subscription charges. Neither missing usage
+nor a zero catalog price proves generation is free.
 
-The current tools retain backend numeric counters in `details.usage`; these
-are informational, not Pi ledger entries or verified subscription charges.
-Pi aggregates **reported** native image usage on a codemode result, but a raw
-extension `generateImages()` call does not automatically persist it. Neither
-missing usage nor a zero catalog price proves generation is free. A future
-adapter needs an explicit accounting and unknown-cost policy as well as safe
-delivery, recovery, authentication, and approval contracts.
-
-### Images 2.5 and API fallback
+### Standalone API CLI
 
 The optional `skills/imagegen/scripts/image_gen.py` API CLI accepts `--model gpt-image-2.5-flare` or `--model gpt-image-2.5-sunburst`, including their `2026-09-08` snapshots. Both accept `--quality xhigh` and `--quality max` in addition to the existing quality settings. The CLI default remains `gpt-image-2`. Both 2.5 models support `--size auto` and custom dimensions such as `1536x864`, under the [documented size constraints](skills/imagegen/references/image-api.md#flexible-sizes-gpt-image-2-and-25). Resolutions above `2560x1440` are experimental.
 
-The existing CLI's native-transparency path uses `OPENAI_API_KEY` and separate API billing. It is not required for native transparency through the Pi subscription tools. This change does not expand API fallback capabilities.
+The CLI uses `OPENAI_API_KEY` and separate API billing. You do not need it for native transparency in the Pi subscription tools.
 
-Public API model selection does not establish support for the same options on the private Codex backend. The extension does not expose Flare/Sunburst selection or claim that your account has received the Images 2.5 rollout.
+The CLI's model choices do not apply to subscription requests. The Pi tools do not expose Flare or Sunburst selection.
 
 In subscription tests on September 11, 2026, the direct endpoint accepted Flare, Sunburst, and an invalid model name without reporting a served model. It also returned different size, quality, and background values than requested. The Responses route generated an image successfully. These account-specific results do not justify a guaranteed subscription model selector. See [the investigation and test procedure](CONTRIBUTING.md#subscription-capability-check).
 
@@ -300,9 +272,7 @@ In subscription tests on September 11, 2026, the direct endpoint accepted Flare,
 | Pi `openai` ChatGPT plan-sharing login | Any chat model | Not accepted for image generation; never sent to this backend |
 | OpenAI API key | Explicit standalone Python CLI only | Separate API billing; never an automatic fallback from the Pi tool |
 
-Changing the chat default to GPT-6.1 Sol does not change image authentication
-or certify the image backend's served model. The backend chooses the image
-model; successful inference on another route is not image capability evidence.
+Changing your chat model does not change image authentication or select the image model.
 
 The extension owns an image-capable ChatGPT OAuth flow, registered as **Codex Images** (`codex-images`). Pi stores its credentials and handles refresh. Your chat provider can remain `openai`; image authentication is independent.
 
@@ -312,13 +282,13 @@ The extension owns an image-capable ChatGPT OAuth flow, registered as **Codex Im
 
 Complete the browser login with your ChatGPT account. You can also run `/login` and select **Codex Images (ChatGPT subscription)**. The browser redirects to `http://localhost:1455/auth/callback`. If the callback cannot reach Pi, paste the **full redirect URL** into Pi's login prompt, not into chat. Login expires after ten minutes.
 
-Use Pi 1.10.0. Pi stores the `codex-images` credential in its agent auth store (normally `~/.pi/agent/auth.json`). `/logout codex-images` removes that credential without changing your chat login. No credential files are created by the extension itself.
+Pi stores the `codex-images` credential in its agent auth store (normally `~/.pi/agent/auth.json`). `/logout codex-images` removes that credential without changing your chat login. No credential files are created by the extension itself.
 
 The package implements the Codex-compatible OAuth protocol itself. It neither imports Pi's `openai-codex` OAuth helpers nor requires the Codex app or its credential store. It still depends on OpenAI continuing to accept that public OAuth client and private image endpoint; this is not a new OAuth application registered with OpenAI.
 
 Existing Pi `openai-codex` credentials remain a compatibility fallback when `codex-images` credentials are absent and the legacy provider is available. With both image logins, `codex-images` wins. A selected login that fails to refresh or generate does not switch to another account. Configured but unusable image credentials also block fallback, including a stored API-key credential that Pi's OAuth-only provider cannot resolve. Re-run `/login codex-images` to repair that login instead of silently using a different account.
 
-Both image logins use fixed HTTPS routes under `https://chatgpt.com/backend-api/codex/`: Responses by default, or the dedicated Images routes when explicitly selected. Pi's new `openai` plan-sharing OAuth grant is different and [does not support image generation](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). The extension never sends that chat token to the Codex backend. API keys do **not** enable this tool or API-key billing.
+Both image logins use fixed HTTPS routes under `https://chatgpt.com/backend-api/codex/`: Responses by default, or the dedicated Images routes when explicitly selected. The extension never sends Pi's `openai` [plan-sharing token](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) to the Codex backend. Neither that chat login nor an API key enables the Pi image tools.
 
 ## Configuration
 
@@ -401,8 +371,8 @@ Both generation entry points accept these parameters.
 | --- | --- | --- |
 | "Missing image OAuth credentials" | No image-capable subscription login; chat OAuth and API keys are not sufficient | Run `/login codex-images` |
 | 401 / 403 response | Image login rejected or token expired | Re-run `/login codex-images` |
-| 429 response | Rate limited | Wait and retry; the extension retries automatically with backoff |
-| "Codex did not return an image" | Backend refused the prompt | Rephrase the prompt and try again |
+| 429 response | Rate limit or exhausted quota | Check the diagnostic and your account quota. Only eligible transient failures retry automatically. |
+| "Codex did not return an image" | No image in the response; this alone does not establish a refusal | Inspect the response before trying again. The request may already have consumed quota. |
 | "save=custom requires saveDir" | Missing config | Set `saveDir` in config or `PI_CODEX_IMAGE_SAVE_DIR` env var |
 | Unsupported-feature error | Backend feature gate or unsupported parameter | Check the supported subscription controls; do not switch transports or billing automatically |
 | `imageWarning` | Format mismatch, unavailable inspection, or inconsistent properties | Keep the completed original and inspect it locally; do not regenerate automatically |

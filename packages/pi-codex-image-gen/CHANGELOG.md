@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-14
+
+- Add a package banner and clarify subscription setup, session privacy, and when retries can consume quota.
+
 ## [0.3.3] - 2026-12-12
 
 - Check WebP signatures byte-for-byte. The standalone edit CLI enforces input limits and creates outputs exclusively unless `--force` is set.

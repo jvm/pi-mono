@@ -1,7 +1,7 @@
 {
   "name": "pi-openai-reasoning",
-  "version": "0.3.1",
-  "description": "Change Codex reasoning effort without rewriting the cached request prefix.",
+  "version": "0.3.2",
+  "description": "Legacy Codex reasoning effort adapter for Pi before 1.6. Pi 1.6 and later handle effort changes natively.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -31,6 +31,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

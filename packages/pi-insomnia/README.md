@@ -1,17 +1,24 @@
 # pi-insomnia
 
-Keep long-running [Pi](https://pi.dev) tasks alive when you step away from your Mac or Linux machine.
+Keep your Mac or Linux machine from going to sleep while Pi works. When the agent finishes, the extension releases the sleep lock so your normal power settings apply again.
 
-`pi-insomnia` automatically prevents idle system sleep while Pi is working, then releases the sleep assertion as soon as the agent fully settles. No commands or manual activation needed.
+## Install
 
-> [!WARNING]
-> Pi packages can execute arbitrary code through extensions. Review package source before installing any third-party Pi package.
+```bash
+pi install npm:pi-insomnia
+```
+
+Start a task in Pi. A coffee cup appears in the footer while the lock is active. No command is needed. Linux requires `systemd-inhibit` and permission to acquire the lock.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
+![pi-insomnia](./banner.png)
+
 - **Automatic protection** — inhibit idle sleep only while Pi has active work.
 - **Full-run awareness** — stay awake through retries, compaction, and queued follow-up work, then release when Pi settles.
-- **Automatic setup** — use macOS built-in `caffeinate` or Linux `systemd-inhibit`; no commands, behavior configuration, or third-party runtime dependency.
+- **Platform tools** — use the built-in `caffeinate` on macOS or `systemd-inhibit` on Linux.
 - **Compact state** — show one coffee-cup icon in the TUI footer while sleep inhibition is active.
 - **Safe cleanup** — release assertions on session shutdown, reload, and quit.
 
@@ -58,34 +65,6 @@ The lock blocks idle handling and suspend/hibernate, not shutdown. `systemd-inhi
 
 If `systemd-inhibit` is not installed, or logind refuses the lock (for example in a remote SSH session where polkit requires interactive authentication, or in a container without logind), the extension shows one warning in the TUI and stays inactive for the rest of the session. It never prompts for a password. Print, JSON, and RPC modes show no notice.
 
-## Installation
-
-Install from npm:
-
-```bash
-pi install npm:pi-insomnia
-```
-
-Install project-locally with Pi's `-l` flag:
-
-```bash
-pi install -l npm:pi-insomnia
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-insomnia
-```
-
-For a one-off test run without installing:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-insomnia --print "explain what this package does"
-```
-
-This is an npm-compatible TypeScript Pi package. There is no runtime build step.
-
 ## Configuration
 
 | Variable | Purpose |
@@ -103,10 +82,13 @@ This is an npm-compatible TypeScript Pi package. There is no runtime build step.
 
 ## Development
 
+From the monorepo root:
+
 ```bash
-npm install
-npm run check
-npm run pack:dry-run
+npm ci
+npm run -w packages/pi-insomnia check
+npm test -w packages/pi-insomnia
+npm run -w packages/pi-insomnia pack:dry-run
 ```
 
 Footer smoke test on macOS: select a Nerd Font Mono, start an agent request,

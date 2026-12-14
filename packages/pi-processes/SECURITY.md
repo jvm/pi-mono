@@ -16,7 +16,7 @@ Commands inherit Pi's environment, including credentials available there. Shell 
 
 Direct and codemode/nested calls pass through public Pi tool hooks. The unified `bash` override delegates ordinary calls to Pi's built-in executor; explicit modes use this package's process runtime. It does not compose with another extension's bash override or replace user `!`/`!!` and RPC control-channel execution.
 
-The matching unreleased `pi-dcg` covers managed `bash` startup, checks the canonical command cwd, and seals all approved startup arguments. Older guards do not account for managed bash working directories. Bash-only permission extensions must account for the new mode and cwd parameters and still need separate coverage for incremental input. DCG is an optional guardrail with its own configured failure posture and documented Pi host composition limitations.
+`pi-dcg` 0.4.2 and later check managed `bash` startup in the command's canonical working directory and seal all approved startup arguments. Earlier releases do not account for managed working directories. Bash-only permission extensions must account for the mode and working directory and still need separate coverage for incremental input. DCG is an optional guardrail with its own configured failure posture and documented Pi host composition limitations.
 
 Every non-empty `write_stdin` write requires a fresh user confirmation. No model-callable bypass exists. Without a confirmation UI, writes fail closed. The approval prompt shows escaped input, and each process's approval/write sequence is serialized. Approvals from this extension serialize globally, but other extensions' dialogs still share Pi's dialog slot. Cancellation and the 60-second approval timeout block late writes.
 

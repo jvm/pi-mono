@@ -1,8 +1,20 @@
 # pi-codex-compaction
 
-Keep long Pi sessions flowing with **automatic server-side compaction** inside
-ordinary OpenAI Responses requests. The server can emit an encrypted checkpoint
-and continue inference without Pi stopping for a separate summary request.
+Keep working when a long Pi conversation approaches its context limit. On supported OpenAI and Codex requests, the server can create an encrypted checkpoint and continue without a separate summary call.
+
+## Install
+
+```bash
+pi install npm:pi-codex-compaction
+```
+
+Run `/server-compaction status` to check the selected model. Load this package **after extensions that transform provider requests**. Later handlers can still add incompatible fields.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+
+## How it works
+
+![pi-codex-compaction](./banner.png)
 
 - **On by default** for eligible GPT-5/GPT-6 requests on `openai` and `openai-codex`.
 - Uses your existing ChatGPT subscription login or API-key authentication without
@@ -12,11 +24,10 @@ and continue inference without Pi stopping for a separate summary request.
 - Keeps `/server-compaction off`, manual `/compact`, and Pi's standard compactor
   as recovery options.
 
-### Codemode and current-host compatibility
+### Codemode and compatibility
 
-Compatibility tests target Pi 1.10.0 only in an isolated installation,
-including zero-inline-budget discovery, deferred activation, reload and
-checkpoint replay. Consumed structured intermediates do not enter conversation
+Isolated host tests cover zero-inline-budget discovery, deferred activation,
+reload and checkpoint replay. Consumed structured intermediates do not enter conversation
 history unless the script prints them. Hidden/model-only tools stay outside
 nested discovery.
 
@@ -35,62 +46,28 @@ rewritten, and that request is sent unchanged without `context_management`.
 With `/server-compaction off`, Pi's payload, including its updates, is sent as
 is. No host serializer or private API is patched.
 
-Caching cost: a top-level effort change invalidates the provider's prompt
-cache for that one request; `configuration_update` items did not. In live Pi
+Caching cost: changing the top-level effort can reduce prompt cache reuse. In live Pi
 1.5.2 runs with a 1000-token threshold, requests that kept the previous effort
 reused the cached prefix (for example 3,920 of 4,049 input tokens), and each
 request with a new effort read 0 cached tokens. Over six- and seven-turn scripts
 that changed effort on most turns, 23-25% of input tokens were cached, against
 61-76% with `/server-compaction off` (which keeps Pi's updates but does not
-compact). If you switch effort often in a short session, that difference costs
-more than compaction saves; `/server-compaction off` keeps the cache.
+compact). If you switch effort often in a short session, compare cache usage
+with `/server-compaction off` before assuming compaction saves tokens.
 
 If the API still returns that 400 (for example because a later extension adds an
 update after this one), automatic compaction pauses for the session and the
-failed turn is retried once without `context_management`, so the turn still gets
-an answer. The rejected request costs nothing. Other failures are not retried.
+failed turn is retried once without `context_management`. Other failures are not retried.
 
-**Pi 1.4 compatibility:** inline `additional_tools` are adapted automatically.
+**Inline tools:** the extension adapts `additional_tools` automatically.
 A stable namespace base keeps tools available during compaction; later inline
 updates retain their original positions and preserve cached prefixes. Each
 compaction starts a fresh base from Pi's current tool state. There is no
 tool-strategy setting or opt-in.
 
-Targets **Pi 1.10.0**. Both providers use the same in-stream protocol, not
-the old Codex RemoteCompactionV2 integration.
-
-## Installation
-
-```bash
-pi install npm:pi-codex-compaction
-```
-
-For local development:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-codex-compaction
-```
-
-Or load it for one run:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-codex-compaction
-```
-
-Pi supplies the host packages through its extension loader; this package does
-not install or resolve a separate physical copy of Pi AI. No manual dependency
-installation is required. See Pi's [package dependency contract](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/packages.md#declare-dependencies).
-
-Select a GPT-5/GPT-6 model on `openai` or `openai-codex` with its standard
-endpoint. No provider switch or enable command is needed. Use
-`/server-compaction status` to check the current selection. A saved `off`
-setting on the current session branch still takes precedence.
-
-Load this package **after extensions that transform provider requests**. Pi
-orders handlers by extension load order. The compatibility check cannot prevent
-a later extension from adding incompatible fields.
-
 ## Controls and thresholds
+
+Use the standard endpoint for `openai` or `openai-codex`. A saved `off` setting on the current session branch takes precedence over the default.
 
 The extension skips requests marked for experimental persistent reasoning, the special `persistent` effort, or a reasoning deadline. It does not implement provider deadline replay or renewal. Client-managed `/goal --persistent` uses ordinary requests and keeps its branch deadline across checkpoints.
 
@@ -127,7 +104,7 @@ The extension adds
 construct a separate compaction request. Compatible requests retain Pi's grammar
 tools, hidden loadouts, reasoning options, and Fast settings.
 
-For Pi 1.4's inline tool declarations, the extension derives the initial visible
+For inline tool declarations, the extension derives the initial visible
 function/custom tools from the provider's exact serialization and supplies them
 in top-level namespaces, removing that redundant leading declaration from input.
 It keeps later `additional_tools` items and all system messages in place.
@@ -182,21 +159,21 @@ RemoteCompactionV2 protocol.
 | Custom endpoints, Azure, third-party providers, other APIs, routed model mismatch | Left unchanged. Sharing an API name or model ID is not sufficient. |
 
 Virtual-model selections are also ineligible, including when their physical
-dispatch returns to the same OpenAI model. Pi 1.10.0 request hooks expose
-the selected virtual model, not a complete physical request/auth identity.
+dispatch returns to the same OpenAI model. The selected virtual model alone
+does not identify the physical request or its credentials.
 Existing checkpoints use their bounded readable fallback rather than opaque
 replay. Pi's ordinary routed context-limit checks and standard compaction remain
 available; no checkpoint identity is inferred from the payload's model name.
 
 Live checks do not cover every GPT-5/GPT-6 variant.
 Model eligibility is not proof of account availability.
-No default model is changed. See the [provider migration assessment](../pi-openai-reasoning/README.md#provider-migration-assessment)
+No default model is changed. See the [provider migration assessment](https://github.com/jvm/pi-mono/tree/main/packages/pi-openai-reasoning#provider-migration-assessment)
 for the separate reasoning-update limitation.
 
 - Requests with unmappable inline tools, non-effort `configuration_update`, `compaction_trigger`, an existing
   `context_management`, stateful continuation, truncation, background processing,
   or enabled multi-agent mode are not opted in.
-- Pi 1.4's inline tools need the automatic namespace base. Inline-only requests
+- Inline tools need the automatic namespace base. Inline-only requests
   lost tool access in direct Responses tests without Pi, before client replay.
   Unknown tool shapes, conflicting namespaces, foreign top-level declarations,
   missing effective loadouts, and inputs over 4 MiB leave ordinary inference
@@ -256,7 +233,7 @@ Pi owns the Codex connection. This extension does not restore direct backend
 requests, beta headers, private serializers or event-bus adapters. Fast and
 grammar integrations use the ordinary Pi pipeline on both routes.
 
-Pi 1.6 owns native Codex reasoning updates. `pi-openai-reasoning` only rewrites
+Pi 1.6 and later handle Codex reasoning updates natively. `pi-openai-reasoning` only rewrites
 requests on older hosts and never on the public route.
 See **Reasoning effort with compaction** above for Pi's own effort updates
 together with automatic compaction.
@@ -304,7 +281,6 @@ namespaced calls, calls before and after checkpoints, tool removal/redefinition,
 mode-off, reload, branches, codemode-hidden tools, multiple compaction epochs,
 cache-prefix stability, user-fact recall and Pi's threshold safety net.
 Host suites are skipped by ordinary `npm test` unless the host entry is supplied.
-The pinned development baseline and isolated host checks both use Pi 1.10.0.
 Run `npm run test:host` from the repository root to include these additional
 host suites and the native inline serializer contracts.
 
@@ -327,7 +303,7 @@ session, then check facts from earlier turns and a tool continuation. Check repl
 after `/reload`, mode-off, and branch navigation. Successful adoption should
 not start Pi's separate compaction lifecycle.
 
-For Pi 1.4's inline-tool route, check a harmless tool call in a fresh synthetic
+For inline tool declarations, check a harmless tool call in a fresh synthetic
 session, after several server checkpoints, and after reloading a saved checkpoint.
 Automatic mode must promote the leading namespace base without moving later inline updates.
 With automatic mode off, leading declarations must follow the saved checkpoint.
