@@ -171,8 +171,7 @@ available; no checkpoint identity is inferred from the payload's model name.
 
 Live checks do not cover every GPT-5/GPT-6 variant.
 Model eligibility is not proof of account availability.
-No default model is changed. See the [provider migration assessment](https://github.com/jvm/pi-mono/tree/main/packages/pi-openai-reasoning#provider-migration-assessment)
-for the separate reasoning-update limitation.
+The extension does not change the default model.
 
 - Requests with unmappable inline tools, non-effort `configuration_update`, `compaction_trigger`, an existing
   `context_management`, stateful continuation, truncation, background processing,
@@ -237,8 +236,7 @@ Pi owns the Codex connection. This extension does not restore direct backend
 requests, beta headers, private serializers or event-bus adapters. Fast and
 grammar integrations use the ordinary Pi pipeline on both routes.
 
-Pi 1.6 and later handle Codex reasoning updates natively. `pi-openai-reasoning` only rewrites
-requests on older hosts and never on the public route.
+Pi 1.6 and later handle Codex reasoning updates without a separate extension.
 See **Reasoning effort with compaction** above for Pi's own effort updates
 together with automatic compaction.
 

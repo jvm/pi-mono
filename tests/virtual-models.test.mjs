@@ -10,12 +10,11 @@ import { accountUsageFromBranch } from "../packages/pi-goal/src/accounting.ts";
 import piFast from "../packages/pi-fast/extensions/index.ts";
 import piTools from "../packages/pi-codex-tools/extensions/index.ts";
 import piCompaction from "../packages/pi-codex-compaction/extensions/index.ts";
-import piReasoning from "../packages/pi-openai-reasoning/extensions/index.ts";
 import piGoal from "../packages/pi-goal/extensions/index.ts";
 
 // Real extension wiring, request serializers/parsers, agent loop and session tree.
 // Only HTTP/WebSocket and the synthetic classifier implementation are replaced.
-const packages = [piFast, piTools, piReasoning, piGoal, piCompaction];
+const packages = [piFast, piTools, piGoal, piCompaction];
 const automaticEntries = (h) => h.sessionManager.getBranch().filter((entry) => entry.type === "compaction" && entry.details?.kind === "pi-codex-compaction:automatic:v1");
 const hasUpdate = (body) => body.input?.some((item) => item.type === "configuration_update") ?? false;
 const declarations = (body) => body.tools?.flatMap((tool) => tool.type === "namespace" ? tool.tools : [tool]) ?? [];
@@ -79,7 +78,6 @@ for (const identity of [{ provider: "fixture-router", modelId: "auto" }, { provi
         assert.deepEqual(updates(body), updates(control?.requests[index]));
       }
       assert.deepEqual(selectedId(h), [identity.provider, identity.modelId]);
-      assert.ok(!h.sessionManager.getBranch().some(entry => entry.customType === "pi-openai-reasoning:v1"));
       assert.ok(h.hooks.every((model) => model.api === "pi-virtual" && model.id === identity.modelId));
       assert.equal(lastAssistant(h).provider, h.physical(target).provider);
       assert.equal(lastAssistant(h).api, h.physical(target).api);

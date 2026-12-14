@@ -14,7 +14,6 @@ const packageNames = [
   "pi-goal",
   "pi-insomnia",
   "pi-openai-media",
-  "pi-openai-reasoning",
   "pi-processes",
   "pi-scout",
   "pi-skillful",

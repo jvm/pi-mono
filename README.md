@@ -62,12 +62,10 @@ Use the exact package name in the install command. Select a package below for se
 | Run tests or a server in the background | [pi-processes](./packages/pi-processes) | On macOS and Linux, inspect output and stop jobs with `/processes`. |
 | Keep a machine awake while Pi works | [pi-insomnia](./packages/pi-insomnia) | Inhibits idle sleep with `caffeinate` on macOS or `systemd-inhibit` on Linux. |
 
-### Older Pi versions
-
-[pi-openai-reasoning](./packages/pi-openai-reasoning) handles Codex reasoning effort changes on supported Pi versions before 1.6. **Pi 1.6 and later handle this natively.**
-
 ## Retired packages
 
+- `pi-openai-reasoning` is no longer maintained. Pi 1.6 and later handle Codex reasoning effort changes directly. Use Pi's thinking selector or the SDK method `setThinkingLevel`. You do not need to migrate sessions.
+  The last published version is 0.3.2. See the [archived source](https://github.com/jvm/pi-mono/tree/archive/pi-openai-reasoning/packages/pi-openai-reasoning).
 - `pi-compound-engineering` is no longer maintained. Its last published version, 3.19.2, remains on npm and is deprecated.
   The source is available at the git tag [`archive/pi-compound-engineering`](https://github.com/jvm/pi-mono/tree/archive/pi-compound-engineering).
 

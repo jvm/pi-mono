@@ -51,7 +51,7 @@ function toolResponse(items) {
   });
 }
 
-async function goalHarness(t, { mode = "off", toolsOnly = false, extra = [], tokenBudget } = {}) {
+async function goalHarness(t, { mode = "off", toolsOnly = false, beforeGoal = [], extra = [], tokenBudget } = {}) {
   // Block network before loading anything. Test credentials come only from the
   // shared harness's in-memory fixture store, never from the user's Pi settings.
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Unmocked network request blocked"); });
@@ -75,6 +75,7 @@ async function goalHarness(t, { mode = "off", toolsOnly = false, extra = [], tok
   };
   const h = await codexHarness([
     ...(mode === "off" ? [] : [createCodemodeExtension({ mode })]),
+    ...beforeGoal,
     toolsOnly ? core : piGoal,
     ...extra,
   ], { sessionManager, defaultTools: mode === "off" ? undefined : ["codemode"] });
@@ -235,10 +236,8 @@ async function enableFastFixtureWarming(h) {
 
 for (const reverse of [false, true]) {
   test(`idle warming skips Codex compaction requests and accounts for ordinary refreshes (reverse=${reverse})`, async (t) => {
-    const { default: reasoning } = await import("../../pi-openai-reasoning/extensions/index.ts");
     const { default: compaction } = await import("../../pi-codex-compaction/extensions/index.ts");
-    const { STATE_TYPE } = await import("../../pi-openai-reasoning/src/reasoning.ts");
-    const h = await goalHarness(t, { extra: reverse ? [compaction, reasoning] : [reasoning, compaction] });
+    const h = await goalHarness(t, reverse ? { beforeGoal: [compaction] } : { extra: [compaction] });
     const requests = [];
     t.mock.method(globalThis, "fetch", async (_url, init) => {
       const body = requestBody(init);
@@ -257,7 +256,6 @@ for (const reverse of [false, true]) {
     await h.session.prompt("Warm fixture with cooperating hooks loaded.");
     const lastRequest = requests.at(-1);
     assert.equal(lastRequest.context_management, undefined);
-    const before = structuredClone(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE));
     const tokensBefore = goalState(h).tokensUsed;
     h.session.setThinkingLevel("low");
     await waitFor(() => h.sessionManager.getBranch().some((entry) => entry.type === "usage" && entry.kind === "cache_warm"),
@@ -266,12 +264,10 @@ for (const reverse of [false, true]) {
     await waitFor(() => goalState(h).tokensUsed === tokensBefore + 11);
     assert.deepEqual(requests.at(-1).input, lastRequest.input);
     assert.deepEqual(requests.at(-1).reasoning, lastRequest.reasoning);
-    assert.deepEqual(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE), before);
     const compacted = await h.session.compact();
     assert.notEqual(compacted.details?.kind, "pi-codex-compaction:automatic:v1");
     assert.equal(requests.some((r) => r.input.some((item) => item.type === "compaction_trigger")), false);
     assert.equal(goalState(h).tokensUsed, tokensBefore + 11 + compacted.usage.totalTokens);
-    assert.deepEqual(h.sessionManager.getBranch().filter((entry) => entry.customType === STATE_TYPE), before);
     assert.deepEqual(h.errors, []);
   });
 }
