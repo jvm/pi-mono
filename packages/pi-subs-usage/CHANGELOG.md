@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+- Add a package banner and clarify how to read subscription usage and reset times.
+
 ## [0.2.1] - 2026-12-13
 
 ### Changed

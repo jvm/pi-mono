@@ -1,47 +1,22 @@
 # pi-agentsmd
 
-Teach [Pi](https://pi.dev) and other coding agents how your repository works with one command.
+Give coding agents the test commands, build steps, and conventions they need to work in your repository. `/init` asks Pi's active model to draft `AGENTS.md` from the files already in the project.
 
-`pi-agentsmd` analyzes your project and creates a tailored `AGENTS.md` with the commands, conventions, and contribution guidance agents need to make better changes from their first turn.
-
-## Features
-
-- **One-command repository onboarding** — run `/init` to generate guidance at the repository root.
-- **Project-aware instructions** — the active model studies your structure, tooling, tests, and conventions instead of producing a generic template.
-- **Safe regeneration** — existing guidance stays untouched unless you explicitly pass `--force`.
-- **Proven foundation** — generation prompt is adapted from [OpenAI Codex](https://github.com/openai/codex) (Apache 2.0).
-
-## Installation
-
-Install from npm:
+## Install
 
 ```bash
 pi install npm:pi-agentsmd
 ```
 
-Install project-locally:
+Open Pi at the repository root and run `/init`. Review the generated commands before committing the file. The model is instructed not to run them.
 
-```bash
-pi install -l npm:pi-agentsmd
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-agentsmd
-```
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Usage
 
-### Generate AGENTS.md
+![pi-agentsmd](./banner.png)
 
-Run the `/init` command inside a repository:
-
-```
-/init
-```
-
-Pi will inspect executable configuration and repository documentation, then include only verified guidance that is useful for the project. This can cover:
+The prompt asks the model to check project configuration and documentation for:
 
 - Non-obvious structure and package boundaries
 - Exact build, test, lint, and type-check commands
@@ -50,7 +25,7 @@ Pi will inspect executable configuration and repository documentation, then incl
 - Conventions not enforced by tooling
 - Repository-specific security and completion criteria
 
-The generated file refers to authoritative project documents instead of duplicating them. The model is instructed not to run project commands or install dependencies during generation.
+It asks the model to link to existing guidance instead of copying it and to avoid installing dependencies.
 
 ### Update existing AGENTS.md
 
@@ -60,7 +35,7 @@ If `AGENTS.md` already exists, use `--force` to reconcile it:
 /init --force
 ```
 
-Force mode preserves accurate project guidance while correcting stale or duplicate information.
+Without `--force`, `/init` leaves an existing file alone. With `--force`, the model is asked to retain accurate guidance and correct stale or duplicate information. Review the diff before accepting it.
 
 ## How it works
 
@@ -68,15 +43,13 @@ The `/init` command sends a structured prompt to the active AI model. The model 
 
 ## Development
 
-Requirements:
-
-- Node.js >= 22.19.0
-- npm
+From the monorepo root:
 
 ```bash
-npm install
-npm run check
-npm run pack:dry-run
+npm ci
+npm run -w packages/pi-agentsmd check
+npm test -w packages/pi-agentsmd
+npm run -w packages/pi-agentsmd pack:dry-run
 ```
 
 ## Contributing

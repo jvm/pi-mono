@@ -1,7 +1,7 @@
 {
   "name": "pi-agentsmd",
-  "version": "0.2.1",
-  "description": "Generate AGENTS.md contributor guides for Pi repositories.",
+  "version": "0.2.2",
+  "description": "Use /init in Pi to draft AGENTS.md from a repository’s build commands, tests, and conventions.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -35,6 +35,7 @@
     "extensions",
     "src",
     "prompts",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

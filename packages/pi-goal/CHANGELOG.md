@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+- Add a package banner and explain how token budgets, deadlines, and provider retries affect automatic continuation.
+
 ## [0.5.0] - 2026-12-12
 
 - Keep provider diagnostics out of goal notices, count usage components when totals are zero, reject stale edits and bound timed reminders.

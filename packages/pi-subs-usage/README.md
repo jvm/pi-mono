@@ -1,32 +1,26 @@
 # pi-subs-usage
 
-See your active subscription’s usage in Pi’s footer. Run **`/subs-usage`** for the full reading, then press **Tab** to compare all configured subscriptions. The extension uses Pi-managed credentials. Native `openai` temporarily uses Pi's `openai-codex` login when available.
+Check how much of your subscription you've used and when your allowance resets without leaving Pi. The footer shows provider readings rather than estimates from the current session.
 
 ```text
 [5h █░░░░░ 19% ↻2h41m | 7d █░░░░░ 20% ↻Tue 07:00]
 ```
 
-- Six services: Codex, Claude, GitHub Copilot, Z.AI/GLM, OpenCode Go, and Mistral.
-- Provider-native windows and credit usage, not Pi session token estimates.
-- Banked Codex resets and personal GLM reset cards, separate from automatic window resets.
-- Startup preloading, periodic background refresh, instant cached provider/model switching, and a session-local off switch.
-- No browser cookies, CLI credential discovery, or separate usage login.
-
 ## Install
-
-From npm, after publication:
 
 ```bash
 pi install npm:pi-subs-usage
 ```
 
-From this repository:
+Run `/subs-usage` in Pi for details. Press **Tab** to compare configured subscriptions. The extension uses Pi-managed credentials and refreshes readings in the background. For `openai`, it can show the `openai-codex` login's usage, which may belong to a different account.
 
-```bash
-pi -e ./packages/pi-subs-usage/index.ts
-```
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
-Development and contract tests target Pi **1.10.0** and Node.js **>=22.19.0** only. The command-safety adapter still accepts stable Pi **1.x** releases without a minor-version allowlist and checks the required private metadata at runtime. Other major versions, prereleases, or incompatible metadata show `[background auth unavailable]` instead of attempting unsafe auth resolution. Other 1.x releases may pass those guards but are not supported test targets: runtime shape checks cannot detect a behavior change that preserves the same metadata shape.
+## Compatibility
+
+![pi-subs-usage](./banner.png)
+
+Use Node.js 22.19.0 or later. Background authentication accepts only stable Pi **1.x** releases and checks the required private metadata at runtime. Other major versions, prereleases, or incompatible metadata show `[background auth unavailable]`. Passing these checks does not guarantee compatibility: behavior can change without a change in metadata.
 
 Use Pi's normal `/login` or provider API-key setup, then select a supported model. This package does not add model providers or change inference settings.
 
@@ -39,7 +33,7 @@ All bars and percentages show **consumed** allowance. Any nonzero usage fills at
 | Service / Pi provider | What appears | Authentication |
 | --- | --- | --- |
 | Codex — `openai-codex` | Duration-based windows, normally 5h and 7d; matching model-specific windows and banked resets when supplied | Pi's resolved legacy ChatGPT OAuth bearer and its account ID |
-| Native OpenAI — `openai` | Codex account windows, or an unavailable status | Temporary fallback to Pi's `openai-codex` OAuth login, which may use a different account |
+| Native OpenAI — `openai` | Codex account windows, or an unavailable status | Pi's `openai-codex` OAuth login, which may use a different account |
 | Claude — `anthropic` | 5h, 7d, OAuth-app and selected-model weekly limits when returned; enabled extra-usage cap | Pi's resolved Claude subscription OAuth bearer, not an Anthropic API key |
 | Copilot — `github-copilot` | Premium/chat/completion allowances, unlimited indicators, or AI credits according to the response | Original GitHub token from the **same** Pi OAuth grant as the resolved inference token |
 | Z.AI/GLM — `zai`, `zai-coding-cn` | Coding Plan model-usage windows and personal 5h and weekly reset cards; MCP allowance excluded | Pi's resolved regional API key |
@@ -54,9 +48,7 @@ Missing optional windows are omitted. Missing or malformed quota data produces a
 
 ### Native OpenAI / Sign in with ChatGPT
 
-Pi's new `openai` login differs from legacy `openai-codex`. The native token is accepted by the public Responses API, but no numerical quota endpoint accepting it has been verified.
-
-Until a native endpoint is available, background monitoring for configured `openai` models uses Pi's `openai-codex` OAuth login for quota reads when that login is available. Selecting `openai` displays that cached usage:
+The extension does not use your `openai` chat token for quota reads. If you also have an `openai-codex` OAuth login, selecting `openai` displays the cached usage for that Codex account:
 
 ```text
 [5h █░░░░░ 19% ↻2h41m | 7d █░░░░░ 20% ↻Tue 07:00]
@@ -120,7 +112,7 @@ The footer puts exhausted windows first. Crowded readings drop bars, then reset 
 
 ### Command-backed credentials
 
-Pi 1.1 and 1.2 resolve `!command` API keys and headers synchronously, which can freeze the editor during background polling. This package therefore skips affected models and shows `[command auth unsupported]`. This applies to startup, automatic polls, and manual refreshes; `/subs-usage` does not override it.
+Resolving `!command` API keys or headers can run a command synchronously and freeze the editor. The extension skips affected models and shows `[command auth unsupported]`. This applies to startup, automatic polls, and manual refreshes; `/subs-usage` does not override it.
 
 The check covers configured provider keys and headers, hidden model-specific headers and overrides, extension-registered configuration, and stored API-key commands. A command header on one model does not disable other models with safe auth. Provider-level commands disable monitoring for that provider's models, conservatively including a configured key command that another credential could supersede. The native OpenAI fallback checks the Codex quota source, not unused native credentials.
 

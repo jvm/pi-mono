@@ -1,7 +1,7 @@
 {
   "name": "pi-skillful",
-  "version": "0.5.4",
-  "description": "Pi package with skill invocation and visibility improvements.",
+  "version": "0.5.5",
+  "description": "Invoke skills anywhere in a Pi prompt and choose which skills the model sees with /skillful.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -21,7 +21,8 @@
     "pi-package",
     "pi-extension",
     "pi",
-    "skills"
+    "skills",
+    "skill-discovery"
   ],
   "pi": {
     "extensions": [

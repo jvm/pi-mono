@@ -2,6 +2,10 @@
 
 ## Development
 
+Use the Node.js range in the root `package.json`. All workspaces test against the same Pi release, pinned in their `devDependencies` and the root lockfile. That pin identifies the test environment, not a minimum runtime version or a guarantee for other hosts.
+
+In user documentation, describe the capability people need. Include a version when it changes setup or compatibility, identifies a known limitation, or makes a measurement reproducible. Keep release history in the changelog.
+
 Run the root validation loop before opening a pull request unless the change is documentation-only:
 
 ```bash

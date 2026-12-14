@@ -27,11 +27,11 @@ Only a user command starts or renews a timed goal. The branch stores the absolut
 
 The package does not require API keys and does not read provider credentials. Its model tools can only inspect the current goal, create a new explicitly requested goal when none exists, or mark the current goal `complete`/`blocked`.
 
-On the supported Pi 1.10.0 runtime, `update_goal` uses Pi's
+`update_goal` uses Pi's
 `model-only` exposure. Codemode discovery and nested dispatch through
 `ctx.executeTool()` cannot reach it. A direct update must be the only tool call
 in its assistant turn, after the model has inspected verification results.
-Older runtimes are unsupported; there is no legacy nested-call fallback.
+This requires a host that enforces model-only exposure. There is no nested-call fallback.
 `get_goal` and `create_goal` remain callable from scripts.
 
 Those two tools expose a declared `{ goal }` summary through `structuredContent`,

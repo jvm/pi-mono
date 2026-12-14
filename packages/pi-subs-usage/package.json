@@ -1,7 +1,7 @@
 {
   "name": "pi-subs-usage",
-  "version": "0.2.1",
-  "description": "Show active AI subscription quotas and credit usage in Pi's status bar.",
+  "version": "0.2.2",
+  "description": "See subscription usage and reset times in Pi’s footer and compare configured accounts with /subs-usage.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -14,13 +14,33 @@
     "url": "https://github.com/jvm/pi-mono/issues"
   },
   "homepage": "https://github.com/jvm/pi-mono/tree/main/packages/pi-subs-usage#readme",
-  "keywords": ["pi-package", "pi-extension", "pi", "subscription", "usage", "quota", "codex", "claude", "copilot"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "subscription",
+    "usage",
+    "quota",
+    "codex",
+    "claude",
+    "copilot"
+  ],
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": [
+      "./index.ts"
+    ]
   },
   "files": [
-    "index.ts", "extensions", "src", "README.md", "LICENSE", "CHANGELOG.md",
-    "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md"
+    "index.ts",
+    "extensions",
+    "src",
+    "banner.png",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md"
   ],
   "scripts": {
     "check": "tsc --noEmit",

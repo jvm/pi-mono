@@ -1,16 +1,28 @@
 # pi-openai-media
 
-Find where a screen recording goes wrong or hear what a transcript missed. Inspect a recording locally, then approve a separate GPT-6.3 Astra review for timestamped observations.
+Find the moment a menu disappears in a screen recording or two speakers start talking over each other. Pi can inspect the file locally. Audio and video analysis sends media to OpenAI and requires your approval for each call.
 
-## Setup
+## Install
 
-Use Pi 1.10.0, Node.js >=22.19.0 and FFmpeg with ffprobe in `/usr/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. From this checkout load `pi -e ./packages/pi-openai-media`. Supply `PI_OPENAI_MEDIA_API_KEY` through your environment for analysis. Never paste the key into chat.
+```bash
+pi install npm:pi-openai-media
+```
+
+With FFmpeg and ffprobe installed, put a trusted recording in your trusted working directory. Ask Pi: “Use `inspect_media` to check the duration of demo.mp4.” This step does not upload the recording or require an API key.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+
+## Requirements
+
+![pi-openai-media](./banner.png)
+
+Use Node.js 22.19.0 or later and FFmpeg with ffprobe in `/usr/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. For GPT-6.3 Astra analysis, set `PI_OPENAI_MEDIA_API_KEY` in your environment. Never paste the key into chat.
 
 Only use trusted recordings inside a trusted working directory. Analysis requires Pi's interactive TUI, explicit confirmation per call and **separately billed OpenAI API access**, even when chat uses a subscription. No automatic retries or credential fallback.
 
 ## Examples
 
-- “Use `inspect_media` on demo.mp4. How long is it?” Local metadata, measured audio duration, decoded bytes and separate token estimates for context (10/second) and billing (20/second).
+- `inspect_media` reports local metadata, measured audio duration, decoded bytes and separate token estimates for context (10/second) and billing (20/second).
 - “Use `analyze_audio` on call.wav. When do the speakers overlap?” Sends the first audio track as mono 24 kHz PCM WAV, not the original video. By default the WAV is inline. Request `hosted: true` to upload the WAV through Files instead, with deletion and expiry as for hosted video. There is no automatic upload fallback.
 - “Use `analyze_video` on demo.mp4. When does the menu first disappear?” By default, the model requests metadata and samples from the local recording. Up to 32 frames, 120 seconds of audio, 12 reads and six Responses requests. Earlier samples can be billed again on replay.
 - “Review the entire demo.mp4 using hosted video.” With `hosted: true`, the original MP4 goes to OpenAI Files. The tool requests one-hour expiry and attempts immediate deletion after analysis, including failure or cancellation.

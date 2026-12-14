@@ -1,14 +1,24 @@
 # pi-fast
 
-Use provider fast modes in Pi when you need lower latency, while keeping the paid path off by default.
+Request faster processing for a Pi session without changing models. Fast mode is off by default. It can cost more or use more of your subscription quota, and the provider may still return the default tier.
 
-`pi-fast` requests Fast processing for supported OpenAI models with an API key or a ChatGPT subscription. After you enable it for the session or opt in to the global default, it requests `fast` for API-key access and `priority` for subscription compatibility.
+## Install
+
+```bash
+pi install npm:pi-fast
+```
+
+Select a [supported OpenAI model](#supported-models) in Pi. Run `/fast on` to request Fast mode or `/fast off` to return to normal processing.
+
+[Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
+![pi-fast](./banner.png)
+
 - **On-demand toggle** — use `/fast`, `/fast on`, `/fast off`, or `Ctrl+Shift+R`.
 - **API and subscription support** — use `openai` with either authentication method, or keep a legacy `openai-codex` login.
-- **Safe model guard** — only allowlisted models on supported provider/API pairs receive the Fast request field.
+- **Model selection** — Fast mode applies only to allowlisted models. The `openai` provider requires `openai-responses`; legacy `openai-codex` does not check the API identifier.
 - **Compact state** — the Pi footer uses Nerd Font lightning icons for on, off, and unavailable.
 - **Configurable default** — opt in once to start Fast mode on for every supported model.
 - **Session-local overrides** — command and shortcut changes reset to the configured default for each session.
@@ -50,20 +60,12 @@ and legacy `openai-codex`:
 - `gpt-5.6-sol`
 - `gpt-5.6-terra`
 
-The support list follows the upstream Codex catalog and OpenAI's API Fast documentation. It may need an update when model support changes. Other models are left untouched. Account, region, and plan restrictions still apply.
+This is the extension's allowlist, not a guarantee of provider availability.
+Account, region, and plan restrictions apply. Other models and requests marked
+for experimental persistent reasoning are left unchanged.
 
-Checked against the [OpenAI Codex model catalog](https://github.com/openai/codex/blob/ca466061d64f0b44f416135c7fd06aa7af850bbc/codex-rs/models-manager/models.json).
-[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) supports Fast, not Ultrafast. Requests already marked for experimental persistent reasoning are left unchanged.
-Both GPT-6.2 models advertise Fast in the [updated catalog](https://github.com/openai/codex/blob/7ce4437488c69950fe87f1d8ab4b00bdb4bbd193/codex-rs/models-manager/models.json) and the API Fast guide linked below. `gpt-6-cyber` stays disabled: Fast support has not been established.
-GPT-6.1 Sol, GPT-6.1 Terra and all three GPT-6 models advertise `priority` (Fast) processing.
-GPT-6.1 Terra was checked against the Codex catalog at
-[`32234dd`](https://github.com/openai/codex/blob/32234ddac478f362ef12f3bf3c26d1861ea54b4a/codex-rs/models-manager/models.json)
-and the API Fast documentation.
-The upstream Codex client defaults Sol and Luna to that tier; `pi-fast`
-still requires the session toggle or global opt-in.
-Use `/login openai` and select **Sign in with ChatGPT** on Pi 1.10.0.
-Pi 0.99.0 introduced this login on the OpenAI provider; 0.99.1 fixed its
-bundled login and added GPT-6.1 Sol. Both OpenAI API-key and ChatGPT OAuth
+For subscription access, run `/login openai` and select **Sign in with ChatGPT**.
+Both OpenAI API-key and ChatGPT OAuth
 requests use `openai-responses` at `https://api.openai.com/v1/responses`
 by default. The extension checks only Pi's OAuth status to select the request
 tier; it does not read credentials.
@@ -77,22 +79,10 @@ remains `https://chatgpt.com/backend-api/codex/responses`.
 | --- | --- | --- |
 | `openai` / `openai-responses` | API key; allowlisted models above | `fast`; API charges, no subscription fallback |
 | `openai` / `openai-responses` | `/login openai`, Sign in with ChatGPT; same allowlist | `priority`; plan usage, no API-key fallback |
-| Legacy `openai-codex` | Existing Codex OAuth; same allowlist | `priority`; subscription usage |
-| Other providers/APIs or non-allowlisted models | Any | Payload unchanged; footer shows the crossed-out bolt |
+| Legacy `openai-codex` / any API identifier | Existing Codex OAuth; same allowlist | `priority`; subscription usage |
+| Other providers, `openai` with another API, or non-allowlisted models | Any | Payload unchanged; footer shows the crossed-out bolt |
 
-This allowlist covers Fast only. Pi 1.6 handles Codex reasoning updates independently.
-
-OpenAI's [API Fast documentation](https://developers.openai.com/api/docs/guides/fast-mode)
-uses `fast` as the current spelling and accepts `priority` as an equivalent alias.
-The extension defaults to the current spelling for API-key access:
-
-| Access | Requested `service_tier` |
-| --- | --- |
-| `openai` with an API key | `fast` |
-| `openai` with ChatGPT OAuth | `priority` |
-| Legacy `openai-codex` | `priority` |
-
-Live checks with the new ChatGPT OAuth route rejected `fast` with HTTP 400
+Live checks with ChatGPT OAuth rejected `fast` with HTTP 400
 (`Unsupported service_tier: fast`), while `priority` completed successfully.
 The account catalog advertised Fast as `priority`, so subscription requests
 use that spelling directly. The extension checks authentication on each request,
@@ -108,9 +98,8 @@ inference. No API key was available for live API-key checks; automated tests
 cover its Pi transport, and the API `fast` parameter follows the official docs.
 
 Virtual-model selections are not eligible for this extension's Fast tier, even
-if their current physical dispatch is an allowlisted OpenAI model. On Pi 1.10.0,
-request hooks still see the virtual selection, not an authenticated physical
-request identity. The extension leaves the tier unchanged rather than guessing
+if they route to an allowlisted OpenAI model. The virtual selection alone does
+not identify the authenticated request. The extension leaves the tier unchanged rather than guessing
 from the payload or the previous response. Select a supported physical model
 to use this feature.
 
@@ -121,40 +110,15 @@ API pricing; ChatGPT OAuth requests use the authorized ChatGPT plan.
 Public API dollar prices and Pi's token-cost estimates are not your ChatGPT credit bill. Consult
 [API Fast documentation](https://developers.openai.com/api/docs/guides/fast-mode) and
 [Codex speed documentation](https://developers.openai.com/codex/speed)
-for rates and availability. The new ChatGPT plan-sharing route does not establish
-that its Fast usage multiplier matches legacy Codex.
+for rates and availability. Do not assume ChatGPT plan sharing and legacy Codex
+use the same Fast usage multiplier.
 
 The filled bolt means the extension requests Fast processing. It does not certify the
 tier delivered by the server. OpenAI may return `default` even when `fast` or
 `priority` was requested. No latency or billing multiplier guarantee is made.
 
-## Installation
+### Using Fast mode with compaction
 
-Install from npm:
-
-```bash
-pi install npm:pi-fast
-```
-
-Install project-locally with Pi's `-l` flag:
-
-```bash
-pi install -l npm:pi-fast
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-fast
-```
-
-For a one-off run without installing:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-fast
-```
-
-This is an npm-compatible TypeScript Pi package. There is no runtime build step.
 With `pi-codex-compaction` installed, the same Fast toggle applies to ordinary
 public OpenAI requests that enable server-side compaction. No separate
 direct-compaction event-bus adapter is needed or provided.
@@ -196,8 +160,8 @@ npm test -w packages/pi-fast
 npm run -w packages/pi-fast pack:dry-run
 ```
 
-For repeatable, credential-free coverage against a newer Pi's unmodified
-OpenAI provider, pass its installed package directory (Pi 0.99.1 or later):
+To test a Pi installation with native OpenAI OAuth support without using
+real credentials, pass its installed package directory:
 
 ```bash
 npm run -w packages/pi-fast smoke:native-openai -- /path/to/node_modules/@earendil-works/pi-coding-agent
@@ -207,12 +171,10 @@ This command uses only synthetic in-memory credentials and mocked HTTP. It
 checks subscription/API-key tier selection, toggles, and authentication switches
 without changing the monorepo's pinned dependencies or making live requests.
 It is separate from `test` for the explicit native-auth smoke test.
-Development and contract tests target Pi 1.10.0, including native OpenAI OAuth.
 
-Smoke test (Pi 1.10.0): sign in with ChatGPT on `openai`, then
-select `openai/gpt-6.1-sol`, enable `/fast on`, and send a short prompt.
-Check the filled bolt. Repeat with a legacy `openai-codex/gpt-6.1-sol` login,
-and with GPT-6 Astra, Sol, and Luna on both providers.
+Live smoke test: sign in with ChatGPT on `openai`, select a supported model,
+enable `/fast on`, and send a short prompt. Check the filled bolt. Repeat
+with a legacy `openai-codex` login if available.
 Switch to an OpenAI API-key session or a different provider and check
 the filled bolt for supported OpenAI Responses models and the crossed-out bolt for
 unsupported provider/API/model pairs. Run `/fast off` and check the outline bolt.

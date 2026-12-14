@@ -18,7 +18,7 @@ you trust. For eligible non-command configurations this package uses Pi's public
 trusted configuration, and OAuth refresh. The package does not directly read
 project configuration, execute processes, or implement its own credential refresh.
 
-The public auth resolver in Pi 1.1 and 1.2 can execute configured commands synchronously. An isolated
+Resolving credentials through Pi can execute configured commands synchronously. An isolated
 read-only compatibility adapter checks its already-loaded provider/model configuration,
 registered extension configuration, and raw credential metadata before quota auth.
 Pi's private `ModelRegistry.runtime`, `ModelRuntime.config`/`credentials`, and
@@ -62,7 +62,7 @@ Only the stored Pi grant whose access token exactly matches effective inference
 authorization can provide it. Enterprise Server credentials are not forwarded to
 github.com.
 
-When monitoring configured `openai` models, the package temporarily uses an available
+When monitoring configured `openai` models, the package uses an available
 Pi `openai-codex` OAuth login for quota reads. Its provider and resolved-auth
 origins must also match the Codex allowlist. Only Pi-resolved OAuth is eligible;
 raw stored tokens are never used to bypass a failed refresh. The compact display

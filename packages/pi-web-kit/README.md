@@ -1,14 +1,29 @@
 # pi-web-kit
 
-Give [Pi](https://pi.dev) current web knowledge, authoritative library docs, and real-world code examples without flooding model context.
+Look up a library version, find examples of an API in use, or check a claim against a web page. Pi can read a long page in chunks and search the cached text without fetching it again.
 
-`pi-web-kit` combines search, page reading, version-aware documentation, and code research behind five agent-ready tools with bounded, cache-aware output.
+## Install
+
+```bash
+pi install npm:pi-web-kit
+```
+
+Set the keys for the tools you want before starting Pi:
+
+- `EXA_API_KEY` enables `code_search` and the default web search and page fetch tools. You can choose another [provider](#providers) for search and fetch.
+- `CONTEXT7_API_KEY` enables `library_search` and `library_docs` for version-specific library documentation.
+
+To fetch a page without an API key, start `pi --web-provider-fetch markdown_new` and ask: “Read https://example.com and summarize it.”
+
+[Examples](#usage) · [Providers](#providers) · [Configuration](#configuration) · [Tools](#tools) · [Troubleshooting](#troubleshooting) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
+![pi-web-kit](./banner.png)
+
 - **Research the live web** — search current information and read single or multiple pages without leaving Pi.
 - **Use docs that match the task** — resolve libraries and retrieve focused, version-aware documentation with code examples.
-- **Find proven implementation patterns** — search practical usage, setup, migrations, and error context across real code.
+- **Find code examples** — search for setup steps, migrations, and error handling.
 - **Spend context wisely** — compact search results, chunked page reads, bounded output, and fetch caching keep research useful without overwhelming the model.
 - **Compose research in scripts** — typed results let codemode filter and join data without parsing model-facing text.
 - **Follow the active interaction mode** — web schemas are deferred when codemode is active and direct otherwise, with no exposure setting.
@@ -72,36 +87,9 @@ With active codemode, use namespace/tool discovery even at inline budget zero.
 Without active codemode, tools are direct. Typed extraction is not implemented;
 no page content is sent to a new inference provider.
 
-## Installation
+Use Node.js 22.19.0 or later and a Pi host with structured tool results.
 
-Install from npm:
-
-```bash
-pi install npm:pi-web-kit
-```
-
-Install project-locally with Pi's `-l` flag:
-
-```bash
-pi install -l npm:pi-web-kit
-```
-
-During local development from this monorepo:
-
-```bash
-pi install /path/to/pi-mono/packages/pi-web-kit
-```
-
-For a one-off test run without installing:
-
-```bash
-pi -e /path/to/pi-mono/packages/pi-web-kit --web-provider-fetch markdown_new --print "Fetch https://example.com"
-```
-
-This is an npm-compatible TypeScript Pi package. Bun is not required.
-Use Pi 1.10.0 and Node.js >=22.19.0 for the supported structured tool contracts.
-
-## Quick usage
+## Usage
 
 Search:
 
@@ -127,7 +115,7 @@ Fetch a long page in chunks:
 Fetch https://example.com/long-doc with limit 8000, then continue with offset 8000.
 ```
 
-Pi chooses `web_search` or `web_fetch` automatically when the request calls for it. You can also mention provider settings explicitly in prompts, but provider changes usually require config or CLI flags.
+Ask Pi to use `web_search` to find sources or `web_fetch` to read a known URL. Select providers in configuration or with CLI flags.
 
 ## Providers
 
@@ -269,7 +257,7 @@ and exclusions. Pi owns declaration updates; historical schemas in the
 conversation are not erased. The same selection rule applies in TUI, print,
 JSON and RPC. Optional tools still require their provider keys.
 
-Remove the earlier, unreleased `toolExposure` config key if present; it is rejected
+Remove `toolExposure` from your configuration if present; it is rejected
 rather than silently ignored. There is no `auto`, `direct`, or `deferred` override.
 
 ### CLI overrides
@@ -419,9 +407,7 @@ It does not send `outputSchema`, start Agent, or make a second API call.
 | Deep Search, `/search` with a Deep type | Iterative research; optional synthesis via `outputSchema` | Higher published price and latency than Auto; explicitly selected in `web_search` only |
 | Exa Agent, `/agent/runs` | Asynchronous, multi-step research, enrichment, verification, and optional data partners | Fixed-effort or metered run pricing; not used by this package |
 
-Exa lists no separate `objective` charge. That is not a claim of zero processing
-overhead or identical latency. Auto is currently $7 per 1,000 requests up to 10
-results; Deep types have separate prices. See [pricing](https://exa.ai/docs/admin/pricing.md).
+Check [Exa pricing](https://exa.ai/docs/admin/pricing.md) before choosing a search type. Auto and Deep have different rates.
 Structured source results do not request paid synthesis by default.
 
 ### `web_fetch`
@@ -505,8 +491,8 @@ Resolves packages, frameworks, SDKs, APIs, CLIs, and libraries to canonical libr
 
 Both Context7 tools prefer provider-enforced strict argument schemas when
 supported. Unsupported providers or schemas retain best-effort tool calling;
-local validation always applies. In Pi 1.10.0, Anthropic falls back because its
-strict schemas do not support these numeric bounds.
+local validation always applies. For example, a provider that cannot enforce
+the numeric bounds in these schemas falls back to best-effort tool calling.
 
 ### `library_docs`
 
@@ -732,19 +718,14 @@ Report security issues privately. See [SECURITY.md](SECURITY.md).
 
 ## Development
 
-Requirements:
-
-- Node.js >= 22.19.0
-- npm
-
-Common commands:
+From the monorepo root:
 
 ```bash
-npm install
-npm run check
-npm test
+npm ci
+npm run -w packages/pi-web-kit check
+npm test -w packages/pi-web-kit
 npm audit --omit=dev
-npm run pack:dry-run
+npm run -w packages/pi-web-kit pack:dry-run
 ```
 
 ### Context7 strict-sampling checks

@@ -1,7 +1,7 @@
 {
   "name": "pi-web-kit",
-  "version": "0.6.0",
-  "description": "Context-efficient web search and fetch tools for Pi.",
+  "version": "0.6.1",
+  "description": "Search the web, read pages in chunks, and look up library documentation and code examples in Pi.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -38,6 +38,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

@@ -1,8 +1,24 @@
 # pi-processes
 
-Keep long-running commands out of Pi's critical path without losing control of them.
+Run a test suite in the background while Pi works on something else, or keep a development server running. On macOS and Linux, Pi can report when a background job finishes without repeatedly checking its status.
 
-`pi-processes` extends Pi's `bash` tool with task-aware process execution on macOS and Linux. Keep ordinary shell calls unchanged, overlap a finite background job with independent work, or keep a service running. Background results arrive automatically; humans can inspect and stop processes without asking the model.
+## Install
+
+```bash
+pi install npm:pi-processes
+```
+
+**Before running a background job**, check that its output is safe to share. Pi can automatically send the end of the output to your model provider and save it in the session transcript.
+
+Ask Pi: “Run `npm test` in the background while you review the README.” Open `/processes` to follow output or stop the job.
+
+Use service mode for a development server that should run during this Pi session, for up to 24 hours. Reloading Pi, switching sessions, or quitting stops the server.
+
+[Requirements and migration](#requirements-and-migration) · [Tools](#tools) · [Command policy](#command-policy) · [Security and telemetry](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+
+## Features
+
+![pi-processes](./banner.png)
 
 - **Fast pipe path:** ordinary commands use Node's native pipes; the native PTY module loads only when requested.
 - **Interactive when needed:** every non-empty PTY input write requires your approval, including control characters.
@@ -39,32 +55,19 @@ This is a process runtime, **not a sandbox or subagent engine**. It replaces the
 
 The tool names and lifecycle are inspired by [OpenAI Codex](https://github.com/openai/codex). The runtime is independently implemented; Codex's sandbox and approval machinery are not ported.
 
-## Install
+## Requirements and migration
 
-The unified `bash` interface is unreleased; use a local checkout of both `pi-processes` and `pi-dcg` to test it. It replaces `exec_command`, with no compatibility alias. Update scripts to use `bash`, rename `cmd` to `command`, convert `timeout_ms` to `timeout` in seconds, and choose an explicit mode instead of the removed `yield_time_ms`, `notify_on_exit`, and `completion_mode` startup options. Managed commands retain bounded output in private temporary storage; see [SECURITY.md](SECURITY.md).
-
-Install the package:
-
-```bash
-pi install npm:pi-processes@0.3.0
-```
+`bash` replaces `exec_command`, with no compatibility alias. Update scripts to use `bash`, rename `cmd` to `command`, convert `timeout_ms` to `timeout` in seconds, and choose an explicit mode instead of the removed `yield_time_ms`, `notify_on_exit`, and `completion_mode` startup options. Managed commands retain bounded output in private temporary storage; see [SECURITY.md](SECURITY.md).
 
 For DCG startup protection, also install the companion guard release:
 
 ```bash
-pi install npm:pi-dcg@0.4.1
+pi install npm:pi-dcg
 ```
 
-`pi-dcg` requires a separately installed `dcg` executable. Its default bridge failure policy is fail-open; start Pi with `PI_DCG_ON_ERROR=block` to block startup when checks cannot run.
+`pi-dcg` requires a separately installed `dcg` executable. Its default bridge failure policy is fail-open; start Pi with `PI_DCG_ON_ERROR=block` to block commands when checks cannot run.
 
-From a local monorepo checkout:
-
-```bash
-npm install
-pi -e ./packages/pi-processes
-```
-
-Requirements: Node >=22.19.0, macOS or Linux, and Pi 1.10.0. Public API contracts target Pi 1.10.0 only. `node-pty` 1.2.0-beta.15 is an optional native dependency: pipes work without it, but `tty:true` fails explicitly if its binding cannot load. This exact upstream prerelease fixes the macOS helper's missing execute permission in stable 1.1.0; no runtime permission repair is needed. A source build may need a C/C++ toolchain, Python, and Node headers. Review npm's lifecycle-script policy if native installation is disabled.
+Use Node.js 22.19.0 or later on macOS or Linux. Ordinary pipes work without the optional `node-pty` dependency. Interactive commands with `tty:true` require its native binding and fail explicitly if it cannot load. A source build may need a C/C++ toolchain, Python, and Node headers. Check npm's lifecycle-script policy if the binding is missing.
 
 Do not load another extension that registers `bash` or `write_stdin` at the same time. This override delegates to the built-in executor, not another extension's bash override. It does not replace user `!`/`!!` execution or Pi's RPC control-channel shell command.
 
@@ -76,9 +79,10 @@ If you configure a restricted tool set, include `bash` to expose the unified int
 
 | Mode | Use when | Result |
 | --- | --- | --- |
-| `foreground` (default) | The next action needs the result, or no useful independent work remains | Wait for the final result; no extra completion message |
+| Omit `mode` | You want Pi's built-in Bash behavior | Wait for the result; no default timeout or `/processes` record |
+| `foreground` | The next action needs the result of a managed command | Wait for the final result; no extra completion message |
 | `background` | Finite work can overlap independent actions | Return promptly; automatically deliver final output to the current task |
-| `service` | A server, watcher or other indefinite process should stay running | Return promptly; no automatic completion turn |
+| `service` | A server or watcher should run during the session | Return promptly; up to 24 hours, no automatic completion turn |
 
 Do not edit a command's inputs while validation reads them. Re-run validation after relevant edits. `input_changes_observed` is a conservative warning that Pi's `edit`, `write` or `apply_patch` tools ran during the command; it is not a filesystem snapshot and cannot detect external changes.
 
@@ -238,11 +242,11 @@ In terminal mode the original launch card updates in place. Its symbol, text and
 
 ## Command policy
 
-Use the matching checkout of `pi-dcg` for the unreleased unified interface. It checks `bash.command` in the resolved `workdir` and seals all arguments, including execution mode, against later mutations. Published guards do not yet account for managed bash working directories.
+Use `pi-dcg` 0.4.2 or later for managed `bash` commands. It checks `bash.command` in the resolved `workdir` and seals all arguments, including execution mode, against later mutations.
 
 DCG is optional and inherits its configured fail-open/fail-closed policy. Set `PI_DCG_ON_ERROR=block` for bridge failures to block startup. Without a guard extension, startup follows Pi's normal local-tool behavior; this package does not add a startup confirmation.
 
-**DCG cannot safely validate partial interactive input.** The per-write confirmation is a separate human decision, not a DCG allow decision. Approving input can execute destructive commands or alter a shell's state. Bash hooks apply to the unified entry point, but must account for managed `workdir` and mode. They do not automatically cover `write_stdin`. The Pi 1.10.0 earlier-input-object replacement limitation described in pi-dcg also applies.
+**DCG cannot safely validate partial interactive input.** The per-write confirmation is a separate human decision, not a DCG allow decision. Approving input can execute destructive commands or alter a shell's state. Bash hooks must account for managed `workdir` and mode. They do not automatically cover `write_stdin`. If an earlier hook replaces the entire input object, the arguments DCG checks can differ from those Pi executes.
 
 See [SECURITY.md](SECURITY.md) for process-group and isolation limitations.
 

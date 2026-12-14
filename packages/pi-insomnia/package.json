@@ -1,7 +1,7 @@
 {
   "name": "pi-insomnia",
-  "version": "0.4.0",
-  "description": "Prevent macOS and Linux idle sleep while Pi agents are working.",
+  "version": "0.4.1",
+  "description": "Inhibit idle sleep on macOS and Linux while Pi works, then release the sleep lock automatically.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",
@@ -36,6 +36,7 @@
     "index.ts",
     "extensions",
     "src",
+    "banner.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

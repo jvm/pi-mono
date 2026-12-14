@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+- Add a package banner and clarify background output sharing, Bash execution modes, and service lifetimes.
+
 ## [0.5.0] - 2026-12-12
 
 ### Changed
