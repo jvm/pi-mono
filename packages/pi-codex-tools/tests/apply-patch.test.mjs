@@ -37,6 +37,21 @@ test("parses Codex add, delete, update, and move hunks", () => {
   );
 });
 
+applyTest("preflights and applies changes before the first @@ in order", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-codex-tools-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = join(cwd, "fixture.txt");
+  await writeFile(file, "one\ntwo\n");
+  const update = (first) => patch(`*** Update File: fixture.txt\n-${first}\n+ONE\n@@\n-two\n+TWO`);
+
+  await assert.rejects(applyPatch(update("missing"), { cwd }), /Failed to find expected lines/);
+  assert.equal(await readFile(file, "utf8"), "one\ntwo\n");
+  await applyPatch(update("one"), { cwd });
+  assert.equal(await readFile(file, "utf8"), "ONE\nTWO\n");
+  await applyPatch(patch("*** Update File: fixture.txt\n-ONE\n+first"), { cwd });
+  assert.equal(await readFile(file, "utf8"), "first\nTWO\n");
+});
+
 applyTest("applies a multi-file patch after preflighting all hunks", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-codex-tools-"));
   try {

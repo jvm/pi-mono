@@ -150,7 +150,10 @@ export function parseApplyPatch(input: string): ApplyPatchHunk[] {
           continue;
         }
 
-        current ??= { oldLines: [], newLines: [], lineKinds: [], endOfFile: false };
+        if (!current) {
+          current = { oldLines: [], newLines: [], lineKinds: [], endOfFile: false };
+          chunks.push(current);
+        }
         if (raw === "") {
           current.oldLines.push("");
           current.newLines.push("");
