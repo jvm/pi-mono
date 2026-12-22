@@ -247,8 +247,15 @@ function fallbackSummary(entries: SessionEntry[], ctx: ExtensionContext): string
   const projection = ctx.sessionManager.buildSessionProjection();
   const ids = new Set(entries.map((entry) => entry.id));
   const messages = projection.entries.filter((entry) => ids.has(entry.sourceEntry.id))
-    .flatMap((entry) => entry.messages).filter((message) => message.role !== "system" &&
-      !(message.role === "custom" && message.customType === "pi-goal-context"));
+    .flatMap((entry) => entry.messages).filter((message) => {
+      if (message.role === "system") return false;
+      if (message.role !== "custom") return true;
+      if (message.customType === "pi-goal-context") return false;
+      // @narumitw/pi-goal sends these one-turn instructions as hidden custom messages.
+      // Once serialized as text, the Goal extension can no longer filter them.
+      if (message.customType !== "pi-goal-continuation" && message.customType !== "goal-summary") return true;
+      return message.display !== false || !record(message.details) || typeof message.details.goalId !== "string";
+    });
   const text = serializeConversation(convertToLlm(messages));
   const excerpt = text.length > 12_000 ? `${text.slice(0, 4000)}\n[Excerpt omitted]\n${text.slice(-8000)}` : text;
   return `[${KIND}:${randomUUID()}]\nProvider checkpoint; the following is only a bounded readable fallback, not a full summary.\n${excerpt}`;

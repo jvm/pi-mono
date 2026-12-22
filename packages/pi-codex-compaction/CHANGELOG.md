@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Improved the clarity and consistency of user and contributor documentation.
 
+### Fixed
+
+- Keep hidden continuation and completion-summary prompts from `@narumitw/pi-goal` out of new readable checkpoint excerpts.
+
 ## [0.3.1] - 2026-12-14
 
 - Add a package banner and explain how server-side checkpoints work on supported requests.
