@@ -196,6 +196,26 @@ for (const mode of ["tui", "rpc"]) {
   });
 }
 
+test("closing the RPC menu saves slots without installing a terminal editor", { timeout: 5000 }, async () => {
+  const loaded = skill("rpc-slot");
+  await writeSettings(globalSettingsPath, { skillful: {} });
+  const { registeredCommands } = registerVisibility([commandForSkill(loaded)]);
+  const notices = [];
+  await registeredCommands.get("skillful").handler("", {
+    cwd: home, hasUI: true, mode: "rpc", isProjectTrusted: () => false,
+    ui: {
+      notify: (message) => notices.push(message),
+      custom: (factory) => new Promise((resolve) => {
+        const menu = factory({ requestRender() {} }, identityTheme, getKeybindings(), resolve);
+        menu.handleInput("1");
+        menu.handleInput("\x1b");
+      }),
+    },
+  });
+  assert.deepEqual(notices, []);
+  assert.equal(JSON.parse(await readFile(globalSettingsPath, "utf8")).skillful.toggleSlots[1], loaded.name);
+});
+
 test("RPC clients without custom component support receive a warning", async () => {
   const loadedSkill = skill("unsupported-rpc-menu");
   const { registeredCommands } = registerVisibility([commandForSkill(loadedSkill)]);
@@ -267,6 +287,14 @@ test("legacy control aliases do not advertise conflicting description keys", asy
   assert.doesNotMatch(menu.render(180).join("\n"), /Ctrl\+I details/);
   menu.handleInput("\t");
   assert.match(menu.render(180).join("\n"), /Type to search/);
+
+  await writeSettings(globalSettingsPath, { skillful: { descriptionKey: "backspace" } });
+  await registeredCommands.get("skillful").handler("", ctx);
+  menu.handleInput("z");
+  assert.match(menu.render(180).join("\n"), /No matching settings/);
+  menu.handleInput("\x7f");
+  assert.match(menu.render(180).join("\n"), /key-conflict/);
+  assert.doesNotMatch(menu.render(180).join("\n"), /Backspace details/);
 });
 
 test("skill descriptions keep the menu height stable", async () => {

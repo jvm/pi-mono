@@ -128,7 +128,7 @@ export async function refreshSessionSkillToggles(
   pi: ExtensionAPI,
   cwd: string,
   projectTrusted: boolean,
-  ui: SkillfulUi,
+  ui: SkillfulUi | undefined,
 ): Promise<void> {
   const settings = await readEffectiveSkillfulSettings(cwd, projectTrusted);
   const slots = configuredToggleSlots(pi, settings.toggleSlots);
@@ -141,6 +141,7 @@ export async function refreshSessionSkillToggles(
     slots.map(({ skillName }) => [skillName, previousActiveBySkill.get(skillName) ?? !settings.hiddenSkillSet.has(skillName)]),
   );
 
+  if (!ui) return;
   if (slots.length > 0 && !state.installedEditor) {
     installEditor(ui);
   } else if (slots.length === 0 && state.installedEditor) {

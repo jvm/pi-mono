@@ -35,6 +35,15 @@ import { isTopLevelSkill, listLoadedSkills, type LoadedSkillInfo } from "../skil
 import { hasActiveSessionSkillToggles, refreshSessionSkillToggles } from "./session-skill-toggles.js";
 const SCOPES: SkillfulScope[] = ["global", "project"];
 const DESCRIPTION_LINES = 2;
+// SettingsList forwards these actions to its search input.
+const SEARCH_ACTIONS = [
+  "tui.editor.undo", "tui.editor.deleteCharBackward", "tui.editor.deleteCharForward",
+  "tui.editor.deleteWordBackward", "tui.editor.deleteWordForward",
+  "tui.editor.deleteToLineStart", "tui.editor.deleteToLineEnd",
+  "tui.editor.yank", "tui.editor.yankPop", "tui.editor.cursorLeft", "tui.editor.cursorRight",
+  "tui.editor.cursorLineStart", "tui.editor.cursorLineEnd",
+  "tui.editor.cursorWordLeft", "tui.editor.cursorWordRight",
+] as const;
 const DESCRIPTION_DETAIL_CHROME_LINES = 6;
 const DESCRIPTION_DETAIL_MAX_LINES = 12;
 const DESCRIPTION_DETAIL_RESERVED_LINES = 2;
@@ -200,7 +209,8 @@ export default function skillVisibility(pi: ExtensionAPI) {
           theme,
           tui,
           notify: (message, type) => ctx.ui.notify(message, type),
-          onToggleSlotsChanged: () => refreshSessionSkillToggles(pi, ctx.cwd, projectTrusted, ctx.ui),
+          onToggleSlotsChanged: () =>
+            refreshSessionSkillToggles(pi, ctx.cwd, projectTrusted, ctx.mode === "tui" ? ctx.ui : undefined),
           done: () => done(true),
         }),
       );
@@ -428,7 +438,7 @@ class SkillfulVisibilityMenu implements Component {
       this.toggleSelectedSkillSlot(data as SkillToggleSlot);
       return;
     }
-    if (matchesKey(data, this.descriptionKeysByScope[this.scope])) {
+    if (matchesKey(data, this.descriptionKeysByScope[this.scope]) && !this.descriptionKeyConflictsWithExistingAction()) {
       if (this.selectedSkillName()) {
         this.descriptionExpanded = true;
         this.descriptionScroll = 0;
@@ -527,7 +537,8 @@ class SkillfulVisibilityMenu implements Component {
       ...this.keybindings.getKeys("tui.select.down"),
       ...(includePaging
         ? [...this.keybindings.getKeys("tui.select.pageUp"), ...this.keybindings.getKeys("tui.select.pageDown")]
-        : [Key.tab, Key.right, Key.shift(Key.tab), Key.left, ...SKILL_TOGGLE_SLOTS]),
+        : [Key.tab, Key.right, Key.shift(Key.tab), Key.left, ...SKILL_TOGGLE_SLOTS,
+          ...SEARCH_ACTIONS.flatMap((action) => this.keybindings.getKeys(action))]),
     ];
     const legacyControls = this.mode !== "tui" || this.tui.terminal?.kittyProtocolActive !== true;
     const descriptionKey = canonicalKeyId(this.descriptionKeysByScope[this.scope], legacyControls);
