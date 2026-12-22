@@ -71,6 +71,8 @@ credential binding, not storage or verification of user-chosen passwords.
 Rotation invalidates replay, including OAuth token refresh. The fallback is
 a bounded transcript excerpt, not a complete summary. The original history and
 fallback remain subject to the user's Pi session-file permissions and retention.
+New excerpts skip hidden `@narumitw/pi-goal` continuation and summary requests
+with a goal ID. Other hidden messages can still appear in the excerpt.
 
 Replay checks the canonical retained assistant and serialized output
 fingerprints. Before adoption, serialization uses the configured provider's

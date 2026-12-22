@@ -666,14 +666,26 @@ for (const provider of ["openai", codex]) test(`${provider}: credential rotation
   const h = await harness({ provider });
   try {
     h.manager.appendCustomMessageEntry("pi-goal-context", "obsolete-continuation-marker", false);
+    const goal = { goalId: "fixture" };
+    h.manager.appendCustomMessageEntry("pi-goal-continuation", "hidden-continuation", false, goal);
+    h.manager.appendCustomMessageEntry("goal-summary", "hidden-summary-request", false, goal);
+    h.manager.appendCustomMessageEntry("pi-goal-continuation", "visible-continuation", true, goal);
+    h.manager.appendCustomMessageEntry("goal-summary", "visible-summary", true, goal);
+    h.manager.appendCustomMessageEntry("goal-summary", "unrelated-summary", false);
+    h.manager.appendCustomMessageEntry("another-extension", "unrelated-hidden-context", false, goal);
     await h.session.prompt("old");
     if (provider === codex) {
       await h.credentials.modify(codex, async previous => ({ ...previous, access: `${codexToken}-rotated` }));
     } else await h.runtime.setRuntimeApiKey("openai", "sk-other-fixture");
     await h.session.prompt("new");
     assert.equal(requests[1].input.some((i) => i.type === "compaction"), false);
-    assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
-    assert.doesNotMatch(JSON.stringify(requests[1].input), /obsolete-continuation-marker/);
+    const fallback = JSON.stringify(requests[1].input);
+    assert.match(fallback, /bounded readable fallback/);
+    assert.doesNotMatch(fallback, /obsolete-continuation-marker|hidden-continuation|hidden-summary-request/);
+    assert.match(fallback, /visible-continuation/);
+    assert.match(fallback, /visible-summary/);
+    assert.match(fallback, /unrelated-summary/);
+    assert.match(fallback, /unrelated-hidden-context/);
   } finally { await h.close(); }
 });
 
