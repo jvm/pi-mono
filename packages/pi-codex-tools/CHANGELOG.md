@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- `apply_patch` now checks and applies changes before the first `@@`, including updates with no `@@` marker.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.
