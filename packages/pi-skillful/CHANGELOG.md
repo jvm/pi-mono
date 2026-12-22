@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Show the active `/skillful` scope even with plain themes such as Pi Web's. Allow RPC clients that support custom components to open the menu.
+- Keep description previews at two lines. Press `Space` (configurable via `descriptionKey`) to read the full description and Pi's Confirm key to toggle visibility.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

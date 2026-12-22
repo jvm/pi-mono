@@ -27,6 +27,8 @@ The maintainer will acknowledge your report as soon as possible. When a fix or w
 
 At startup, `@mocito/install-telemetry` sends a best-effort install/update ping to the configured telemetry endpoint once per package version unless CI, Pi offline/telemetry settings, or `enableInstallTelemetry: false` disables it. It contains only the package name/version and parsed platform/runtime/architecture; it does not include prompts, paths, configuration values, credentials, or provider responses.
 
+The `/skillful` menu exposes skill names, descriptions and visibility controls to the active UI client. Use a trusted client. Both terminal and RPC menus ignore project settings in untrusted projects and strip control characters from skill names and descriptions before display.
+
 ### Progressive skill loading and trust boundary
 
 `pi-skillful` extends Pi's skill discovery to ancestor directories above the git repository root, loading `.agents/skills/` from every parent directory up to the filesystem root (excluding `~/.agents/skills/`, which Pi already loads globally).
