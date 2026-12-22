@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-compaction",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Compact long Pi sessions inside supported OpenAI and Codex Responses requests without a separate summary call.",
   "type": "module",
   "license": "MIT",

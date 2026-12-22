@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - Show the active `/skillful` scope even with plain themes such as Pi Web's. Allow RPC clients that support custom components to open the menu.
