@@ -192,7 +192,9 @@ The extension does not change the default model.
   calls, and compaction items. Other output shapes leave history intact.
 - Replay requires the same provider, model, endpoint, auth mode, credential and relevant
   headers. Credential rotation, including OAuth refresh, conservatively uses
-  the readable excerpt rather than an unverified checkpoint.
+  the readable excerpt rather than an unverified checkpoint. New excerpts omit
+  the hidden prompts that `@narumitw/pi-goal` uses to continue work or request a
+  final summary. Visible messages and saved excerpts stay unchanged.
 - Edits or transforms of the retained assistant prevent stale raw replay. The
   fallback is a bounded excerpt, **not a complete summary**. Edits to history
   already compacted cannot retroactively change an opaque checkpoint.
