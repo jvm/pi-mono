@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-22
+
 ### Changed
 
 - Update the optional `node-pty` dependency to `1.2.0-beta.19` and remove the outdated version from the missing-binding error.

@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-tools",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Give supported OpenAI and Codex models a native apply_patch tool for multi-file edits in Pi.",
   "type": "module",
   "license": "Apache-2.0",

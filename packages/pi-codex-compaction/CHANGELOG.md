@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-22
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

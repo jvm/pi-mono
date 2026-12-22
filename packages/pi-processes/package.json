@@ -1,6 +1,6 @@
 {
   "name": "pi-processes",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Run background jobs and services in Pi on macOS and Linux. Inspect output and stop commands with /processes.",
   "type": "module",
   "license": "MIT",
