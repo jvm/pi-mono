@@ -190,6 +190,7 @@ interface ImageAuth {
 async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Promise<ImageAuth> {
 	for (const provider of [IMAGE_AUTH_PROVIDER, LEGACY_PROVIDER] as const) {
 		let token: string | undefined;
+		let accountId: string | null | undefined;
 		try {
 			if (typeof registry.getProviderAuth === "function") {
 				const resolved = await registry.getProviderAuth(provider);
@@ -206,6 +207,14 @@ async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Pr
 					throw new Error("Image credentials must use OAuth.");
 				}
 				token = resolved?.auth.apiKey;
+				if (provider === IMAGE_AUTH_PROVIDER) {
+					// Consume only our routing metadata, never arbitrary provider headers.
+					for (const [name, value] of Object.entries(resolved?.auth.headers ?? {})) {
+						if (name.toLowerCase() !== "chatgpt-account-id") continue;
+						if (accountId !== undefined) throw new Error("Duplicate image account header.");
+						accountId = value;
+					}
+				}
 				if (resolved && !token) throw new Error("Missing image access token.");
 			} else {
 				token = await registry.getApiKeyForProvider(provider);
@@ -213,7 +222,7 @@ async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Pr
 		} catch {
 			throw new Error(`Image authentication failed for ${provider}. Run /login ${IMAGE_AUTH_PROVIDER} again. No alternate account was used.`);
 		}
-		if (token) return { provider, token, accountId: extractImageAccountId(token) };
+		if (token) return { provider, token, accountId: extractImageAccountId(token, accountId) };
 	}
 	throw new Error(`Missing image OAuth credentials. Run /login ${IMAGE_AUTH_PROVIDER}. Pi's openai plan-sharing OAuth does not support images; API keys and Codex app credentials are not used.`);
 }

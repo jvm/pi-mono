@@ -7,7 +7,7 @@ process.env.PI_OFFLINE = "1";
 process.env.PI_TELEMETRY = "0";
 import { createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry } from "@earendil-works/pi-coding-agent";
-import { IMAGE_AUTH_PROVIDER } from "../.test-dist/src/image-oauth.js";
+import { createImageOAuth, IMAGE_AUTH_PROVIDER } from "../.test-dist/src/image-oauth.js";
 import { MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_MS } from "../.test-dist/src/codex-response.js";
 
 import extension, {
@@ -395,11 +395,55 @@ test("save=custom rejects a non-string configured saveDir before generation", as
   assert.equal(h.calls.length, 0);
 });
 
+test("opaque image login persists across restart and routes generation and editing without rediscovery", async t => {
+  const credentials = new InMemoryCredentialStore();
+  const login = createModels({ credentials });
+  const tokenUrl = "https://auth.openai.com/oauth/token";
+  const accounts = "https://chatgpt.com/backend-api/wham/accounts/check";
+  const usage = "https://chatgpt.com/backend-api/wham/usage";
+  const h = await harness(t, url => {
+    if (url === tokenUrl) return Response.json({ access_token: "opaque-access", refresh_token: "opaque-refresh", expires_in: 3600 });
+    if (url === accounts) return Response.json({ accounts: [{ id: "workspace-a", workspace_backend_origin: "NO_CONSTRAINT" }], default_account_id: "workspace-a" });
+    if (url === usage) return Response.json({ account_id: "workspace-a", email: "PRIVATE_EMAIL" });
+    return sseResponse();
+  }, provider => login.setProvider({ ...provider, auth: { oauth: createImageOAuth({ callbackPort: 0 }) } }));
+  let state;
+  await login.login(IMAGE_AUTH_PROVIDER, "oauth", {
+    signal: new AbortController().signal,
+    notify(event) { if (event.type === "auth_url") state = new URL(event.url).searchParams.get("state"); },
+    async prompt() { return `http://localhost:1455/auth/callback?state=${state}&code=test`; },
+  });
+  const saved = await credentials.read(IMAGE_AUTH_PROVIDER);
+  assert.equal(saved.accountId, "workspace-a");
+  assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_EMAIL/);
+  const restored = new InMemoryCredentialStore();
+  await restored.modify(IMAGE_AUTH_PROVIDER, async () => JSON.parse(JSON.stringify(saved)));
+  const restarted = createModels({ credentials: restored });
+  const tool = createTool(provider => restarted.setProvider(provider));
+  const ctx = { ...context(h.cwd), modelRegistry: new ModelRegistry(restarted) };
+  await writeFile(join(h.cwd, "ref.png"), PNG);
+  for (const params of [{}, { referencedImagePaths: ["ref.png"] }]) {
+    const result = await tool.execute("call", { prompt: "test", save: "none", ...params }, undefined, undefined, ctx);
+    assert.doesNotMatch(JSON.stringify(result), /opaque-|workspace-a|PRIVATE_EMAIL/);
+  }
+  const responses = "https://chatgpt.com/backend-api/codex/responses";
+  assert.deepEqual(h.calls.map(call => call.url), [tokenUrl, accounts, usage, responses, responses]);
+  for (const [i, request] of h.calls.entries()) {
+    assert.equal(request.redirect, "error");
+    if (i === 0) continue;
+    if (i < 3) assert.equal(request.method, "GET");
+    const headers = new Headers(request.headers);
+    assert.equal(headers.get("authorization"), "Bearer opaque-access");
+    assert.equal(headers.get("chatgpt-account-id"), i === 1 ? null : "workspace-a");
+  }
+});
+
 test("registered image provider refreshes stored OAuth and generates while chat uses openai", async (t) => {
   const token = jwt();
   const credentials = new InMemoryCredentialStore();
   await credentials.modify(IMAGE_AUTH_PROVIDER, async () => ({
-    type: "oauth", access: "expired-test-token", refresh: "test-only-refresh", expires: 0,
+    // A pre-metadata JWT still identifies the workspace after it expires.
+    type: "oauth", access: jwt().replace(/signature$/, "expired"), refresh: "test-only-refresh", expires: 0,
   }));
   let refreshes = 0;
   const models = createModels({ credentials });
@@ -552,6 +596,45 @@ test("tool sanitizes image OAuth refresh errors and does not fall back to anothe
     /login codex-images/.test(error.message) && !error.message.includes("PRIVATE_TOKEN_RESPONSE"));
   assert.equal(h.calls.length, 0);
   assert.deepEqual(authLookups, [IMAGE_AUTH_PROVIDER]);
+});
+
+test("opaque Images requests use only the owned account header and redact both routing values", async t => {
+  const h = await harness(t, () => Response.json({ data: [{ b64_json: PNG.toString("base64") }] }, {
+    headers: { "x-request-id": "opaque-access", "x-codex-imagegen-request-id": "workspace-a" },
+  }));
+  const ctx = context(h.cwd);
+  ctx.modelRegistry.getProviderAuth = async () => ({ source: "OAuth", auth: {
+    apiKey: "opaque-access", headers: { "ChatGPT-Account-Id": "workspace-a", "x-unrelated": "PRIVATE" },
+  } });
+  await writeFile(join(h.cwd, "ref.png"), PNG);
+  for (const params of [{}, { referencedImagePaths: ["ref.png"] }]) {
+    const result = await h.run({ transport: "images", ...params }, undefined, undefined, ctx);
+    const headers = new Headers(h.calls.at(-1).headers);
+    assert.equal(headers.get("authorization"), "Bearer opaque-access");
+    assert.equal(headers.get("chatgpt-account-id"), "workspace-a");
+    assert.equal(headers.has("x-unrelated"), false);
+    assert.doesNotMatch(JSON.stringify(result), /opaque-access|workspace-a|PRIVATE/);
+  }
+});
+
+test("missing, invalid or conflicting owned account metadata never triggers an alternate login or request", async t => {
+  const h = await harness(t, () => assert.fail("unexpected image request"));
+  for (const [apiKey, headers] of [
+    ["opaque-access", {}], ["opaque-access", { "chatgpt-account-id": "PRIVATE\n" }],
+    [jwt(), { "ChatGPT-Account-Id": "PRIVATE" }], ["broken.jwt.value", { "chatgpt-account-id": "PRIVATE" }],
+    ["opaque-access", { "chatgpt-account-id": "first", "ChatGPT-Account-Id": "second" }],
+  ]) {
+    const ctx = context(h.cwd);
+    const seen = [];
+    ctx.modelRegistry.getProviderAuth = async provider => {
+      seen.push(provider);
+      return { source: "OAuth", auth: { apiKey, headers } };
+    };
+    await assert.rejects(h.run({}, undefined, undefined, ctx), error =>
+      /login codex-images/.test(error.message) && !/PRIVATE|opaque-access/.test(error.message));
+    assert.deepEqual(seen, [IMAGE_AUTH_PROVIDER]);
+  }
+  assert.equal(h.calls.length, 0);
 });
 
 test("image OAuth failure does not retry with legacy auth and redacts tokens", async (t) => {
