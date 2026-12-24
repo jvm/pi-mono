@@ -16,7 +16,7 @@ import { StringEnum } from "../src/string-enum.js";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type AgentToolUpdateCallback, type AgentToolResult, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
-import { extractImageAccountId, imageAuthProvider, IMAGE_AUTH_PROVIDER } from "../src/image-oauth.js";
+import { extractImageAccountId, ImageAccountCheckPendingError, imageAuthProvider, IMAGE_AUTH_PROVIDER } from "../src/image-oauth.js";
 import { abortable, CodexRequestError, httpFailure, MAX_IMAGE_BYTES, parseCodexImages, parseCodexSse, withRequestDeadline, type ParsedCodexResponse } from "../src/codex-response.js";
 import { ARTIFACT_ENTRY, RESERVATION_ENTRY, artifactRecord, artifactReservation, readArtifactManifest, branchArtifacts, reserveArtifact, type ImageArtifact } from "../src/artifacts.js";
 import { admitGeneration } from "../src/admission.js";
@@ -219,7 +219,11 @@ async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Pr
 			} else {
 				token = await registry.getApiKeyForProvider(provider);
 			}
-		} catch {
+		} catch (error) {
+			// Pi wraps provider errors. A kept login needs a retry, not a new login.
+			for (let cause = error, depth = 0; cause instanceof Error && depth < 5; cause = cause.cause, depth++) {
+				if (cause instanceof ImageAccountCheckPendingError) throw new Error(`${cause.message} No alternate account was used.`);
+			}
 			throw new Error(`Image authentication failed for ${provider}. Run /login ${IMAGE_AUTH_PROVIDER} again. No alternate account was used.`);
 		}
 		if (token) return { provider, token, accountId: extractImageAccountId(token, accountId) };

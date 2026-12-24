@@ -14,11 +14,28 @@ const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}/auth/callback`;
 const AUTH_CLAIM = "https://api.openai.com/auth";
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const TOKEN_TIMEOUT_MS = 30_000;
+// Matches the validity window in which Pi refreshes a credential.
+const PENDING_MIN_VALIDITY_MS = 5 * 60_000;
 const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
 const LOGIN_HINT = `Run /login ${IMAGE_AUTH_PROVIDER} again.`;
 
 class ImageOAuthDeniedError extends Error {
 	constructor() { super(`Image OAuth authorization was denied. ${LOGIN_HINT}`); }
+}
+
+/** The provider answered and contradicts the expected account. Never retried or stored. */
+class AccountMismatchError extends Error {}
+
+class MetadataStatusError extends Error {
+	constructor(readonly status: number) { super(); }
+}
+
+/** The rotated login is stored, but its account is not yet confirmed. A later call retries the check. */
+export class ImageAccountCheckPendingError extends Error {
+	constructor() {
+		super("The ChatGPT account check for image login is temporarily unavailable. Your login was kept. Try again shortly.");
+		this.name = "ImageAccountCheckPendingError";
+	}
 }
 
 function isOpaque(token: string): boolean {
@@ -126,7 +143,7 @@ async function oauthJson(url: string, options: RequestInit, deadline: AbortSigna
 	const response = await abortable(fetch(url, { ...options, redirect: "error", signal: deadline }), deadline);
 	if (response.status !== 200 || Number(response.headers.get("content-length")) > MAX_TOKEN_RESPONSE_BYTES || !response.body) {
 		void response.body?.cancel().catch(() => undefined);
-		throw new Error();
+		throw new MetadataStatusError(response.status);
 	}
 	const reader = response.body.getReader();
 	const blocks: Uint8Array[] = [];
@@ -159,8 +176,15 @@ type AccountHints = { account_id?: unknown; chatgpt_account_id?: unknown };
 
 function checkIdentity(source: AccountHints, accountId: string): void {
 	for (const value of [source.account_id, source.chatgpt_account_id]) {
-		if (value != null && value !== accountId) throw new Error();
+		if (value != null && value !== accountId) throw new AccountMismatchError();
 	}
+}
+
+type InventoryEntry = AccountHints & Record<string, unknown>;
+
+/** Deactivated or inaccessible workspaces cannot own this bearer, so they do not make the choice ambiguous. */
+function isUsable(entry: InventoryEntry): boolean {
+	return (entry.is_deactivated ?? false) === false && (entry.can_access_with_session ?? true) === true;
 }
 
 async function resolveTokenAccount(
@@ -177,26 +201,65 @@ async function resolveTokenAccount(
 
 	const headers = { accept: "application/json", Authorization: `Bearer ${access}` };
 	const inventory = await oauthJson("https://chatgpt.com/backend-api/wham/accounts/check", { method: "GET", headers }, deadline);
-	if (!Array.isArray(inventory.accounts) || inventory.accounts.length !== 1
+	// An unreadable or partial inventory proves nothing about the account.
+	if (!Array.isArray(inventory?.accounts) || !inventory.accounts.length
+		|| inventory.accounts.some((entry: unknown) => entry === null || typeof entry !== "object")
 		|| (inventory.inventory_complete != null && inventory.inventory_complete !== true)) throw new Error();
-	const [entry] = inventory.accounts;
+	const usable = (inventory.accounts as InventoryEntry[]).filter(isUsable);
+	if (usable.length !== 1) throw new AccountMismatchError();
+	const [entry] = usable;
 	const accountId = extractImageAccountId(access, entry.id);
-	if (accountId === refresh || inventory.default_account_id !== accountId || (expected !== undefined && expected !== accountId)) throw new Error();
+	if (accountId === refresh || inventory.default_account_id !== accountId || (expected !== undefined && expected !== accountId)) throw new AccountMismatchError();
 	checkIdentity(tokens, accountId);
 	checkIdentity(inventory, accountId);
 	checkIdentity(entry, accountId);
 	// NO_CONSTRAINT means retain the original host. Never follow a server-supplied URL.
 	const origin = entry.workspace_backend_origin;
-	if ((entry.is_deactivated ?? false) !== false || (entry.can_access_with_session ?? true) !== true
-		|| (entry.is_fedramp_compliant_workspace ?? false) !== false
-		|| (origin != null && !["NO_CONSTRAINT", "https://chatgpt.com", "https://chatgpt.com/"].includes(origin))) throw new Error();
+	if ((entry.is_fedramp_compliant_workspace ?? false) !== false
+		|| (origin != null && !["NO_CONSTRAINT", "https://chatgpt.com", "https://chatgpt.com/"].includes(origin as string))) throw new AccountMismatchError();
 	// Scoped usage can echo the header. Check consistency, never use it to select a workspace.
 	const usage = await oauthJson("https://chatgpt.com/backend-api/wham/usage", {
 		method: "GET", headers: { ...headers, "chatgpt-account-id": accountId },
 	}, deadline);
-	if (usage.account_id !== accountId) throw new Error();
+	if (typeof usage?.account_id !== "string" || !usage.account_id) throw new Error();
 	checkIdentity(usage, accountId);
 	return accountId;
+}
+
+/**
+ * The token endpoint has already consumed the old refresh token here. Keep the
+ * new tokens unless the provider positively reports another account. toAuth
+ * refuses a pending credential, and expires: 0 makes Pi call refresh again.
+ */
+async function resolveRotatedAccount(
+	tokens: AccountHints & { access_token: string; refresh_token: string }, expires: number, deadline: AbortSignal, expected: string,
+): Promise<OAuthCredential> {
+	const credential = { type: "oauth" as const, access: tokens.access_token, refresh: tokens.refresh_token, accountId: expected };
+	try {
+		await resolveTokenAccount(tokens, deadline, expected);
+		return { ...credential, expires };
+	} catch (error) {
+		if (error instanceof AccountMismatchError || !isOpaque(tokens.access_token)
+			|| tokens.access_token === tokens.refresh_token || expected === tokens.refresh_token) throw error;
+		return { ...credential, expires: 0, pendingExpires: expires };
+	}
+}
+
+/** Retry only the account check while a pending access token is still valid, without rotating again. */
+async function recheckPending(credential: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential | undefined> {
+	const expires = credential.pendingExpires;
+	if (typeof expires !== "number" || expires <= Date.now() + PENDING_MIN_VALIDITY_MS) return undefined;
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(TOKEN_TIMEOUT_MS)]);
+	try {
+		const accountId = storedAccountId(credential);
+		await resolveTokenAccount({ access_token: credential.access, refresh_token: credential.refresh }, deadline, accountId);
+		return { type: "oauth", access: credential.access, refresh: credential.refresh, expires, accountId };
+	} catch (error) {
+		// A rejected bearer cannot recover by waiting. Rotate it instead.
+		if (error instanceof MetadataStatusError && error.status === 401) return undefined;
+		if (error instanceof AccountMismatchError) throw new Error(`Image OAuth account changed. ${LOGIN_HINT}`);
+		return credential;
+	}
 }
 
 async function requestTokens(body: URLSearchParams, signal: AbortSignal, previous?: OAuthCredential): Promise<OAuthCredential> {
@@ -213,7 +276,8 @@ async function requestTokens(body: URLSearchParams, signal: AbortSignal, previou
 			|| typeof data.expires_in !== "number" || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error();
 		const expires = Date.now() + data.expires_in * 1000;
 		if (!Number.isSafeInteger(expires)) throw new Error();
-		const accountId = await resolveTokenAccount(data, deadline, expected);
+		if (expected !== undefined) return await resolveRotatedAccount(data, expires, deadline, expected);
+		const accountId = await resolveTokenAccount(data, deadline);
 		return { type: "oauth", access: data.access_token, refresh: data.refresh_token, expires, accountId };
 	} catch {
 		// Never expose token responses, refresh tokens, codes, or fetch exceptions.
@@ -281,12 +345,15 @@ export function createImageOAuth(options: ImageOAuthOptions = {}): OAuthAuth {
 			if (typeof credential.refresh !== "string" || !credential.refresh || credential.refresh.length > MAX_TOKEN_RESPONSE_BYTES) {
 				throw new Error(`Missing image OAuth refresh token. ${LOGIN_HINT}`);
 			}
+			const rechecked = await recheckPending(credential, signal);
+			if (rechecked) return rechecked;
 			return requestTokens(new URLSearchParams({
 				grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: credential.refresh,
 			}), signal, credential);
 		},
 		async toAuth(credential) {
 			const accountId = storedAccountId(credential);
+			if (credential.pendingExpires !== undefined) throw new ImageAccountCheckPendingError();
 			return { apiKey: credential.access, headers: { "chatgpt-account-id": accountId } };
 		},
 	};

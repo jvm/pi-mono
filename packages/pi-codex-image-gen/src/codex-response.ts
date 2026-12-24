@@ -7,6 +7,7 @@ export const MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_ERROR_BYTES = 16 * 1024;
 const MAX_TEXT_CHARS = 4000;
+const MIN_SECRET_PREFIX = 6;
 
 export interface ReportedImage {
 	model?: string;
@@ -42,6 +43,15 @@ function text(value: unknown, secrets: string[] = []): string {
 	let result = value;
 	for (const secret of secrets) {
 		if (secret) result = result.split(secret).join("[redacted]");
+	}
+	// The text bound can cut any known credential, including an opaque one. Hide
+	// a trailing prefix that is long enough to be more than coincidence.
+	for (const secret of secrets) {
+		for (let length = Math.min(secret.length - 1, result.length); length >= MIN_SECRET_PREFIX; length--) {
+			if (!result.endsWith(secret.slice(0, length))) continue;
+			result = `${result.slice(0, -length)}[redacted]`;
+			break;
+		}
 	}
 	// Also hide a JWT cut short by the text bound; exact-token matching alone
 	// cannot redact a credential that arrives across the truncation boundary.

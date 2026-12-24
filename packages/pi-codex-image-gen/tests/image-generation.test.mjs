@@ -8,7 +8,7 @@ process.env.PI_TELEMETRY = "0";
 import { createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { createImageOAuth, IMAGE_AUTH_PROVIDER } from "../.test-dist/src/image-oauth.js";
-import { MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_MS } from "../.test-dist/src/codex-response.js";
+import { parseCodexSse, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_MS } from "../.test-dist/src/codex-response.js";
 
 import extension, {
   abortableDelay,
@@ -436,6 +436,51 @@ test("opaque image login persists across restart and routes generation and editi
     assert.equal(headers.get("authorization"), "Bearer opaque-access");
     assert.equal(headers.get("chatgpt-account-id"), i === 1 ? null : "workspace-a");
   }
+});
+
+test("a failed account check after rotation asks for a retry, then generation recovers", async t => {
+  let down = true;
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => ({
+    type: "oauth", access: "opaque-old", refresh: "refresh-old", expires: 0, accountId: "workspace-a",
+  }));
+  const models = createModels({ credentials });
+  const h = await harness(t, url => {
+    if (url.endsWith("/oauth/token")) return Response.json({ access_token: "opaque-access", refresh_token: "opaque-refresh", expires_in: 3600 });
+    if (url.endsWith("/accounts/check")) return down ? new Response("PRIVATE", { status: 503 })
+      : Response.json({ accounts: [{ id: "workspace-a" }], default_account_id: "workspace-a" });
+    if (url.endsWith("/wham/usage")) return Response.json({ account_id: "workspace-a" });
+    return sseResponse();
+  }, provider => models.setProvider(provider));
+  const ctx = { ...context(h.cwd), modelRegistry: new ModelRegistry(models) };
+  const run = () => h.tool.execute("call", { prompt: "test", save: "none" }, undefined, undefined, ctx);
+  await assert.rejects(run(), error => /login was kept\. Try again shortly/.test(error.message)
+    && !/Run \/login|PRIVATE|opaque|workspace-a/.test(error.message));
+  assert.ok(!h.calls.some(call => call.url.endsWith("/responses")), "an unconfirmed account sends no image request");
+  down = false;
+  await run();
+  assert.deepEqual(h.calls.map(call => call.url.split("/").at(-1)), ["token", "check", "check", "usage", "responses"]);
+});
+
+test("a credential cut by the text bound is redacted for opaque and JWT bearers", async t => {
+  const opaque = "nono_Zk3vQ8sLw1Xy7Rb2Tn5Hd9Jc4Mf6Pg0";
+  for (const secret of [opaque, jwt()]) for (const kept of [6, 7, 20, secret.length - 1, secret.length]) {
+    const prefix = "a ".repeat(2000).slice(0, 4000 - kept - 1) + " ";
+    const whole = prefix + secret + " tail";
+    // Deliver in one delta and split inside the credential.
+    for (const deltas of [[whole], [whole.slice(0, 3995), whole.slice(3995)]]) {
+      const events = [...deltas.map(delta => ({ type: "response.output_text.delta", delta })), { type: "response.completed", response: {} }];
+      const response = new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+      const parsed = await parseCodexSse(response, new AbortController().signal, [secret, "workspace-a"]);
+      assert.ok(!parsed.text[0].includes(secret.slice(0, 6)), `kept ${kept}`);
+      assert.ok(parsed.text[0].length <= 4000);
+    }
+  }
+});
+
+test("ordinary text that ends like a short credential prefix is unchanged", async () => {
+  const response = new Response(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Done: nono_" })}\n\ndata: {"type":"response.completed","response":{}}\n\n`);
+  assert.deepEqual((await parseCodexSse(response, new AbortController().signal, ["nono_Zk3vQ8"])).text, ["Done: nono_"]);
 });
 
 test("registered image provider refreshes stored OAuth and generates while chat uses openai", async (t) => {
