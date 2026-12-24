@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-image-gen",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "Generate and edit images in Pi with a ChatGPT subscription, using prompts or up to five reference images.",
   "type": "module",
   "license": "Apache-2.0",
