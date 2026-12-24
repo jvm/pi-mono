@@ -1,4 +1,8 @@
-# Security
+# Security Policy
+
+## Supported versions
+
+Security fixes apply to the latest release of `pi-codex-sound`.
 
 ## Reporting a vulnerability
 
@@ -14,6 +18,8 @@ In the private report, include:
 - A possible fix or workaround, if you know one.
 
 Remove credentials, personal data, and sensitive output from examples.
+
+The maintainer will acknowledge your report as soon as possible. When a fix or workaround is available, the maintainer will coordinate disclosure with you.
 
 ## Security model
 

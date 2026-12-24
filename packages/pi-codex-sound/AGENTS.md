@@ -1,4 +1,4 @@
-# pi-codex-sound
+# pi-codex-sound Guidelines
 
 Root `AGENTS.md` applies.
 
@@ -11,8 +11,6 @@ Root `AGENTS.md` applies.
 - Download only from the expected OpenAI file hosts, without redirects or auth headers. Never overwrite a different file.
 - Do not copy text or scripts from OpenAI's proprietary Sound plugin.
 
-The hosted interface is private and can change. `src/client.ts` owns auth and the request, `src/files.ts` owns downloads.
-
 ## Validation
 
 ```bash
@@ -22,3 +20,7 @@ npm run -w packages/pi-codex-sound pack:dry-run
 ```
 
 Tests use synthetic replies. Live smoke test: load the package with `pi -e`, then call `codex_sound_list`. Generating a clip uses plan limits and needs approval.
+
+## Architecture
+
+The hosted interface is private and can change. `src/client.ts` owns auth and the request. `src/files.ts` owns downloads. `extensions/index.ts` registers the three tools and maps provider errors to fixed messages.
