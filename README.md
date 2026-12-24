@@ -52,6 +52,7 @@ Use the exact package name in the install command. Select a package below for se
 | --- | --- | --- |
 | Look up an API or a code example | [pi-web-kit](./packages/pi-web-kit) | Search the web, read pages in chunks, and retrieve library documentation. |
 | Generate or edit images | [pi-codex-image-gen](./packages/pi-codex-image-gen) | Use a ChatGPT subscription and up to five reference images. The Pi tools never switch to API billing. |
+| Generate sound effects and music | [pi-codex-sound](./packages/pi-codex-sound) | Use a ChatGPT subscription to create WAV clips. No Codex CLI or API key needed. |
 | Review recordings | [pi-openai-media](./packages/pi-openai-media) | Inspect files locally with FFmpeg. Each remote analysis requires approval and a separately billed OpenAI API key. |
 
 ### Run commands and long tasks
