@@ -229,11 +229,293 @@ test("Pi serializes refresh and persists the rotated image credential once", asy
   assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).refresh, REFRESH);
 });
 
+function mockDiscovery(t, fixtures) {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, ...init });
+    const { access = "opaque-new", accounts, usage } = fixtures;
+    if (url === "https://auth.openai.com/oauth/token") {
+      return Response.json({ access_token: access, refresh_token: REFRESH, expires_in: 3600, ...fixtures.metadata });
+    }
+    const reply = url.endsWith("/accounts/check") ? accounts : usage;
+    return typeof reply === "function" ? reply(init) : Response.json(reply);
+  };
+  return requests;
+}
+
+const inventory = { accounts: [{ id: "test-account" }], default_account_id: "test-account" };
+const scopedUsage = { account_id: "test-account" };
+const expired = { type: "oauth", access: "opaque-old", refresh: "old-refresh", expires: 0, accountId: "test-account" };
+
+test("refresh checks the new bearer against the same account and persists rotation once", async t => {
+  const requests = mockDiscovery(t, { accounts: inventory, usage: scopedUsage });
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => expired);
+  const models = createModels({ credentials });
+  models.setProvider(imageAuthProvider);
+  const [result] = await Promise.all([models.getAuth(IMAGE_AUTH_PROVIDER), models.getAuth(IMAGE_AUTH_PROVIDER)]);
+  assert.equal(result.auth.apiKey, "opaque-new");
+  assert.equal(result.auth.headers["chatgpt-account-id"], "test-account");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].body.get("refresh_token"), expired.refresh);
+  assert.ok(requests.slice(1).every(req => req.headers.Authorization === "Bearer opaque-new"));
+  const saved = await credentials.read(IMAGE_AUTH_PROVIDER);
+  assert.equal(saved.refresh, REFRESH);
+  assert.equal(saved.accountId, expired.accountId);
+});
+
+test("refresh cannot switch workspaces; a deliberate new login can", async t => {
+  const accounts = { accounts: [{ id: "other-workspace" }], default_account_id: "other-workspace" };
+  const requests = mockDiscovery(t, { accounts, usage: { account_id: "other-workspace" } });
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => expired);
+  const models = createModels({ credentials });
+  models.setProvider({ ...imageAuthProvider, auth: { oauth: isolatedOAuth().oauth } });
+  await assert.rejects(models.getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+  assert.equal(requests.length, 2, "must stop before sending a different workspace header");
+  assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), expired);
+  await models.login(IMAGE_AUTH_PROVIDER, "oauth", interaction(async url => callback(url)).value);
+  assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).accountId, "other-workspace");
+});
+
+test("JWT refresh checks prior claims even for credentials without stored account metadata", async t => {
+  const requests = mockDiscovery(t, { access: jwt("other-workspace") });
+  const old = { ...expired, access: jwt(), accountId: undefined };
+  await assert.rejects(imageOAuth.refresh(old, new AbortController().signal), /login codex-images/);
+  assert.equal(requests.length, 1);
+});
+
+test("an unidentifiable opaque login cannot rotate into a different JWT account", async t => {
+  const requests = mockDiscovery(t, { access: jwt("other-workspace") });
+  const credentials = new InMemoryCredentialStore();
+  const incomplete = { ...expired, accountId: undefined };
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => incomplete);
+  const models = createModels({ credentials });
+  models.setProvider(imageAuthProvider);
+  await assert.rejects(models.getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), incomplete);
+});
+
+test("stored refresh material cannot become a routing header", async () => {
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => ({ ...expired, expires: Date.now() + 3600000, accountId: expired.refresh }));
+  const models = createModels({ credentials });
+  models.setProvider(imageAuthProvider);
+  await assert.rejects(models.getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+});
+
+test("conflicting token response metadata is never used to select or change an account", async t => {
+  const fixtures = { accounts: inventory, usage: scopedUsage, metadata: { chatgpt_account_id: "other-workspace" } };
+  const requests = mockDiscovery(t, fixtures);
+  for (const access of [jwt(), "opaque-new"]) {
+    fixtures.access = access;
+    await assert.rejects(isolatedOAuth().oauth.login(interaction(async url => callback(url)).value), /login codex-images/);
+  }
+  assert.ok(requests.every(req => !req.url.endsWith("/usage")));
+});
+
+test("opaque login rejects ambiguous or unsafe discovery before sending an account header", async t => {
+  const entry = extra => ({ ...inventory, accounts: [{ id: "test-account", ...extra }] });
+  const fixtures = { usage: scopedUsage };
+  const requests = mockDiscovery(t, fixtures);
+  for (const accounts of [
+    {}, { accounts: [] }, { accounts: inventory.accounts }, { ...inventory, inventory_complete: false },
+    { ...inventory, accounts: [...inventory.accounts, { id: "other" }] }, { ...inventory, default_account_id: "other" },
+    entry({ is_deactivated: true }), entry({ can_access_with_session: false }), entry({ is_fedramp_compliant_workspace: true }),
+    entry({ workspace_backend_origin: "https://private.example" }), entry({ chatgpt_account_id: "other" }),
+    { ...inventory, account_id: "other" },
+    ...["", "PRIVATE\r\n", "x".repeat(129), REFRESH, "opaque-new"].map(id => ({ accounts: [{ id }], default_account_id: id })),
+  ]) {
+    fixtures.accounts = accounts;
+    requests.length = 0;
+    await assert.rejects(isolatedOAuth().oauth.login(interaction(async url => callback(url)).value), /login codex-images/);
+    assert.equal(requests.length, 2);
+  }
+});
+
+function pi(credentials, provider = imageAuthProvider) {
+  const models = createModels({ credentials });
+  models.setProvider(provider);
+  return models;
+}
+
+async function store(credential = expired) {
+  const credentials = new InMemoryCredentialStore();
+  await credentials.modify(IMAGE_AUTH_PROVIDER, async () => credential);
+  return credentials;
+}
+
+test("refresh rejects a positively different account without exposing it", async t => {
+  const fixtures = { accounts: inventory };
+  const requests = mockDiscovery(t, fixtures);
+  for (const [accounts, usage] of [
+    [inventory, { account_id: "PRIVATE_OTHER" }],
+    [inventory, { ...scopedUsage, chatgpt_account_id: "PRIVATE_OTHER" }],
+    [inventory, { account_id: "user-1", user_id: "user-1" }],
+  ]) {
+    Object.assign(fixtures, { accounts, usage });
+    requests.length = 0;
+    const credentials = await store();
+    await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), error =>
+      /login codex-images/.test(error.message) && !/PRIVATE|opaque|test-account|test-only/.test(error.message));
+    assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), expired);
+    assert.equal(requests.length, 3);
+  }
+});
+
+test("deactivated and inaccessible workspaces do not make a single usable account ambiguous", async t => {
+  const fixtures = { usage: scopedUsage };
+  mockDiscovery(t, fixtures);
+  for (const extra of [{ id: "other", is_deactivated: true }, { id: "other", can_access_with_session: false }]) {
+    for (const accounts of [[extra, ...inventory.accounts], [...inventory.accounts, extra]]) {
+      fixtures.accounts = { ...inventory, accounts };
+      const login = await isolatedOAuth().oauth.login(interaction(async url => callback(url)).value);
+      assert.equal(login.accountId, "test-account");
+      assert.equal((await imageOAuth.refresh(expired, new AbortController().signal)).refresh, REFRESH);
+    }
+  }
+});
+
+const outages = {
+  "HTTP 401": () => new Response("PRIVATE_BODY", { status: 401 }),
+  "HTTP 429": () => new Response("PRIVATE_BODY", { status: 429 }),
+  "HTTP 503": () => new Response("PRIVATE_BODY", { status: 503 }),
+  "malformed body": () => new Response("PRIVATE_MALFORMED"),
+  "null body": () => Response.json(null),
+  "empty object": () => Response.json({}),
+  "oversized body": () => Response.json({ ...inventory, ...scopedUsage, extra: "x".repeat(65537) }),
+  "connection drop": () => { throw new Error(`PRIVATE_FETCH ${REFRESH}`); },
+};
+for (const step of ["accounts", "usage"]) for (const [name, outage] of Object.entries(outages)) {
+  test(`refresh keeps rotated tokens when ${step} fails with ${name}, and the next call recovers`, async t => {
+    const fixtures = { accounts: inventory, usage: scopedUsage, [step]: outage };
+    const requests = mockDiscovery(t, fixtures);
+    const credentials = await store();
+    const models = pi(credentials);
+    await assert.rejects(models.getAuth(IMAGE_AUTH_PROVIDER), error => {
+      assert.match(String(error.cause?.message), /did not succeed.*login was kept/);
+      return !/PRIVATE|opaque|test-account|test-only/.test(error.message + error.cause.message);
+    });
+    const kept = await credentials.read(IMAGE_AUTH_PROVIDER);
+    assert.equal(kept.refresh, REFRESH, "the consumed refresh token is replaced");
+    assert.equal(kept.access, "opaque-new");
+    assert.equal(kept.accountId, "test-account");
+    assert.doesNotMatch(JSON.stringify(kept), /PRIVATE/);
+
+    // Serialize to cover a Pi restart between the outage and recovery.
+    const restarted = await store(JSON.parse(JSON.stringify(kept)));
+    Object.assign(fixtures, { accounts: inventory, usage: scopedUsage });
+    requests.length = 0;
+    const result = await pi(restarted).getAuth(IMAGE_AUTH_PROVIDER);
+    assert.equal(result.auth.apiKey, "opaque-new");
+    assert.equal(requests.length, 2, "recovery repeats the account check without rotating again");
+    const saved = await restarted.read(IMAGE_AUTH_PROVIDER);
+    assert.equal(saved.pendingExpires, undefined);
+    assert.ok(saved.expires > Date.now() + 3000000);
+    await pi(restarted).getAuth(IMAGE_AUTH_PROVIDER);
+    assert.equal(requests.length, 2, "a confirmed login is not checked again");
+  });
+}
+
+const inconclusive = {
+  "no usable workspace": { ...inventory, accounts: [{ id: "test-account", is_deactivated: true }] },
+  "several usable workspaces": { ...inventory, accounts: [...inventory.accounts, { id: "other" }] },
+  "a government workspace": { ...inventory, accounts: [{ id: "test-account", is_fedramp_compliant_workspace: true }] },
+  "another workspace host": { ...inventory, accounts: [{ id: "test-account", workspace_backend_origin: "https://private.example" }] },
+};
+for (const [name, accounts] of Object.entries(inconclusive)) {
+  test(`refresh keeps rotated tokens unused when the inventory shows ${name}`, async t => {
+    const fixtures = { accounts, usage: scopedUsage };
+    const requests = mockDiscovery(t, fixtures);
+    const credentials = await store();
+    for (let call = 0; call < 2; call++) {
+      await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), error => /login was kept.*\/login codex-images/.test(error.cause?.message));
+    }
+    assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).refresh, REFRESH);
+    assert.ok(requests.every(req => !req.url.endsWith("/usage")));
+    fixtures.accounts = inventory;
+    assert.equal((await pi(credentials).getAuth(IMAGE_AUTH_PROVIDER)).auth.apiKey, "opaque-new");
+  });
+}
+
+test("a conflicting token response is never stored as pending when discovery fails", async t => {
+  const requests = mockDiscovery(t, { accounts: outages["HTTP 503"], metadata: { account_id: "other" } });
+  const credentials = await store();
+  await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+  assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), expired);
+  assert.equal(requests.length, 1);
+});
+
+test("a pending login stays unusable and is not rotated during a long outage", async t => {
+  const requests = mockDiscovery(t, { accounts: outages["HTTP 503"] });
+  const credentials = await store();
+  for (let call = 0; call < 4; call++) await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER));
+  assert.equal(requests.filter(req => req.url.endsWith("/oauth/token")).length, 1);
+  assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).refresh, REFRESH);
+});
+
+test("a pending login rotates with its new refresh token once rejected or expired", async t => {
+  const pending = { ...expired, access: "opaque-pending", refresh: "pending-refresh" };
+  const fixtures = { usage: scopedUsage };
+  const requests = mockDiscovery(t, fixtures);
+  for (const pendingExpires of [Date.now() + 3600000, Date.now() + 1000]) {
+    fixtures.accounts = init => init.headers.Authorization === "Bearer opaque-pending"
+      ? new Response("", { status: 401 }) : Response.json(inventory);
+    requests.length = 0;
+    const credentials = await store({ ...pending, pendingExpires });
+    assert.equal((await pi(credentials).getAuth(IMAGE_AUTH_PROVIDER)).auth.apiKey, "opaque-new");
+    const rotation = requests.filter(req => req.url.endsWith("/oauth/token"));
+    assert.equal(rotation.length, 1);
+    assert.equal(rotation[0].body.get("refresh_token"), "pending-refresh");
+  }
+});
+
+test("a JWT login that rotates into an opaque bearer keeps its account and tokens", async t => {
+  const fixtures = { accounts: outages["HTTP 503"], usage: scopedUsage };
+  mockDiscovery(t, fixtures);
+  const credentials = await store({ ...expired, access: jwt(), accountId: undefined });
+  await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER));
+  assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).refresh, REFRESH);
+  fixtures.accounts = inventory;
+  assert.equal((await pi(credentials).getAuth(IMAGE_AUTH_PROVIDER)).auth.headers["chatgpt-account-id"], "test-account");
+});
+
+test("a pending login cannot be confirmed as a different account", async t => {
+  const other = { accounts: [{ id: "other" }], default_account_id: "other" };
+  const requests = mockDiscovery(t, { accounts: other, usage: { account_id: "other" } });
+  const pending = { ...expired, pendingExpires: Date.now() + 3600000 };
+  const credentials = await store(pending);
+  await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), pending);
+});
+
+test("Pi's refresh timeout during discovery keeps the rotated tokens", async t => {
+  const controller = new AbortController();
+  const requests = mockDiscovery(t, { accounts: () => { controller.abort(); return new Promise(() => {}); } });
+  const kept = await imageOAuth.refresh(expired, controller.signal);
+  assert.equal(requests.length, 2, "must stop before scoped usage");
+  assert.equal(kept.refresh, REFRESH);
+  await assert.rejects(imageOAuth.toAuth(kept), /login was kept/);
+});
+
+test("login has no earlier identity, so a failed account check still rejects it", async t => {
+  const fixtures = {};
+  mockDiscovery(t, fixtures);
+  for (const step of ["accounts", "usage"]) for (const outage of Object.values(outages)) {
+    Object.assign(fixtures, { accounts: inventory, usage: scopedUsage, [step]: outage });
+    await assert.rejects(isolatedOAuth().oauth.login(interaction(async url => callback(url)).value),
+      error => /login codex-images/.test(error.message) && !/PRIVATE/.test(error.message));
+  }
+});
+
 test("OAuth failures are sanitized and failed refresh preserves existing credentials", async t => {
   for (const response of [
     () => new Response(`PRIVATE_BODY_${REFRESH}`, { status: 400 }),
     () => Response.json({ access_token: jwt(), refresh_token: REFRESH }),
-    () => Response.json({ access_token: "not-an-image-token", refresh_token: REFRESH, expires_in: 3600 }),
     () => Response.json({ access_token: jwt(), refresh_token: REFRESH, expires_in: -1 }),
     () => { throw new Error(`PRIVATE_FETCH_${REFRESH}`); },
   ]) await t.test("rejected token response", async t => {

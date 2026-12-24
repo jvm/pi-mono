@@ -291,6 +291,13 @@ Complete the browser login with your ChatGPT account. You can also run `/login` 
 
 Pi stores the `codex-images` credential in its agent auth store (normally `~/.pi/agent/auth.json`). `/logout codex-images` removes that credential without changing your chat login. No credential files are created by the extension itself.
 
+**Credential brokers.** A broker such as [nono](https://github.com/nolabs-ai/nono) can keep the real OAuth tokens outside a sandbox and give Pi an opaque substitute instead. The extension cannot read the ChatGPT account ID from that substitute. For an opaque `codex-images` bearer, allow two additional authenticated requests during login and refresh:
+
+- `GET https://chatgpt.com/backend-api/wham/accounts/check` to identify a single eligible account matching the default.
+- `GET https://chatgpt.com/backend-api/wham/usage` to check that scoped usage returns the same account ID.
+
+This path requires Pi's `getProviderAuth` interface. It ignores deactivated and inaccessible workspaces, but rejects a login with more than one usable workspace, alternate workspace hosts and conflicting identities. If the check is unavailable during a refresh, Pi keeps the login and asks you to try again; no image request is sent until the account is confirmed. To change accounts, run `/login codex-images` again. JWT logins make neither extra request. Legacy logins and token-only Pi hosts still require a readable access JWT.
+
 The package implements the Codex-compatible OAuth protocol itself. It neither imports Pi's `openai-codex` OAuth helpers nor requires the Codex app or its credential store. It still depends on OpenAI continuing to accept that public OAuth client and private image endpoint; this is not a new OAuth application registered with OpenAI.
 
 Existing Pi `openai-codex` credentials remain a compatibility fallback when `codex-images` credentials are absent and the legacy provider is available. With both image logins, `codex-images` wins. A selected login that fails to refresh or generate does not switch to another account. Configured but unusable image credentials also block fallback, including a stored API-key credential that Pi's OAuth-only provider cannot resolve. Re-run `/login codex-images` to repair that login instead of silently using a different account.

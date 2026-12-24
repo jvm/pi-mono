@@ -16,7 +16,7 @@ import { StringEnum } from "../src/string-enum.js";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type AgentToolUpdateCallback, type AgentToolResult, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
-import { extractImageAccountId, imageAuthProvider, IMAGE_AUTH_PROVIDER } from "../src/image-oauth.js";
+import { extractImageAccountId, ImageAccountCheckPendingError, imageAuthProvider, IMAGE_AUTH_PROVIDER } from "../src/image-oauth.js";
 import { abortable, CodexRequestError, httpFailure, MAX_IMAGE_BYTES, parseCodexImages, parseCodexSse, withRequestDeadline, type ParsedCodexResponse } from "../src/codex-response.js";
 import { ARTIFACT_ENTRY, RESERVATION_ENTRY, artifactRecord, artifactReservation, readArtifactManifest, branchArtifacts, reserveArtifact, type ImageArtifact } from "../src/artifacts.js";
 import { admitGeneration } from "../src/admission.js";
@@ -190,6 +190,7 @@ interface ImageAuth {
 async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Promise<ImageAuth> {
 	for (const provider of [IMAGE_AUTH_PROVIDER, LEGACY_PROVIDER] as const) {
 		let token: string | undefined;
+		let accountId: string | null | undefined;
 		try {
 			if (typeof registry.getProviderAuth === "function") {
 				const resolved = await registry.getProviderAuth(provider);
@@ -206,14 +207,26 @@ async function resolveImageAuth(registry: ExtensionContext["modelRegistry"]): Pr
 					throw new Error("Image credentials must use OAuth.");
 				}
 				token = resolved?.auth.apiKey;
+				if (provider === IMAGE_AUTH_PROVIDER) {
+					// Consume only our routing metadata, never arbitrary provider headers.
+					for (const [name, value] of Object.entries(resolved?.auth.headers ?? {})) {
+						if (name.toLowerCase() !== "chatgpt-account-id") continue;
+						if (accountId !== undefined) throw new Error("Duplicate image account header.");
+						accountId = value;
+					}
+				}
 				if (resolved && !token) throw new Error("Missing image access token.");
 			} else {
 				token = await registry.getApiKeyForProvider(provider);
 			}
-		} catch {
+		} catch (error) {
+			// Pi wraps provider errors. A kept login needs a retry, not a new login.
+			for (let cause = error, depth = 0; cause instanceof Error && depth < 5; cause = cause.cause, depth++) {
+				if (cause instanceof ImageAccountCheckPendingError) throw new Error(`${cause.message} No alternate account was used.`);
+			}
 			throw new Error(`Image authentication failed for ${provider}. Run /login ${IMAGE_AUTH_PROVIDER} again. No alternate account was used.`);
 		}
-		if (token) return { provider, token, accountId: extractImageAccountId(token) };
+		if (token) return { provider, token, accountId: extractImageAccountId(token, accountId) };
 	}
 	throw new Error(`Missing image OAuth credentials. Run /login ${IMAGE_AUTH_PROVIDER}. Pi's openai plan-sharing OAuth does not support images; API keys and Codex app credentials are not used.`);
 }

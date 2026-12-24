@@ -7,6 +7,7 @@ export const MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_ERROR_BYTES = 16 * 1024;
 const MAX_TEXT_CHARS = 4000;
+const MIN_SECRET_PREFIX = 6;
 
 export interface ReportedImage {
 	model?: string;
@@ -37,7 +38,8 @@ function object(value: unknown): Record<string, unknown> {
 		? value as Record<string, unknown> : {};
 }
 
-function text(value: unknown, secrets: string[] = []): string {
+/** `cut` marks text that the caller already shortened. */
+function text(value: unknown, secrets: string[] = [], cut = false): string {
 	if (typeof value !== "string") return "";
 	let result = value;
 	for (const secret of secrets) {
@@ -45,8 +47,19 @@ function text(value: unknown, secrets: string[] = []): string {
 	}
 	// Also hide a JWT cut short by the text bound; exact-token matching alone
 	// cannot redact a credential that arrives across the truncation boundary.
-	return result.replace(/\beyJ[A-Za-z0-9_.-]*/g, "[redacted]")
-		.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, MAX_TEXT_CHARS);
+	result = result.replace(/\beyJ[A-Za-z0-9_.-]*/g, "[redacted]")
+		.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+	if (!cut && result.length <= MAX_TEXT_CHARS) return result;
+	result = result.slice(0, MAX_TEXT_CHARS);
+	// The same applies to opaque credentials, which have no recognizable prefix.
+	for (const secret of secrets) {
+		for (let length = Math.min(secret.length - 1, result.length); length >= MIN_SECRET_PREFIX; length--) {
+			if (!result.endsWith(secret.slice(0, length))) continue;
+			result = `${result.slice(0, -length)}[redacted]`;
+			break;
+		}
+	}
+	return result.slice(0, MAX_TEXT_CHARS);
 }
 
 function identifier(value: unknown, secrets: string[]): string | undefined {
@@ -237,6 +250,7 @@ export async function parseCodexSse(
 	const parsed: ParsedCodexResponse = { text: [], ...requestIds(response, secrets) };
 	let completed = false;
 	let textChars = 0;
+	let textCut = false;
 	let lastStage: string | undefined;
 	const image = (value: unknown) => {
 		const item = object(value);
@@ -276,8 +290,10 @@ export async function parseCodexSse(
 				parsed.responseId = identifier(object(event.response).id, secrets);
 				break;
 			case "response.output_text.delta":
-				if (typeof event.delta === "string" && textChars < MAX_TEXT_CHARS) {
+				if (typeof event.delta === "string") {
 					const delta = event.delta.slice(0, MAX_TEXT_CHARS - textChars);
+					if (delta.length < event.delta.length) textCut = true;
+					if (!delta) break;
 					parsed.text.push(delta);
 					textChars += delta.length;
 				}
@@ -342,7 +358,7 @@ export async function parseCodexSse(
 		if (buffer.trim()) handle(buffer);
 	}
 	if (!completed) throw new Error("Codex stream ended before completion. The backend may still finish; no automatic retry was made.");
-	parsed.text = [text(parsed.text.join(""), secrets)];
+	parsed.text = [text(parsed.text.join(""), secrets, textCut)];
 	return parsed;
 }
 

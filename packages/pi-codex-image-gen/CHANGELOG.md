@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Support opaque `codex-images` OAuth credentials for a single eligible default account. Verify account continuity on refresh and preserve Pi-managed login metadata across restarts.
+- Keep rotated tokens when the account check is unavailable after a refresh, and retry the check on the next call.
+
+### Fixed
+
+- Redact the start of any known credential that the 4,000-character text limit cuts, not only JWTs.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.
