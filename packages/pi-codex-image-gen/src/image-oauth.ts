@@ -33,7 +33,7 @@ class MetadataStatusError extends Error {
 /** The rotated login is stored, but its account is not yet confirmed. A later call retries the check. */
 export class ImageAccountCheckPendingError extends Error {
 	constructor() {
-		super("The ChatGPT account check for image login is temporarily unavailable. Your login was kept. Try again shortly.");
+		super("The ChatGPT account check for image login did not succeed. Your login was kept. Try again shortly. If this continues, run /login codex-images.");
 		this.name = "ImageAccountCheckPendingError";
 	}
 }
@@ -206,7 +206,8 @@ async function resolveTokenAccount(
 		|| inventory.accounts.some((entry: unknown) => entry === null || typeof entry !== "object")
 		|| (inventory.inventory_complete != null && inventory.inventory_complete !== true)) throw new Error();
 	const usable = (inventory.accounts as InventoryEntry[]).filter(isUsable);
-	if (usable.length !== 1) throw new AccountMismatchError();
+	// Zero or several candidates are inconclusive, not proof of another account.
+	if (usable.length !== 1) throw new Error();
 	const [entry] = usable;
 	const accountId = extractImageAccountId(access, entry.id);
 	if (accountId === refresh || inventory.default_account_id !== accountId || (expected !== undefined && expected !== accountId)) throw new AccountMismatchError();
@@ -216,7 +217,7 @@ async function resolveTokenAccount(
 	// NO_CONSTRAINT means retain the original host. Never follow a server-supplied URL.
 	const origin = entry.workspace_backend_origin;
 	if ((entry.is_fedramp_compliant_workspace ?? false) !== false
-		|| (origin != null && !["NO_CONSTRAINT", "https://chatgpt.com", "https://chatgpt.com/"].includes(origin as string))) throw new AccountMismatchError();
+		|| (origin != null && !["NO_CONSTRAINT", "https://chatgpt.com", "https://chatgpt.com/"].includes(origin as string))) throw new Error();
 	// Scoped usage can echo the header. Check consistency, never use it to select a workspace.
 	const usage = await oauthJson("https://chatgpt.com/backend-api/wham/usage", {
 		method: "GET", headers: { ...headers, "chatgpt-account-id": accountId },
@@ -235,6 +236,8 @@ async function resolveRotatedAccount(
 	tokens: AccountHints & { access_token: string; refresh_token: string }, expires: number, deadline: AbortSignal, expected: string,
 ): Promise<OAuthCredential> {
 	const credential = { type: "oauth" as const, access: tokens.access_token, refresh: tokens.refresh_token, accountId: expected };
+	// A pending credential does not keep these hints, so check them before any lookup can fail.
+	checkIdentity(tokens, expected);
 	try {
 		await resolveTokenAccount(tokens, deadline, expected);
 		return { ...credential, expires };

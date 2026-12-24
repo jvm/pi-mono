@@ -396,7 +396,7 @@ for (const step of ["accounts", "usage"]) for (const [name, outage] of Object.en
     const credentials = await store();
     const models = pi(credentials);
     await assert.rejects(models.getAuth(IMAGE_AUTH_PROVIDER), error => {
-      assert.match(String(error.cause?.message), /temporarily unavailable.*login was kept/);
+      assert.match(String(error.cause?.message), /did not succeed.*login was kept/);
       return !/PRIVATE|opaque|test-account|test-only/.test(error.message + error.cause.message);
     });
     const kept = await credentials.read(IMAGE_AUTH_PROVIDER);
@@ -419,6 +419,35 @@ for (const step of ["accounts", "usage"]) for (const [name, outage] of Object.en
     assert.equal(requests.length, 2, "a confirmed login is not checked again");
   });
 }
+
+const inconclusive = {
+  "no usable workspace": { ...inventory, accounts: [{ id: "test-account", is_deactivated: true }] },
+  "several usable workspaces": { ...inventory, accounts: [...inventory.accounts, { id: "other" }] },
+  "a government workspace": { ...inventory, accounts: [{ id: "test-account", is_fedramp_compliant_workspace: true }] },
+  "another workspace host": { ...inventory, accounts: [{ id: "test-account", workspace_backend_origin: "https://private.example" }] },
+};
+for (const [name, accounts] of Object.entries(inconclusive)) {
+  test(`refresh keeps rotated tokens unused when the inventory shows ${name}`, async t => {
+    const fixtures = { accounts, usage: scopedUsage };
+    const requests = mockDiscovery(t, fixtures);
+    const credentials = await store();
+    for (let call = 0; call < 2; call++) {
+      await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), error => /login was kept.*\/login codex-images/.test(error.cause?.message));
+    }
+    assert.equal((await credentials.read(IMAGE_AUTH_PROVIDER)).refresh, REFRESH);
+    assert.ok(requests.every(req => !req.url.endsWith("/usage")));
+    fixtures.accounts = inventory;
+    assert.equal((await pi(credentials).getAuth(IMAGE_AUTH_PROVIDER)).auth.apiKey, "opaque-new");
+  });
+}
+
+test("a conflicting token response is never stored as pending when discovery fails", async t => {
+  const requests = mockDiscovery(t, { accounts: outages["HTTP 503"], metadata: { account_id: "other" } });
+  const credentials = await store();
+  await assert.rejects(pi(credentials).getAuth(IMAGE_AUTH_PROVIDER), /login codex-images/);
+  assert.deepEqual(await credentials.read(IMAGE_AUTH_PROVIDER), expired);
+  assert.equal(requests.length, 1);
+});
 
 test("a pending login stays unusable and is not rotated during a long outage", async t => {
   const requests = mockDiscovery(t, { accounts: outages["HTTP 503"] });
@@ -474,8 +503,10 @@ test("Pi's refresh timeout during discovery keeps the rotated tokens", async t =
 });
 
 test("login has no earlier identity, so a failed account check still rejects it", async t => {
+  const fixtures = {};
+  mockDiscovery(t, fixtures);
   for (const step of ["accounts", "usage"]) for (const outage of Object.values(outages)) {
-    mockDiscovery(t, { accounts: inventory, usage: scopedUsage, [step]: outage });
+    Object.assign(fixtures, { accounts: inventory, usage: scopedUsage, [step]: outage });
     await assert.rejects(isolatedOAuth().oauth.login(interaction(async url => callback(url)).value),
       error => /login codex-images/.test(error.message) && !/PRIVATE/.test(error.message));
   }

@@ -455,7 +455,7 @@ test("a failed account check after rotation asks for a retry, then generation re
   const ctx = { ...context(h.cwd), modelRegistry: new ModelRegistry(models) };
   const run = () => h.tool.execute("call", { prompt: "test", save: "none" }, undefined, undefined, ctx);
   await assert.rejects(run(), error => /login was kept\. Try again shortly/.test(error.message)
-    && !/Run \/login|PRIVATE|opaque|workspace-a/.test(error.message));
+    && !/PRIVATE|opaque|workspace-a/.test(error.message));
   assert.ok(!h.calls.some(call => call.url.endsWith("/responses")), "an unconfirmed account sends no image request");
   down = false;
   await run();
@@ -478,9 +478,19 @@ test("a credential cut by the text bound is redacted for opaque and JWT bearers"
   }
 });
 
-test("ordinary text that ends like a short credential prefix is unchanged", async () => {
-  const response = new Response(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Done: nono_" })}\n\ndata: {"type":"response.completed","response":{}}\n\n`);
-  assert.deepEqual((await parseCodexSse(response, new AbortController().signal, ["nono_Zk3vQ8"])).text, ["Done: nono_"]);
+test("a revised prompt cut by the text bound hides an opaque credential prefix", async t => {
+  const token = "nono_Zk3vQ8sLw1Xy7Rb2Tn5Hd9Jc4Mf6Pg0";
+  // The backend repeats only part of the token, then unrelated text past the bound.
+  const revised_prompt = `${"a ".repeat(1990)}${token.slice(0, 20)} unrelated tail`;
+  const events = [{ type: "response.output_item.done", item: { type: "image_generation_call", id: "i", status: "completed", result: "AA==", revised_prompt } }, { type: "response.completed", response: {} }];
+  const response = new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const parsed = await parseCodexSse(response, new AbortController().signal, [token]);
+  assert.ok(!parsed.image.revisedPrompt.includes(token.slice(0, 6)));
+});
+
+test("complete text that ends like a credential prefix is unchanged", async () => {
+  const response = new Response(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Done: nono_Zk3" })}\n\ndata: {"type":"response.completed","response":{}}\n\n`);
+  assert.deepEqual((await parseCodexSse(response, new AbortController().signal, ["nono_Zk3vQ8"])).text, ["Done: nono_Zk3"]);
 });
 
 test("registered image provider refreshes stored OAuth and generates while chat uses openai", async (t) => {
