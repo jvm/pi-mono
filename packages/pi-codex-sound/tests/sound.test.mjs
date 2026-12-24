@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,8 +9,8 @@ const TASK = `audiogen_${"a".repeat(32)}`;
 const TOKEN = `h.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })).toString("base64url")}.s`;
 const WAV = Buffer.from("RIFF-synthetic-wav");
 const STATE = Buffer.from("state");
-const HOST = "https://sdmntexample.oaiusercontent.com";
-const link = (name, mimeType, bytes, url = `${HOST}/${name}?sig=SECRET`) =>
+const HOST = "sdmntexample.oaiusercontent.com";
+const link = (name, mimeType, bytes, url = `https://${HOST}/${name}?sig=SECRET`) =>
   ({ type: "resource_link", name, mimeType, size: bytes.length, uri: "sediment://file_1", _meta: { "openai/downloadUrl": url } });
 const wav = link("sound-2s-b38081cb6dfd.wav", "audio/wav", WAV);
 const state = link("sound-2s-b38081cb6dfd.dat", "application/octet-stream", STATE);
@@ -21,7 +21,7 @@ const sse = (...messages) => new Response(messages.map(m => `event: message\r\nd
 const complete = () => sse({ jsonrpc: "2.0", method: "notifications/progress", params: {} },
   rpc({ content: [wav, state, receipt], isError: false }));
 
-async function setup(t, respond, { auth = { source: "OAuth", auth: { apiKey: TOKEN } } } = {}) {
+async function setup(t, respond, { auth = { source: "OAuth", auth: { apiKey: TOKEN } }, onDownload } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pi-codex-sound-"));
   const saved = { dir: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE };
   process.env.PI_CODING_AGENT_DIR = dir;
@@ -35,8 +35,9 @@ async function setup(t, respond, { auth = { source: "OAuth", auth: { apiKey: TOK
   const calls = [];
   const downloads = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (String(url).startsWith(HOST)) {
+    if (new URL(url).hostname === HOST) {
       downloads.push({ url, init });
+      await onDownload?.();
       return new Response(String(url).includes(".wav") ? WAV : STATE);
     }
     calls.push({ url, init, body: JSON.parse(init.body) });
@@ -83,14 +84,27 @@ test("recovers a clip without generating and keeps existing files", async t => {
   const first = await run("codex_sound_result", { taskId: TASK });
   await run("codex_sound_result", { taskId: TASK });
   assert.deepEqual(calls.map(call => call.body.params.name), ["sound.get_audio_result", "sound.get_audio_result"]);
-  assert.equal(downloads.length, 2);
-  await writeFile(first.details.wav, "edited");
+  assert.equal(downloads.length, 4);
+  const edited = "x".repeat(WAV.length);
+  await writeFile(first.details.wav, edited);
   await assert.rejects(run("codex_sound_result", { taskId: TASK }), /different file already exists/);
-  assert.equal(await readFile(first.details.wav, "utf8"), "edited");
+  assert.equal(await readFile(first.details.wav, "utf8"), edited);
+});
+
+test("never replaces a file created during the download", async t => {
+  let output;
+  const context = await setup(t, () => sse(rpc({ content: [wav, receipt] })), { onDownload: async () => {
+    await mkdir(output, { recursive: true });
+    await writeFile(join(output, wav.name), "newer");
+  } });
+  output = context.output;
+  await assert.rejects(context.run("codex_sound_generate", request), /different file already exists/);
+  assert.equal(await readFile(join(output, wav.name), "utf8"), "newer");
+  assert.deepEqual(await readdir(output), [wav.name]);
 });
 
 test("reports an incomplete task with its ID", async t => {
-  const { run } = await setup(t, () => sse(rpc({ content: [{ type: "text", text: `pending https://x.test/?sig=SECRET\nTask ID: ${TASK}` }] })));
+  const { run } = await setup(t, () => sse(rpc({ content: [{ type: "text", text: `pending https:\u200b//x.test/?sig=SECRET\nTask ID: ${TASK}` }] })));
   const result = await run("codex_sound_generate", request);
   assert.equal(result.details.status, "incomplete");
   assert.match(result.content[0].text, new RegExp(`codex_sound_result with task ID ${TASK}`));
@@ -99,8 +113,17 @@ test("reports an incomplete task with its ID", async t => {
 
 test("reports blocks and never retries", async t => {
   const { calls, run } = await setup(t, () => sse(rpc({ isError: true, content: [{ type: "text", text: "moderation_blocked" }] })));
-  await assert.rejects(run("codex_sound_generate", request), /moderation_blocked[\s\S]*Do not retry/);
+  await assert.rejects(run("codex_sound_generate", request), /content policy.*Do not rephrase/);
   assert.equal(calls.length, 1);
+});
+
+test("replaces provider error text with fixed messages", async t => {
+  const { run } = await setup(t, n => sse(rpc({ isError: true, structuredContent: n === 1 ? { error_code: "NOT_FOUND" } : null,
+    content: [{ type: "text", text: `Failed for token SECRET\nTask ID: ${TASK}` }] })));
+  const safe = pattern => error => pattern.test(error.message) && !error.message.includes("SECRET");
+  await assert.rejects(run("codex_sound_result", { taskId: TASK }), safe(/cannot find this task/));
+  await assert.rejects(run("codex_sound_generate", request), safe(new RegExp(`unrecognized error. Task ID: ${TASK}`)));
+  await assert.rejects(run("codex_sound_list", {}), safe(/unrecognized error/));
 });
 
 test("separates rejected requests from uncertain ones", async t => {

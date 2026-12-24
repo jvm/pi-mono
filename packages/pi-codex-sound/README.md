@@ -32,7 +32,7 @@ Try these requests:
 
 ## Files
 
-Clips go to `generated-sounds/<session>/` in Pi's agent directory, usually `~/.pi/agent`. Pi can copy a WAV into your project. Each clip also has a `.dat` file with its continuation state. Keep that file private. This package does not use it yet.
+Clips go to `generated-sounds/<session>/` in Pi's agent directory, usually `~/.pi/agent`. Pi can copy a WAV into your project. Sound usually also returns a `.dat` or `.latents` file with the continuation state. Keep that file private. If Pi cannot save it, you still get the WAV and a warning. This package does not use it yet.
 
 ## Limits
 

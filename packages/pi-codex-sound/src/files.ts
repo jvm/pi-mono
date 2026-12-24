@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, link, mkdir, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 const HOST = /^sdmnt[a-z0-9]+\.oaiusercontent\.com$/;
@@ -46,15 +47,27 @@ export function parseFile(block: Record<string, unknown>): SoundFile | undefined
   return { kind, name: name as string, size: size as number, url };
 }
 
-/** Saves one file. Keeps an existing complete file and never replaces a different one. */
+/** Publishes a complete file without replacing an existing path. */
+async function publish(partial: string, path: string): Promise<void> {
+  try {
+    await link(partial, path).catch(error => {
+      if (error.code === "EEXIST") throw error;
+      // Some file systems do not support hard links.
+      return copyFile(partial, path, constants.COPYFILE_EXCL);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const [saved, existing] = await Promise.all([readFile(partial), readFile(path).catch(() => undefined)]);
+    if (!existing || !saved.equals(existing)) {
+      throw new FileError(`A different file already exists at ${path}. Move it, then try again.`);
+    }
+  }
+}
+
+/** Saves one file. Accepts an identical existing file and never replaces a different one. */
 export async function saveFile(file: SoundFile, directory: string, signal: AbortSignal): Promise<string> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, file.name);
-  const existing = await stat(path).catch(() => undefined);
-  if (existing) {
-    if (existing.isFile() && existing.size === file.size) return path;
-    throw new FileError(`A different file already exists at ${path}. Move it, then try again.`);
-  }
   const partial = join(directory, `.${file.name}.${randomUUID()}.part`);
   try {
     const response = await fetch(file.url, { redirect: "error", signal });
@@ -73,10 +86,11 @@ export async function saveFile(file: SoundFile, directory: string, signal: Abort
       await handle.close();
     }
     if (written !== file.size) throw new FileError("Download was incomplete.");
-    await rename(partial, path);
+    await publish(partial, path);
     return path;
   } catch (error) {
-    await rm(partial, { force: true }).catch(() => undefined);
     throw error instanceof FileError ? error : new FileError("Download failed or stopped.");
+  } finally {
+    await rm(partial, { force: true }).catch(() => undefined);
   }
 }

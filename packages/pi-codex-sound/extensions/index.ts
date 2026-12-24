@@ -31,11 +31,27 @@ const result = (text: string, details: Record<string, unknown> = {}) => ({ conte
 
 /** Server text is untrusted and can contain signed links. */
 function clean(text: string, limit = 1000): string {
-  return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link removed]").replace(/[^\P{C}\n]/gu, "").slice(0, limit).trim();
+  // Remove invisible characters first. They can hide a link from the second step.
+  return text.replace(/[^\P{C}\n]/gu, "").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link removed]").slice(0, limit).trim();
 }
 
 function replyText(reply: ToolReply): string {
   return clean(reply.content.map(block => block.type === "text" && typeof block.text === "string" ? block.text : "").join("\n"));
+}
+
+const ERRORS: [code: RegExp, message: string][] = [
+  [/moderation_blocked|content_policy_violation/i, "Sound blocked this request under its content policy."],
+  [/duration_exceeded/i, "The requested duration is too long. Shorten it."],
+  [/resource_exhausted|rate_limit/i, "Sound is busy or a usage limit was reached."],
+  [/unconfirmed/i, "Sound did not confirm that generation started. Within ten minutes, you can call codex_sound_generate once with the original arguments and this task ID as retryTaskId."],
+  [/not_found/i, "Sound cannot find this task or its files. Check that the ChatGPT account and workspace are the same."],
+];
+
+/** Provider error text can hold sensitive diagnostics. Only fixed messages leave this function. */
+function errorMessage(reply: ToolReply): string {
+  const structured = reply.structured as { error_code?: unknown } | null | undefined;
+  const source = `${String(structured?.error_code ?? "")}\n${replyText(reply)}`;
+  return ERRORS.find(([code]) => code.test(source))?.[1] ?? "Sound reported an unrecognized error.";
 }
 
 function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
@@ -47,7 +63,7 @@ async function deliver(reply: ToolReply, ctx: ExtensionToolContext, signal: Abor
   const text = replyText(reply);
   const task = /\b(?:ag|audiogen)_[a-f0-9]{32}\b/.exec(text)?.[0] ?? knownTask;
   if (reply.isError) {
-    throw new Error(`Sound reported an error: ${text || "no details"}\nDo not retry or rephrase automatically.`);
+    throw new Error(`${errorMessage(reply)}${task ? ` Task ID: ${task}.` : ""} Do not rephrase or generate again automatically.`);
   }
   const recover = task
     ? `Use codex_sound_result with task ID ${task}. Do not generate the clip again.`
@@ -159,7 +175,7 @@ export default function codexSound(pi: ExtensionAPI) {
       const reply = await lookup(ctx, signal, "sound.list_generations", {
         limit: params.limit ?? 5, ...(params.cursor ? { after: params.cursor } : {}),
       });
-      if (reply.isError) throw new Error(`Sound reported an error: ${replyText(reply) || "no details"}`);
+      if (reply.isError) throw new Error(errorMessage(reply));
       const page = reply.structured as { generations?: unknown; next_cursor?: unknown } | null | undefined;
       if (!Array.isArray(page?.generations)) throw new Error("Sound returned an unexpected history format.");
       const clips = page.generations.slice(0, 20).map(clip => ({
