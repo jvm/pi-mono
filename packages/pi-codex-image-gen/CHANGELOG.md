@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - Support opaque `codex-images` OAuth credentials for a single eligible default account. Verify account continuity on refresh and preserve Pi-managed login metadata across restarts.
