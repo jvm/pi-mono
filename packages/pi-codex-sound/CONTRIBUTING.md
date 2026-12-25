@@ -21,7 +21,9 @@ To test the extension for one session without changing your settings, replace `/
 pi -e /path/to/pi-mono/packages/pi-codex-sound
 ```
 
-Ask Pi to use `codex_sound_list`. This checks the login and the service without generating audio. `codex_sound_generate` uses your ChatGPT plan's limits.
+Use a test account or a history you can share with your chat provider. Ask Pi to call `codex_sound_list` with `limit: 1`. An empty history is a valid result. This checks the login and the service without generating audio.
+
+Only with explicit approval, ask Pi to generate one two-second sound effect. Check that the WAV decodes as two seconds of non-silent stereo audio and that the saved files are private. Use `codex_sound_result` with the returned task ID to verify recovery without another generation. If the outcome is unclear, check history instead of submitting another request.
 
 ## Pull request checklist
 
