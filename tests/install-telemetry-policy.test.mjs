@@ -8,6 +8,7 @@ const packageNames = [
   "pi-agentsmd",
   "pi-codex-compaction",
   "pi-codex-image-gen",
+  "pi-codex-sound",
   "pi-codex-tools",
   "pi-dcg",
   "pi-fast",
