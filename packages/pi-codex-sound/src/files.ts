@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, link, mkdir, open, readFile, rm } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 const HOST = /^sdmnt[a-z0-9]+\.oaiusercontent\.com$/;
@@ -47,8 +47,21 @@ export function parseFile(block: Record<string, unknown>): SoundFile | undefined
   return { kind, name: name as string, size: size as number, url };
 }
 
+async function digest(path: string, size: number): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size !== size) throw new Error("Unexpected file");
+    const hash = createHash("sha256");
+    for await (const chunk of handle.createReadStream({ end: size, autoClose: false })) hash.update(chunk);
+    return hash.digest("hex");
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Publishes a complete file without replacing an existing path. */
-async function publish(partial: string, path: string): Promise<void> {
+async function publish(partial: string, path: string, size: number): Promise<void> {
   try {
     await link(partial, path).catch(error => {
       if (error.code === "EEXIST") throw error;
@@ -57,8 +70,9 @@ async function publish(partial: string, path: string): Promise<void> {
     });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const [saved, existing] = await Promise.all([readFile(partial), readFile(path).catch(() => undefined)]);
-    if (!existing || !saved.equals(existing)) {
+    const info = await lstat(path).catch(() => undefined);
+    if (!info?.isFile() || info.size !== size ||
+      await digest(path, size).catch(() => undefined) !== await digest(partial, size)) {
       throw new FileError(`A different file already exists at ${path}. Move it, then try again.`);
     }
   }
@@ -86,7 +100,7 @@ export async function saveFile(file: SoundFile, directory: string, signal: Abort
       await handle.close();
     }
     if (written !== file.size) throw new FileError("Download was incomplete.");
-    await publish(partial, path);
+    await publish(partial, path, written);
     return path;
   } catch (error) {
     throw error instanceof FileError ? error : new FileError("Download failed or stopped.");

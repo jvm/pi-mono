@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -103,8 +103,24 @@ test("never replaces a file created during the download", async t => {
   assert.deepEqual(await readdir(output), [wav.name]);
 });
 
-test("reports an incomplete task with its ID", async t => {
-  const { run } = await setup(t, () => sse(rpc({ content: [{ type: "text", text: `pending https:\u200b//x.test/?sig=SECRET\nTask ID: ${TASK}` }] })));
+test("saves the WAV once despite duplicate links and malformed continuation data", async t => {
+  const { downloads, run } = await setup(t, () => sse(rpc({ content: [{ ...state, size: -1 }, wav, wav, receipt] })));
+  const result = await run("codex_sound_generate", request);
+  assert.equal(downloads.length, 1);
+  assert.deepEqual(await readFile(result.details.wav), WAV);
+  assert.match(result.content[0].text, /continuation state was not saved/);
+});
+
+test("does not accept an existing symlink to identical bytes", { skip: process.platform === "win32" }, async t => {
+  const { run, output } = await setup(t, complete);
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, "target"), WAV);
+  await symlink("target", join(output, wav.name));
+  await assert.rejects(run("codex_sound_result", { taskId: TASK }), /different file already exists/);
+});
+
+test("reports an incomplete task with its ID but not provider diagnostics", async t => {
+  const { run } = await setup(t, () => sse(rpc({ content: [{ type: "text", text: `pending token SECRET https:\u200b//x.test/?sig=SECRET\nTask ID: ${TASK}` }] })));
   const result = await run("codex_sound_generate", request);
   assert.equal(result.details.status, "incomplete");
   assert.match(result.content[0].text, new RegExp(`codex_sound_result with task ID ${TASK}`));
@@ -128,13 +144,14 @@ test("replaces provider error text with fixed messages", async t => {
 
 test("separates rejected requests from uncertain ones", async t => {
   const replies = [() => new Response("", { status: 429 }), () => new Response("", { status: 502 }),
-    () => { throw new TypeError(`failed ${TOKEN}`); }, () => sse()];
+    () => { throw new TypeError(`failed ${TOKEN}`); }, () => sse(),
+    () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: TOKEN } })];
   const { calls, run } = await setup(t, n => replies[n - 1]());
   await assert.rejects(run("codex_sound_generate", request), /limit reached/);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 1; i < replies.length; i++) {
     await assert.rejects(run("codex_sound_generate", request), error => /may still be generated/.test(error.message) && !error.message.includes(TOKEN));
   }
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, replies.length);
 });
 
 test("rejects unexpected download hosts and keeps the task recoverable", async t => {

@@ -76,7 +76,14 @@ export async function callSound(auth: SoundAuth, name: SoundTool, args: Record<s
   }
   const sse = response.headers.get("content-type")?.includes("text/event-stream") ?? false;
   const message = await readReply(response, sse);
-  if (message.error) throw new RejectedError("Sound rejected the request. The service or its tools may have changed.");
+  if (message.error) {
+    // Internal and gateway errors can occur after the tool has started.
+    const { code } = message.error as { code?: unknown };
+    if (code === -32600 || code === -32601 || code === -32602) {
+      throw new RejectedError("Sound rejected the request. The service or its tools may have changed.");
+    }
+    throw new Error("Unknown Sound outcome");
+  }
   const result = message.result as Record<string, unknown> | undefined;
   if (!result || !Array.isArray(result.content)) throw new Error("Malformed reply");
   return {

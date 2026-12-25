@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { callSound, RejectedError, resolveAuth, type ToolReply } from "../src/client.js";
-import { FileError, parseFile, saveFile } from "../src/files.js";
+import { FileError, parseFile, saveFile, type SoundFile } from "../src/files.js";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
 
 const GENERATE_TIMEOUT_MS = 10 * 60_000;
@@ -32,7 +32,7 @@ const result = (text: string, details: Record<string, unknown> = {}) => ({ conte
 /** Server text is untrusted and can contain signed links. */
 function clean(text: string, limit = 1000): string {
   // Remove invisible characters first. They can hide a link from the second step.
-  return text.replace(/[^\P{C}\n]/gu, "").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link removed]").slice(0, limit).trim();
+  return text.replace(/[^\P{C}\n]/gu, "").replace(/[a-z][a-z0-9+.-]{0,31}:\/\/\S+/gi, "[link removed]").slice(0, limit).trim();
 }
 
 function replyText(reply: ToolReply): string {
@@ -60,22 +60,27 @@ function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
 }
 
 async function deliver(reply: ToolReply, ctx: ExtensionToolContext, signal: AbortSignal | undefined, knownTask?: string) {
-  const text = replyText(reply);
-  const task = /\b(?:ag|audiogen)_[a-f0-9]{32}\b/.exec(text)?.[0] ?? knownTask;
+  const task = knownTask ?? /\b(?:ag|audiogen)_[a-f0-9]{32}\b/.exec(replyText(reply))?.[0];
   if (reply.isError) {
     throw new Error(`${errorMessage(reply)}${task ? ` Task ID: ${task}.` : ""} Do not rephrase or generate again automatically.`);
   }
   const recover = task
     ? `Use codex_sound_result with task ID ${task}. Do not generate the clip again.`
     : "Use codex_sound_list to find the clip. Do not generate it again.";
-  let files;
-  try {
-    files = reply.content.flatMap(block => parseFile(block) ?? []);
-  } catch (error) {
-    throw new Error(`${error instanceof FileError ? error.message : "Sound returned unexpected files."} ${recover}`);
+  const files: SoundFile[] = [];
+  let invalid: string | undefined;
+  for (const block of reply.content) {
+    try {
+      const file = parseFile(block);
+      if (file && !files.some(other => other.kind === file.kind)) files.push(file);
+    } catch (error) {
+      invalid = error instanceof FileError ? error.message : "Sound returned unexpected files.";
+    }
+    if (files.length === 2) break;
   }
-  if (!files.length) {
-    return result(`No audio yet. Sound status (untrusted text): ${text || "none"}\n${recover}`, { status: "incomplete", taskId: task });
+  if (!files.some(file => file.kind === "wav")) {
+    if (invalid || files.length) throw new Error(`${invalid ?? "Sound returned no WAV."} ${recover}`);
+    return result(`No audio yet. Wait before checking again. ${recover}`, { status: "incomplete", taskId: task });
   }
   const session = ctx.sessionManager.getSessionId().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128) || "session";
   const directory = join(getAgentDir(), "generated-sounds", session);
@@ -83,7 +88,7 @@ async function deliver(reply: ToolReply, ctx: ExtensionToolContext, signal: Abor
   const saved = await Promise.allSettled(files.map(file => saveFile(file, directory, downloadSignal)));
   const lines: string[] = [];
   const paths: { wav?: string; state?: string } = {};
-  const failures: string[] = [];
+  const failures: string[] = invalid ? [invalid] : [];
   saved.forEach((outcome, index) => {
     const { kind } = files[index];
     if (outcome.status === "fulfilled") {
@@ -154,7 +159,7 @@ export default function codexSound(pi: ExtensionAPI) {
   pi.registerTool({
     name: "codex_sound_result",
     label: "Get sound",
-    description: "Check a Sound task and save its files when complete. Does not generate audio. For a pending task, wait as Sound directs and stop after 16 minutes.",
+    description: "Check a Sound task and save its files when complete. Does not generate audio. For a pending task, wait between checks and stop after 16 minutes.",
     executionMode: "sequential",
     parameters: Type.Object({ taskId }),
     async execute(_id, params, signal, _update, ctx) {
