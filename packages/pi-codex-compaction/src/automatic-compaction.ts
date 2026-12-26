@@ -115,8 +115,10 @@ function outputHash(item: unknown): string | undefined {
 function validOutput(output: unknown): output is Item[] {
   if (!Array.isArray(output) || output.length > MAX_ITEMS || bytes(output) > MAX_BYTES) return false;
   return output.every((item) => record(item) && (item.type === "compaction"
-    ? typeof item.id === "string" && typeof item.encrypted_content === "string" &&
-      item.encrypted_content.length > 0 && item.encrypted_content.length <= 2_000_000
+    ? (item.status === undefined || item.status === "completed") &&
+      typeof item.id === "string" && item.id.trim().length > 0 &&
+      typeof item.encrypted_content === "string" && item.encrypted_content.length <= 2_000_000 &&
+      item.encrypted_content.trim().length > 0
     : outputHash(item) !== undefined));
 }
 

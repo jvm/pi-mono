@@ -650,6 +650,28 @@ test("last checkpoint wins, including a checkpoint after all assistant output", 
   } finally { await h.close(); }
 });
 
+for (const [fault, patch] of [
+  ["unfinished item", { status: "in_progress" }],
+  ["missing ID", { id: "" }],
+  ["blank ciphertext", { encrypted_content: "   " }],
+]) {
+  for (const mode of ["automatic", "explicit"]) {
+    test(`${mode} rejects checkpoint with ${fault} even when the response completed`, async t => {
+      const bad = { ...checkpoint(), ...patch };
+      const requests = mockResponses(t, [mode === "automatic" ? [bad, text("msg_bad", "answer")] : [bad]]);
+      const h = await harness();
+      t.after(() => h.close());
+      seedHistory(h);
+      if (mode === "automatic") await h.session.prompt("save");
+      else await assert.rejects(h.session.compact("server"), /cancelled/i);
+      assert.equal(requests.length, 1);
+      assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+      assert.match(JSON.stringify(h.manager.buildSessionProjection().messages), /ORCHID ledger/);
+      assert.deepEqual(h.errors, []);
+    });
+  }
+}
+
 for (const variant of ["disabled", "incomplete", "malformed", "oversized", "unknown-output"]) {
   test(`does not discard history on ${variant}`, async (t) => {
     const items = [checkpoint(), text("msg_1", "answer")];
