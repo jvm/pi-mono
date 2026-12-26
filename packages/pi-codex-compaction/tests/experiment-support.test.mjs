@@ -8,6 +8,19 @@ import { promisify } from "node:util";
 import test from "node:test";
 import { initializeLedger, reserveRequest, readEvents, summarizeUsage } from "./live-experiments/support.mjs";
 
+test("paired comparison refuses missing consent or a different request allowance", async () => {
+  const script = fileURLToPath(new URL("./live-experiments/paired.mjs", import.meta.url));
+  for (const [consent, limit] of [["", "36"], ["1", "72"]]) {
+    const env = { PI_LIVE_COMPACTION: consent, PI_COMPACTION_APPROVED_REQUESTS: limit };
+    await assert.rejects(promisify(execFile)(process.execPath, [script, "/tmp/pi-pair-abcdefgh"],
+      { env, timeout: 15000, maxBuffer: 16384 }), error => {
+      assert.equal(error.code, 1);
+      assert.deepEqual(JSON.parse(error.stdout), { stopped: true, stage: "setup", count: 0 });
+      return true;
+    });
+  }
+});
+
 for (const missing of ["PI_COMPACTION_HOST_ENTRY", "PI_COMPACTION_LEDGER"]) {
   test(`cache controls reject missing ${missing} before host import or request reservation`, async () => {
     const env = { ...process.env, PI_LIVE_COMPACTION: "1",
