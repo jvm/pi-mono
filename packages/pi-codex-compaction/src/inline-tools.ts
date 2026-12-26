@@ -10,7 +10,8 @@ export function mirrorTools(payload: Item, currentNames: readonly string[] | und
   if (!Array.isArray(payload.input) || !currentNames?.length || currentNames.length > 1024 ||
       new Set(currentNames).size !== currentNames.length ||
       (payload.tools !== undefined && (!Array.isArray(payload.tools) || payload.tools.length > 0))) return;
-  try { if (Buffer.byteLength(JSON.stringify(payload)) > 4 * 1024 * 1024) return; } catch { return; }
+  // Bound the declarations we mirror, not unrelated history or base64 images.
+  let remainingBytes = 4 * 1024 * 1024;
   const definitions = new Map<string, { tool: Item; group: string }>();
   const groups = new Map<string, Item>([["functions", {
     type: "namespace", name: "functions", description: "Tools available in the current Pi loadout.",
@@ -39,6 +40,8 @@ export function mirrorTools(payload: Item, currentNames: readonly string[] | und
   for (const item of payload.input) {
     if (!isItem(item) || item.type !== "additional_tools") continue;
     if (item.role !== "developer" || !Array.isArray(item.tools)) return;
+    try { remainingBytes -= Buffer.byteLength(JSON.stringify(item)); } catch { return; }
+    if (remainingBytes < 0) return;
     batches++;
     batchNames.clear();
     batchGroups.clear();

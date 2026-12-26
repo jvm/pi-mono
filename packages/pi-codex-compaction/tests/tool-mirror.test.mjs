@@ -107,7 +107,9 @@ for (const [label, payload, names] of [
   ["duplicate declarations in one batch", { input: [inline([functionTool("base"), functionTool("base", 2)])] }, ["base"]],
   ["duplicate namespace headers in one batch", { input: [inline([namespace([rawTool]), namespace([functionTool("base")])])] }, ["raw_fixture", "base"]],
   ["unsupported inline tool", { input: [inline([{ type: "web_search" }])] }, ["web_search"]],
-  ["oversized input", { input: [inline([rawTool]), { role: "user", content: "x".repeat(4 * 1024 * 1024) }] }, ["raw_fixture"]],
+  ["oversized declarations across updates", { input: Array(2).fill(inline([
+    { ...rawTool, description: "x".repeat(2 * 1024 * 1024) },
+  ])) }, ["raw_fixture"]],
 ]) {
   test(`experimental mirror fails closed: ${label}`, () => assert.equal(mirrorTools(payload, names), undefined));
 }

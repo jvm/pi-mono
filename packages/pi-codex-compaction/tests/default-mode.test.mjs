@@ -35,6 +35,7 @@ function fixture(modelChanges = {}, flagOverride, thresholdOverride) {
       buildSessionProjection: () => ({ entries: [], messages: [] }),
     },
     hasUI: true,
+    isProjectTrusted: () => true,
     ui: { notify: (message) => notices.push(message) },
     waitForIdle: async () => {},
   };
@@ -54,6 +55,48 @@ function fixture(modelChanges = {}, flagOverride, thresholdOverride) {
       })) },
     ] }),
   };
+}
+
+test("status shows the effective manual and recovery modes after a branch toggle", async () => {
+  const h = fixture();
+  await h.toggle("status");
+  assert.match(h.notices.at(-1), /\/compact: server · Server recovery: on · Background: off/);
+  assert.match(h.notices.at(-1), /Portable handoff: on/);
+  await h.toggle("off");
+  assert.match(h.notices.at(-1), /\/compact: local · Server recovery: off · Background: off/);
+  assert.match(h.notices.at(-1), /Portable handoff: off/);
+  assert.doesNotMatch(h.notices.at(-1), /Use \/compact server/);
+  assert.equal(h.authCalls(), 0);
+});
+
+for (const why of ["untrusted", "missing", "custom endpoint", "wrong API", "wrong model"]) {
+  test(`portable handoff skips ${why} source without probing credentials and warns once`, async () => {
+    const h = fixture();
+    const original = h.ctx.model;
+    h.ctx.model = { ...original, provider: "anthropic", id: "foreign" };
+    const entry = { id: "saved", type: "compaction", summary: "PRIVATE_EXCERPT", firstKeptEntryId: "kept",
+      details: { kind: "pi-codex-compaction:explicit:v1", identity: "binding", provider: original.provider, model: original.id,
+        summary: "PRIVATE_EXCERPT", firstKeptEntryId: "kept", retained: [],
+        replay: [{ type: "compaction", id: "cmp_1", encrypted_content: "PRIVATE_DATA" }] } };
+    const messages = [{ role: "compactionSummary", summary: entry.summary }];
+    h.ctx.sessionManager.getBranch = () => [entry];
+    h.ctx.sessionManager.buildSessionProjection = () => ({ entries: [{ sourceEntry: entry, messages }] });
+    h.ctx.isProjectTrusted = () => why !== "untrusted";
+    h.ctx.modelRegistry.find = () => {
+      if (why === "missing") return;
+      if (why === "custom endpoint") return { ...original, baseUrl: "https://proxy.invalid" };
+      if (why === "wrong API") return { ...original, api: "openai-completions" };
+      if (why === "wrong model") return { ...original, id: "gpt-6-other" };
+      return original;
+    };
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await h.handlers.get("context_with_system")({ messages }, h.ctx), undefined);
+    }
+    assert.equal(h.authCalls(), 0);
+    assert.equal(h.notices.length, 1);
+    assert.match(h.notices[0], /limited excerpt/);
+    assert.doesNotMatch(h.notices[0], /PRIVATE/);
+  });
 }
 
 test("default-on registration uses only the public request pipeline", async () => {

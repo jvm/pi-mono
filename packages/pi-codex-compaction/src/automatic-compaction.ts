@@ -8,6 +8,8 @@ import {
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { hybridTools } from "./inline-tools.js";
+import { EXPLICIT, preferences, registerExplicit, type ExplicitCheckpoint } from "./explicit-compaction.js";
+import { createHandoff } from "./portable-handoff.js";
 
 const KIND = "pi-codex-compaction:automatic:v1";
 const CONFIG = `${KIND}:config`;
@@ -23,6 +25,7 @@ type Item = Record<string, unknown>;
 
 interface Checkpoint {
   kind: typeof KIND;
+  provider?: string;
   model: string;
   identity: string;
   summary: string;
@@ -49,6 +52,18 @@ interface Attempt {
   invalid: boolean;
   completed: boolean;
   started: number;
+}
+
+// A transient transport failure says nothing about compaction support. Pi owns
+// retries; we only decide whether to opt in on its next eligible request.
+function transientFailure(status: number | undefined, message: string | undefined): boolean {
+  if (status !== undefined && status >= 400) {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  // Network errors may occur before headers or after a successful SSE handshake.
+  const networkError = /\b(fetch failed|network error|socket hang up|connection (?:reset|closed)|websocket (?:stream )?closed|timed out)\b/i;
+  const networkCode = /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_(?:\w+_TIMEOUT|SOCKET))\b/;
+  return networkError.test(message ?? "") || networkCode.test(message ?? "");
 }
 
 function record(value: unknown): value is Item {
@@ -100,16 +115,32 @@ function outputHash(item: unknown): string | undefined {
 function validOutput(output: unknown): output is Item[] {
   if (!Array.isArray(output) || output.length > MAX_ITEMS || bytes(output) > MAX_BYTES) return false;
   return output.every((item) => record(item) && (item.type === "compaction"
-    ? typeof item.id === "string" && typeof item.encrypted_content === "string" &&
-      item.encrypted_content.length > 0 && item.encrypted_content.length <= 2_000_000
+    ? (item.status === undefined || item.status === "completed") &&
+      typeof item.id === "string" && item.id.trim().length > 0 &&
+      typeof item.encrypted_content === "string" && item.encrypted_content.length <= 2_000_000 &&
+      item.encrypted_content.trim().length > 0
     : outputHash(item) !== undefined));
 }
 
-function activeCheckpoint(ctx: ExtensionContext): Checkpoint | undefined {
+function sameOutput(a: unknown[], b: unknown[]): boolean {
+  // GPT-6 can re-encrypt reasoning in the terminal output. Only its
+  // ciphertext may differ from the authoritative output_item.done.
+  const comparable = (items: unknown[]) => hash(sorted(items.map((item) =>
+    record(item) && item.type === "reasoning" ? { ...item, encrypted_content: null } : item)));
+  return comparable(a) === comparable(b);
+}
+
+function activeCheckpoint(ctx: ExtensionContext): Checkpoint | ExplicitCheckpoint | undefined {
   const entry = ctx.sessionManager.buildSessionProjection().entries
     .find((item) => item.sourceEntry.type === "compaction" && item.messages.length > 0)?.sourceEntry;
   if (entry?.type !== "compaction" || !record(entry.details)) return undefined;
   const d = entry.details;
+  if (d.kind === EXPLICIT && typeof d.model === "string" && typeof d.identity === "string" &&
+      d.summary === entry.summary && d.firstKeptEntryId === entry.firstKeptEntryId &&
+      Array.isArray(d.retained) && d.retained.length <= 8 &&
+      d.retained.every(t => typeof t === "string" && t.length <= 16384) &&
+      d.retained.join("").length <= 16384 && validOutput(d.replay) && d.replay.length === 1 &&
+      d.replay[0]?.type === "compaction" && bytes(d) <= MAX_BYTES) return d as unknown as ExplicitCheckpoint;
   if (d.kind !== KIND || typeof d.model !== "string" || typeof d.identity !== "string" ||
       typeof d.summary !== "string" || d.summary !== entry.summary ||
       typeof d.assistantEntryId !== "string" || entry.firstKeptEntryId !== d.assistantEntryId ||
@@ -128,7 +159,7 @@ function supports(model: Model<any> | undefined): model is ResponsesModel {
       model.baseUrl === "https://chatgpt.com/backend-api");
 }
 
-async function identity(ctx: ExtensionContext, model: ResponsesModel): Promise<string | undefined> {
+async function resolve(ctx: ExtensionContext, model: ResponsesModel) {
   const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
   if (!auth.ok || !auth.apiKey || (auth.baseUrl !== undefined && auth.baseUrl !== model.baseUrl)) return undefined;
   // These are provider-issued, high-entropy bearer credentials, not passwords.
@@ -140,8 +171,9 @@ async function identity(ctx: ExtensionContext, model: ResponsesModel): Promise<s
   const authMode = ctx.modelRegistry.isUsingOAuth(model) ? "oauth" : "api-key";
   // Each allowed endpoint identifies exactly one provider/API pair. Retain the
   // original public route's v1 binding so saved checkpoints still replay.
-  return createHmac("sha256", key)
+  const identity = createHmac("sha256", key)
     .update(JSON.stringify([KIND, model.id, model.baseUrl, authMode])).digest("hex");
+  return { identity, apiKey: auth.apiKey, headers: auth.headers, env: auth.env };
 }
 
 function summaryText(item: unknown): string | undefined {
@@ -150,16 +182,30 @@ function summaryText(item: unknown): string | undefined {
   return record(part) && part.type === "input_text" && typeof part.text === "string" ? part.text : undefined;
 }
 
-function replay(payload: Item, checkpoint: Checkpoint, ctx: ExtensionContext, preserveInline = false): Item | undefined {
+function summaryIndex(input: unknown[], summary: string): number {
+  // Match the exact Pi-generated summary, not arbitrary user text containing a marker.
+  const wrapped = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${summary}\n</summary>`;
+  const indices = input.flatMap((item, index) => summaryText(item) === wrapped ? [index] : []);
+  return indices.length === 1 ? indices[0]! : -1;
+}
+
+function replay(payload: Item, checkpoint: Checkpoint | ExplicitCheckpoint, ctx: ExtensionContext, preserveInline = false): Item | undefined {
   if (!Array.isArray(payload.input)) return undefined;
+  const index = summaryIndex(payload.input, checkpoint.summary);
+  if (index < 0) return undefined;
+  if (checkpoint.kind === EXPLICIT) {
+    const retained = checkpoint.retained.map(text => ({ role: "user", content: [{ type: "input_text", text }] }));
+    const prefix = payload.input.slice(0, index);
+    if (preserveInline) return { ...payload, input: [
+      ...prefix, ...retained, ...structuredClone(checkpoint.replay), ...payload.input.slice(index + 1),
+    ] };
+    const inline = (item: unknown) => record(item) && item.type === "additional_tools";
+    return { ...payload, input: [...prefix.filter(item => !inline(item)), ...retained,
+      ...structuredClone(checkpoint.replay), ...prefix.filter(inline), ...payload.input.slice(index + 1)] };
+  }
   const projected = ctx.sessionManager.buildSessionProjection().entries
     .find((entry) => entry.sourceEntry.id === checkpoint.assistantEntryId);
   if (projected?.messages.length !== 1 || hash(projected.messages[0]) !== checkpoint.assistantHash) return undefined;
-  // Match the exact Pi-generated summary, not arbitrary user text containing a marker.
-  const wrapped = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${checkpoint.summary}\n</summary>`;
-  const indices = payload.input.flatMap((item, index) => summaryText(item) === wrapped ? [index] : []);
-  if (indices.length !== 1) return undefined;
-  const index = indices[0]!;
   let start = index + 1;
   while (start < payload.input.length && record(payload.input[start]) &&
       payload.input[start].type === "configuration_update" && reasoningUpdate(payload.input[start])) start++;
@@ -230,6 +276,11 @@ function persistent(item: Item): boolean {
   return record(experimental) && experimental.persistent != null;
 }
 
+function deadline(payload: Item): boolean {
+  return persistent(payload) || (Array.isArray(payload.input) && payload.input.some((item) =>
+    record(item) && (item.type === "reasoning_deadline" || (item.type === "configuration_update" && persistent(item)))));
+}
+
 function incompatible(payload: Item, supportedInline = false): boolean {
   return payload.previous_response_id != null || payload.conversation != null ||
     payload.context_management != null || payload.truncation != null ||
@@ -243,7 +294,7 @@ function incompatible(payload: Item, supportedInline = false): boolean {
         (item.type === "configuration_update" && !reasoningUpdate(item)) || item.type === "compaction_trigger"));
 }
 
-function fallbackSummary(entries: SessionEntry[], ctx: ExtensionContext): string {
+function fallbackSummary(entries: SessionEntry[], ctx: ExtensionContext, portable: ReturnType<typeof createHandoff>["cached"]): string {
   const projection = ctx.sessionManager.buildSessionProjection();
   const ids = new Set(entries.map((entry) => entry.id));
   const messages = projection.entries.filter((entry) => ids.has(entry.sourceEntry.id))
@@ -256,9 +307,14 @@ function fallbackSummary(entries: SessionEntry[], ctx: ExtensionContext): string
       if (message.customType !== "pi-goal-continuation" && message.customType !== "goal-summary") return true;
       return message.display !== false || !record(message.details) || typeof message.details.goalId !== "string";
     });
-  const text = serializeConversation(convertToLlm(messages));
-  const excerpt = text.length > 12_000 ? `${text.slice(0, 4000)}\n[Excerpt omitted]\n${text.slice(-8000)}` : text;
-  return `[${KIND}:${randomUUID()}]\nProvider checkpoint; the following is only a bounded readable fallback, not a full summary.\n${excerpt}`;
+  return excerpt(convertToLlm(messages.map(m => m.role === "compactionSummary"
+    ? { ...m, summary: portable(ctx, m.summary) ?? m.summary } : m)));
+}
+
+function excerpt(messages: ReturnType<typeof convertToLlm>, kind = KIND): string {
+  const text = serializeConversation(messages);
+  const content = text.length > 12_000 ? `${text.slice(0, 4000)}\n[Excerpt omitted]\n${text.slice(-8000)}` : text;
+  return `[${kind}:${randomUUID()}]\nProvider checkpoint; the following is only a bounded readable fallback, not a full summary.\n${content}`;
 }
 
 /**
@@ -312,10 +368,17 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   let currentToolNames: string[] | undefined;
   let retryEntry: string | undefined;
   let retryNotified = false;
+  let restricted = false;
   const modelKey = (model: Model<any>) => JSON.stringify([model.provider, model.api, model.id, model.baseUrl]);
 
   const enabled = () => override?.enabled ?? pi.getFlag("server-compaction") === true;
+  const routes = { supports, resolve, validOutput, sameOutput };
+  const handoff = createHandoff(pi, { ...routes, hash, checkpoint: activeCheckpoint,
+    enabled: () => enabled() && preferences(pi).portableHandoff });
   const reset = (_event: unknown, ctx: ExtensionContext) => {
+    restricted = false;
+    handoff.clear();
+    explicit.clear();
     inTurn = false;
     compacting = false;
     attempt = undefined;
@@ -336,16 +399,38 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   };
   pi.on("session_start", reset);
   pi.on("session_tree", reset);
-  pi.on("session_shutdown", () => { attempt = undefined; inTurn = false; warmingModel = undefined; });
+  pi.on("model_select", () => { handoff.clear(); restricted = false; blocked = false; });
+  pi.on("session_shutdown", () => { handoff.clear(); explicit.clear(); attempt = undefined; inTurn = false; warmingModel = undefined; });
   pi.on("turn_start", () => { inTurn = true; attempt = undefined; currentToolNames = undefined; retryEntry = undefined; });
-  pi.on("session_before_compact", () => { compacting = true; attempt = undefined; });
-  pi.on("session_compact", () => { compacting = false; });
+  pi.on("session_before_compact", async (event, ctx) => {
+    compacting = true;
+    attempt = undefined;
+    const previous = event.preparation.previousSummary;
+    if (previous && !event.signal.aborted) {
+      // Automatic preflight can replace the checkpoint before the first turn.
+      // Manual commands never initiate a separate handoff request.
+      const session = ctx.sessionManager.getSessionId();
+      const model = ctx.model && modelKey(ctx.model);
+      const portable = event.reason !== "manual" || explicit.preflighting()
+        ? await handoff.get(ctx, previous, event.signal) : handoff.cached(ctx, previous);
+      if (session !== ctx.sessionManager.getSessionId() || model !== (ctx.model && modelKey(ctx.model))) return { cancel: true };
+      if (portable) event.preparation.previousSummary = portable;
+    }
+    return explicit.before(event, ctx);
+  });
+  pi.on("session_compact", () => { handoff.clear(); explicit.clear(); compacting = false; });
   pi.on("session_compact_failed", () => { compacting = false; });
   pi.on("agent_end", () => { inTurn = false; attempt = undefined; });
-  pi.on("context_with_system", (event, ctx) => {
-    if (!inTurn || compacting || !enabled() || !supports(ctx.model)) return;
-    // Observation only. The serialized payload later filters hidden declarations.
-    currentToolNames = getCurrentSystemMessage(event.messages)?.toolsAdded?.map(tool => tool.name);
+  pi.on("context_with_system", async (event, ctx) => {
+    if (!inTurn || compacting) return;
+    if (enabled() && supports(ctx.model)) {
+      currentToolNames = getCurrentSystemMessage(event.messages)?.toolsAdded?.map(tool => tool.name);
+    }
+    const summaries = event.messages.filter(m => m.role === "compactionSummary");
+    const original = summaries[0];
+    if (summaries.length !== 1 || !original) return;
+    const summary = await handoff.get(ctx, original.summary, ctx.signal, event.messages);
+    if (summary) return { messages: event.messages.map(m => m === original ? { ...original, summary } : m) };
   });
   // Warming replays the previous request. Stop only if that actual request used
   // automatic compaction, even if the user subsequently switched the toggle off.
@@ -354,7 +439,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     ctx.model && warmingModel === modelKey(ctx.model) ? { action: "stop" } : undefined);
 
   pi.registerCommand("server-compaction", {
-    description: "Automatic compaction: on [token threshold], off, or status (default: on)",
+    description: "Server compaction: on [tokens], off, status. Use /compact server or /compact local.",
     handler: async (args, ctx) => {
       const [action = "status", raw, ...extra] = args.trim() ? args.trim().split(/\s+/) : [];
       if (!["on", "off", "status"].includes(action) || extra.length > 0 ||
@@ -365,13 +450,22 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       }
       if (action !== "status") {
         await ctx.waitForIdle();
+        explicit.clear();
         override = { enabled: action === "on", ...(raw ? { threshold: Number(raw) } : {}) };
         pi.appendEntry(CONFIG, override);
         blocked = false;
       }
       const note = !supports(ctx.model) ? " (unavailable for the current provider/model)"
-        : blocked ? " (paused after an unsuccessful request)" : "";
-      if (ctx.hasUI) ctx.ui.notify(`Server compaction: ${enabled() ? "on" : "off"}${note}. Pi compaction remains the safety net.`, "info");
+        : restricted ? " (incompatible request)" : blocked ? " (in-stream paused after an unsuccessful request)" : "";
+      const prefs = preferences(pi);
+      const available = enabled() && !restricted && supports(ctx.model);
+      const automatic = available && pi.getSettings().compaction?.enabled !== false;
+      const background = automatic && prefs.background !== "off" && ctx.isProjectTrusted() ? prefs.background : "off";
+      if (ctx.hasUI) ctx.ui.notify(`Server compaction: ${enabled() ? "on" : "off"}${note}. ` +
+        `/compact: ${available ? prefs.manual : "local"} · ` +
+        `Server recovery: ${automatic && prefs.recovery ? "on" : "off"} · Background: ${background} · ` +
+        `Portable handoff: ${enabled() && prefs.portableHandoff && ctx.isProjectTrusted() ? "on" : "off"}. ` +
+        (available ? "Use /compact server or /compact local." : "Use /compact local."), "info");
     },
   });
 
@@ -380,10 +474,10 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     const model = ctx.model;
     if (!supports(model) || !record(event.payload) || event.payload.model !== model.id) return;
     let payload = event.payload;
-    if (payload.previous_response_id != null || payload.conversation != null) return;
     // Never splice a conventional checkpoint into a deadline-bearing history.
-    if (persistent(payload) || (Array.isArray(payload.input) && payload.input.some((item) =>
-      record(item) && (item.type === "reasoning_deadline" || (item.type === "configuration_update" && persistent(item)))))) return;
+    const hasDeadline = deadline(payload);
+    if (inTurn && !compacting) restricted = hasDeadline || incompatible(payload, true);
+    if (hasDeadline || payload.previous_response_id != null || payload.conversation != null) return;
     const checkpoint = activeCheckpoint(ctx);
     const settings = pi.getSettings().compaction;
     const perModel = settings?.modelOverrides?.[`${model.provider}/${model.id}`];
@@ -397,8 +491,13 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       : undefined;
     // Disabled mode with no saved checkpoint must not cause extra auth resolution.
     if (!checkpoint && (!enabled() || blocked || !inTurn || compacting || incompatible(payload, !!snapshot))) return;
-    const credential = await identity(ctx, model);
-    if (!credential || !ctx.model || modelKey(ctx.model) !== modelKey(model)) return;
+    const credential = (await resolve(ctx, model))?.identity;
+    if (!ctx.model || modelKey(ctx.model) !== modelKey(model)) return;
+    if (inTurn && !compacting && checkpoint && checkpoint.identity !== credential &&
+        Array.isArray(payload.input) && summaryIndex(payload.input, checkpoint.summary) >= 0) {
+      handoff.warn(ctx, checkpoint.summary);
+    }
+    if (!credential) return;
     if (snapshot) payload = snapshot;
     if (checkpoint && checkpoint.identity === credential && checkpoint.model === model.id) {
       payload = replay(payload, checkpoint, ctx, !!snapshot) ?? payload;
@@ -478,14 +577,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     // items carry the authoritative encrypted content; never use item.added.
     const streamed = [...attempt.items].sort(([a], [b]) => a - b);
     const output = streamed.length > 0 ? streamed.map(([, item]) => item) : response.output;
-    // Live GPT-6 responses re-encrypt reasoning items in the terminal output:
-    // same id and summary, different ciphertext than output_item.done. Pi keeps
-    // the done item, so compare everything except that opaque field.
-    const comparable = (items: unknown[]) => hash(sorted(items.map((item) =>
-      record(item) && item.type === "reasoning" ? { ...item, encrypted_content: null } : item)));
     if (streamed.some(([index], position) => index !== position) || !validOutput(output) ||
         (streamed.length > 0 && response.output.length > 0 &&
-          (!validOutput(response.output) || comparable(response.output) !== comparable(output)))) {
+          (!validOutput(response.output) || !sameOutput(response.output, output)))) {
       attempt.invalid = true;
       return;
     }
@@ -501,7 +595,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     inTurn = false;
     if (!current) return;
     if (event.outcome !== "completed" || current.invalid || !current.completed || !current.output) {
-      blocked = true; // Later requests in this session omit context_management.
+      if (event.outcome === "aborted" || (event.outcome === "error" && event.message.role === "assistant" &&
+          transientFailure(current.httpStatus, event.message.errorMessage))) return;
+      blocked = true;
       // The API rejected our context_management together with an effort update
       // (for example one added by a later extension). That 400 is free and the
       // turn produced nothing, so agent_before_settle retries it once without
@@ -541,9 +637,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       const actualHashes = normalized.map(outputHash).filter((value) => value !== undefined);
       if (hash(actualHashes) !== hash(hashes)) return;
     } catch { return; }
-    const summary = fallbackSummary(branch.slice(0, anchor), ctx);
+    const summary = fallbackSummary(branch.slice(0, anchor), ctx, handoff.cached);
     const details: Checkpoint = {
-      kind: KIND, model: current.model, identity: current.identity, summary,
+      kind: KIND, provider: current.provider, model: current.model, identity: current.identity, summary,
       assistantEntryId: event.messageEntryId, assistantHash: hash(event.message),
       outputHashes: hashes as string[], replay: output.slice(last),
     };
@@ -555,5 +651,24 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       version: 1, durationMs: Math.round(performance.now() - current.started),
       checkpointBytes: bytes(details.replay), outputItems: details.replay.length,
     } }] };
+  });
+
+  const explicit = registerExplicit(pi, {
+    enabled: () => enabled() && !restricted, ...routes, portable: handoff.cached,
+    summary: messages => excerpt(messages, EXPLICIT),
+    prepare(payload, ctx, credential) {
+      if (deadline(payload) || incompatible(payload, true)) return;
+      const saved = activeCheckpoint(ctx);
+      if (!saved) return { payload, retained: [] };
+      if (saved.identity !== credential || saved.model !== ctx.model?.id) {
+        const portable = handoff.cached(ctx, saved.summary);
+        if (portable && Array.isArray(payload.input) && summaryIndex(payload.input, portable) >= 0) {
+          return { payload, retained: [] };
+        }
+        return;
+      }
+      const restored = replay(payload, saved, ctx);
+      if (restored) return { payload: restored, retained: saved.kind === EXPLICIT ? saved.retained : [] };
+    },
   });
 }

@@ -153,6 +153,46 @@ test("installed-host inline-tool contracts", {
       }
       return p.input.slice(index + 1);
     }
+    await t.test("manual server checkpoint preserves native declarations on continuation", async () => {
+      const h = await make({ settings: { compaction: { enabled: false, keepRecentTokens: 1 } } });
+      h.manager.appendMessage({ role: "user", content: "old instruction", timestamp: 1 });
+      h.manager.appendMessage({ role: "user", content: "recent instruction", timestamp: 2 });
+      outputs.push([checkpoint]);
+      await h.session.compact("server");
+      assert.equal(requests.at(-1).input.at(-1).type, "compaction_trigger");
+      executions = [];
+      const p = await prompt(h, [call("post_manual"), call("post_manual_raw", true)]);
+      checkReplay(p);
+      assert.match(JSON.stringify(p.input), /recent instruction/);
+      assert.doesNotMatch(JSON.stringify(p.input), /old instruction|bounded readable fallback/);
+      assert.deepEqual(executions.map(e => e[0]).sort(), ["host_fixture", "host_raw"]);
+      h.session.dispose();
+    });
+    await t.test("model handoff survives reload and leaves the original checkpoint and tools intact", async () => {
+      const h = await make({ manager: await seed() });
+      const other = { ...model, id: "gpt-6-foreign-fixture" };
+      const n = requests.length;
+      await h.session.setModel(other);
+      assert.equal(requests.length, n);
+      outputs.push([text("msg_bridge")]);
+      const away = await prompt(h);
+      assert.equal(requests.length, n + 2);
+      assert.deepEqual(requests[n].input[0], checkpoint);
+      assert.equal(requests[n].model, model.id);
+      assert.equal(requests[n].input.length, 2);
+      assert.match(JSON.stringify(away.input), /Handoff from the previous model/);
+      assert.doesNotMatch(JSON.stringify(away.input), /synthetic-only|bounded readable fallback/);
+      await h.session.reload();
+      const again = await prompt(h);
+      assert.match(JSON.stringify(again.input), /Handoff from the previous model/);
+      await h.session.setModel(model);
+      const back = await prompt(h);
+      checkReplay(back);
+      assert.equal(requests.length, n + 4);
+      assert.doesNotMatch(JSON.stringify(back.input), /Handoff from the previous model/);
+      assert.equal(h.manager.getBranch().filter(e => e.kind === "portable_handoff").length, 1);
+      h.session.dispose();
+    });
     await t.test("fresh native declarations enable compaction for function and grammar execution", async () => {
       const h = await make();
       executions = [];
@@ -274,8 +314,9 @@ test("installed-host inline-tool contracts", {
       assert.deepEqual(h.errors, []);
       h.session.dispose();
     });
-    await t.test("standard threshold compaction still runs when automatic inference returns no checkpoint", async () => {
+    await t.test("standard threshold compaction still runs with explicit recovery disabled", async () => {
       const h = await make({ settings: {
+        serverCompaction: { recovery: false },
         compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
       } });
       await prompt(h);

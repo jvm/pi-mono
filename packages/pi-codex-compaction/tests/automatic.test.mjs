@@ -89,6 +89,8 @@ function mockResponses(t, outputs, provider = "openai") {
     requests.push(JSON.parse(raw));
     assert.ok(outputs.length, "unexpected additional request");
     const next = outputs.shift();
+    if (next instanceof Error) throw next;
+    if (typeof next === "function") return next(requests.at(-1), init);
     return next instanceof Response ? next : response(next, { id: `resp_${requests.length}` });
   });
   return requests;
@@ -517,12 +519,12 @@ test("Codex SSE adopts only the last checkpoint, replays after reload and preser
 });
 
 for (const [from, to] of [["openai", codex], [codex, "openai"]]) {
-  test(`switching ${from} to ${to} with the same model never replays the other route's checkpoint`, async t => {
+  test(`handoff disabled: switching ${from} to ${to} never replays the other route's checkpoint`, async t => {
     const requests = mockResponses(t, [
       [checkpoint("cmp_private"), text("msg_1", "one")], [checkpoint("cmp_new"), text("msg_2", "two")],
       [text("msg_3", "three")],
     ], [from, to, to]);
-    const h = await harness({ provider: from });
+    const h = await harness({ provider: from, settings: { serverCompaction: { portableHandoff: false } } });
     t.after(() => h.close());
     // Isolate endpoint binding: neither the key, headers, nor auth mode changes.
     t.mock.method(h.runtime, "getAuth", async () => ({ auth: { apiKey: codexToken } }));
@@ -538,6 +540,27 @@ for (const [from, to] of [["openai", codex], [codex, "openai"]]) {
     assert.deepEqual(h.errors, []);
   });
 }
+
+test("Codex keeps inline tools and adopts a checkpoint with over 4 MiB of image history", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_large", "done")], [text("msg_next", "next")]], codex);
+  const image = "data:image/png;base64," + "A".repeat(5 * 1024 * 1024);
+  let first = true;
+  const h = await harness({ provider: codex, extensionLast: true, factories: [pi =>
+    pi.on("before_provider_request", ({ payload }) => {
+      inlineTools(payload);
+      if (first) payload.input.push({ role: "user", content: [{ type: "input_image", image_url: image }] });
+      first = false;
+    })] });
+  try {
+    await h.session.prompt("inspect");
+    assert.equal(requests[0].context_management?.[0].type, "compaction");
+    assert.ok(requests[0].tools.some(tool => tool.type === "namespace"));
+    assert.equal(requests[0].input.at(-1).content[0].image_url.length, image.length);
+    await h.session.prompt("continue");
+    assert.ok(requests[1].input.some(item => item.type === "compaction"));
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
 
 test("inline tool declarations automatically gain a stable namespace base and adopt checkpoints", async (t) => {
   const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")]]);
@@ -626,6 +649,28 @@ test("last checkpoint wins, including a checkpoint after all assistant output", 
     assert.deepEqual(h.errors, []);
   } finally { await h.close(); }
 });
+
+for (const [fault, patch] of [
+  ["unfinished item", { status: "in_progress" }],
+  ["missing ID", { id: "" }],
+  ["blank ciphertext", { encrypted_content: "   " }],
+]) {
+  for (const mode of ["automatic", "explicit"]) {
+    test(`${mode} rejects checkpoint with ${fault} even when the response completed`, async t => {
+      const bad = { ...checkpoint(), ...patch };
+      const requests = mockResponses(t, [mode === "automatic" ? [bad, text("msg_bad", "answer")] : [bad]]);
+      const h = await harness();
+      t.after(() => h.close());
+      seedHistory(h);
+      if (mode === "automatic") await h.session.prompt("save");
+      else await assert.rejects(h.session.compact("server"), /cancelled/i);
+      assert.equal(requests.length, 1);
+      assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+      assert.match(JSON.stringify(h.manager.buildSessionProjection().messages), /ORCHID ledger/);
+      assert.deepEqual(h.errors, []);
+    });
+  }
+}
 
 for (const variant of ["disabled", "incomplete", "malformed", "oversized", "unknown-output"]) {
   test(`does not discard history on ${variant}`, async (t) => {
@@ -828,19 +873,44 @@ test("repeated checkpoints replace the old window once and do not double-count u
   } finally { await h.close(); }
 });
 
-test("model switches do not replay an incompatible checkpoint", async (t) => {
-  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "one")], [text("msg_2", "two")]]);
+test("model switches use a single handoff instead of replaying an incompatible checkpoint", async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "one")], [text("msg_h", "prior facts")], [text("msg_2", "two")]]);
   const h = await harness();
   try {
     await h.session.prompt("first");
     await h.session.setModel({ ...h.model, id: "gpt-5.6-sol" });
     await h.session.prompt("second");
-    assert.equal(requests[1].input.some((i) => i.type === "compaction"), false);
-    assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].model, h.model.id);
+    assert.equal(requests[2].model, "gpt-5.6-sol");
+    assert.equal(requests[2].input.some((i) => i.type === "compaction"), false);
+    assert.match(JSON.stringify(requests[2].input), /prior facts/);
   } finally { await h.close(); }
 });
 
-test("a failed request pauses automatic mode but preserves history and does not add paid retries", async (t) => {
+for (const failure of ["fetch failed", "terminated: Body Timeout Error (UND_ERR_BODY_TIMEOUT)",
+  "WebSocket stream closed before response.completed", 408, 429, 503]) {
+  test(`automatic mode survives ${failure} without issuing a retry`, async t => {
+    const requests = mockResponses(t, [
+      typeof failure === "number" ? new Response('{"error":{"message":"temporary failure"}}', { status: failure })
+        : new TypeError(failure),
+      [checkpoint(), text("msg_recovered", "done")],
+    ]);
+    const h = await harness();
+    try {
+      await h.session.prompt("first");
+      assert.equal(requests.length, 1);
+      assert.equal(h.session.messages.at(-1).stopReason, "error");
+      assert.equal(h.manager.getBranch().some(e => e.type === "compaction"), false);
+      await h.session.prompt("second");
+      assert.equal(requests[1].context_management?.[0].type, "compaction");
+      assert.ok(h.manager.getBranch().some(e => e.type === "compaction"));
+      assert.deepEqual(h.errors, []);
+    } finally { await h.close(); }
+  });
+}
+
+test("a rejected request pauses automatic mode but preserves history and does not add paid retries", async (t) => {
   const requests = mockResponses(t, [
     new Response(JSON.stringify({ error: { message: "fixture rejection", type: "invalid_request_error" } }), { status: 400 }),
     [text("msg_2", "two")],
@@ -938,6 +1008,777 @@ test("late tool registration changes the current declaration without reintroduci
   } finally { await h.close(); }
 });
 
+const explicitKind = "pi-codex-compaction:explicit:v1";
+const handoffKind = "pi-codex-compaction:handoff:v1";
+const handoffs = h => h.manager.getBranch().filter(e => e.type === "custom" && e.customType === handoffKind);
+function seedHistory(h) {
+  h.manager.appendMessage({ role: "user", content: "Remember the ORCHID ledger.", timestamp: 1 });
+  h.manager.appendMessage({ role: "user", content: "old record ".repeat(600), timestamp: 2 });
+  h.manager.appendMessage({ role: "user", content: "latest instruction", timestamp: 3 });
+}
+
+// Exercise the real Messages serializer and standard Pi summarizer when leaving
+// Responses. The wrapped fetch is the offline Responses fixture, never the network.
+async function mockAnthropic(t, h) {
+  const model = h.runtime.getModel("anthropic", "claude-sonnet-4-6");
+  assert.ok(model);
+  await h.credentials.modify("anthropic", async () => ({ type: "api_key", key: "offline-test-fixture" }));
+  const responses = globalThis.fetch;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (new URL(url).hostname !== "api.anthropic.com") return responses(url, init);
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    const events = [
+      { type: "message_start", message: { id: `msg_other_${requests.length}`, type: "message", role: "assistant",
+        model: model.id, content: [], stop_reason: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `Claude result ${requests.length}` } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ];
+    return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  return { model, requests };
+}
+
+for (const from of [codex, "openai"]) for (const method of ["in-stream", "explicit"]) {
+  for (const to of ["anthropic", from === codex ? "openai" : codex]) {
+    test(`${method} checkpoint round trip ${from} → ${to} → ${from}`, async t => {
+      const h = await harness({ provider: from, enabled: null });
+      t.after(() => h.close());
+      const first = method === "explicit" ? [checkpoint()] : [checkpoint(), text("msg_before", "saved answer")];
+      const last = [text("msg_after", "back")];
+      const other = to === "anthropic";
+      const transfer = [text("msg_h", "Confirmed: omitted middle fact. Reference: ORCHID/4317. Next: verify date.")];
+      const requests = mockResponses(t, other ? [first, transfer, last] : [first, transfer, [text("msg_away", "away result")], last],
+        other ? from : [from, from, to, from]);
+      const anthropic = other ? await mockAnthropic(t, h) : undefined;
+      h.manager.appendMessage({ role: "user", timestamp: 1,
+        content: `first fact ${"a".repeat(9000)} omitted middle fact ${"b".repeat(9000)} final fact` });
+      h.manager.appendMessage({ role: "user", timestamp: 2, content: "recent instruction" });
+      if (method === "explicit") await h.session.compact("server");
+      else await h.session.prompt("save history");
+      await h.session.setModel(anthropic?.model ?? h.runtime.getModel(to, h.model.id));
+      assert.equal(requests.length, 1, "browsing models is free");
+      await h.session.prompt("away question");
+      assert.deepEqual(h.errors, []);
+      assert.equal(requests.length, other ? 2 : 3);
+      const bridge = requests[1];
+      assert.equal(bridge.model, h.model.id);
+      assert.equal(bridge.input.length, 2);
+      assert.deepEqual(bridge.input[0], checkpoint());
+      assert.match(bridge.instructions, /objectives.*constraints/);
+      assert.equal(bridge.store, false);
+      assert.equal(bridge.context_management, undefined);
+      assert.equal(bridge.tools?.length ?? 0, 0);
+      assert.doesNotMatch(JSON.stringify(bridge), /first fact|saved answer|save history|recent instruction|away question|test assistant|compaction_trigger/);
+      const away = other ? anthropic.requests[0] : requests[2];
+      assert.ok(away);
+      assert.equal(!!away.context_management, !other);
+      const wire = JSON.stringify(away);
+      assert.match(wire, /omitted middle fact.*ORCHID\/4317.*verify date/);
+      assert.match(wire, /away question/);
+      assert.match(wire, method === "explicit" ? /recent instruction/ : /saved answer/);
+      assert.doesNotMatch(wire, /opaque-cmp|bounded readable fallback|compaction_trigger/);
+      const usageEntries = h.manager.getBranch().filter(e => e.type === "usage" && e.kind === "portable_handoff");
+      assert.equal(usageEntries.length, 1);
+      assert.equal(usageEntries[0].usage.totalTokens, 1000);
+      assert.equal(usageEntries[0].provider, from);
+      assert.doesNotMatch(JSON.stringify(handoffs(h)), /opaque-cmp|away question|fixture-account|sk-fixture/);
+      if (other) {
+        await assert.rejects(h.session.compact("server"), /cancelled/i);
+        assert.equal(anthropic.requests.length, 1);
+      }
+      await h.session.setModel(h.model);
+      await h.session.prompt("back again");
+      assert.equal(requests.length, other ? 3 : 4);
+      const back = requests.at(-1);
+      assert.ok(back.context_management);
+      assert.deepEqual(back.input.filter(i => i.type === "compaction"), [checkpoint()]);
+      assert.doesNotMatch(JSON.stringify(back.input), /bounded readable fallback|ORCHID\/4317/);
+      assert.match(JSON.stringify(back.input), /away question/);
+      assert.match(JSON.stringify(back.input), other ? /Claude result 1/ : /away result/);
+      assert.deepEqual(h.errors, []);
+    });
+  }
+}
+
+test("one portable handoff survives reload and multiple destinations; native summary inherits it", async t => {
+  const summaries = [];
+  const h = await harness({ provider: codex, factories: [pi => pi.on("context_with_system", (e, ctx) => {
+    if (ctx.model.provider === "anthropic") summaries.push(e.messages.find(m => m.role === "compactionSummary")?.summary);
+  })] });
+  t.after(() => h.close());
+  const reasoning = { type: "reasoning", id: "rs_1", encrypted_content: "private reasoning", summary: [] };
+  const answer = text("msg_facts", "Archive A/13 confirms 1902; 1903 is a hypothesis.");
+  const requests = mockResponses(t, [
+    [checkpoint(), text("msg_seed", "start")],
+    response([reasoning, answer], { terminalOutput: [{ ...reasoning, encrypted_content: "re-encrypted" }, answer] }),
+    [text("msg_away", "second destination")],
+  ], [codex, codex, "openai"]);
+  const anthropic = await mockAnthropic(t, h);
+  await h.session.prompt("source");
+  await h.session.setModel(anthropic.model);
+  await h.session.setModel(h.model);
+  await h.session.setModel(anthropic.model);
+  assert.equal(requests.length, 1);
+  await h.session.prompt("first destination");
+  await h.session.reload();
+  await h.session.prompt("after reload");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  await h.session.prompt("next destination");
+  await h.session.setModel(anthropic.model);
+  await h.session.compact("local");
+  assert.equal(requests.length, 3);
+  // Anthropic can send only the delta on its existing thread. Pi may
+  // summarize the retained turn prefix in a separate concurrent request.
+  assert.equal(summaries.length, 2);
+  assert.equal(summaries[0], summaries[1]);
+  assert.match(summaries[1], /Archive A\/13/);
+  const native = anthropic.requests.find(b => JSON.stringify(b).includes("<previous-summary>"));
+  assert.ok(native);
+  for (const body of [requests[2], anthropic.requests[0], native]) {
+    assert.match(JSON.stringify(body), /Archive A\/13 confirms 1902/);
+    assert.doesNotMatch(JSON.stringify(body), /opaque-cmp|private reasoning|re-encrypted|bounded readable fallback/);
+  }
+  assert.equal(handoffs(h).filter(e => e.data.summary).length, 1);
+  assert.equal(h.manager.getBranch().filter(e => e.kind === "portable_handoff").length, 1);
+  assert.doesNotMatch(JSON.stringify(handoffs(h)), /private reasoning|re-encrypted/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a forced server checkpoint can use a cached handoff, never the source ciphertext or retained requests", async t => {
+  const h = await harness({ provider: codex, settings: { serverCompaction: { retainUserTokens: 100 } } });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_facts", "portable evidence")],
+    [text("msg_away", "other route")], [checkpoint("cmp_second")], [text("msg_next", "continued")]],
+  [codex, codex, "openai", "openai", "openai"]);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "extra retained instruction" });
+  await assert.rejects(h.session.compact("server"), /cancelled/i);
+  assert.equal(requests.length, 1, "manual attempt cannot spend on an unrelated route");
+  await h.session.prompt("foreign question");
+  await h.session.compact("server");
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].input.at(-1).type, "compaction_trigger");
+  assert.match(JSON.stringify(requests[3]), /portable evidence/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1)), /ORCHID ledger/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(2)), /opaque-cmp|bounded readable fallback/);
+  await h.session.prompt("next");
+  assert.deepEqual(requests[4].input.filter(i => i.type === "compaction"), [checkpoint("cmp_second")]);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a sibling branch cannot use another branch's portable handoff", async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_a", "first branch only")], [text("msg_b", "second branch only")]]);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.compact("server");
+  const fork = h.manager.getLeafId();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("first branch");
+  const firstLeaf = h.manager.getLeafId();
+  h.manager.branch(fork);
+  await h.session.reload();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("second branch");
+  h.manager.branch(firstLeaf);
+  await h.session.reload();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("resume branch");
+  assert.equal(requests.length, 3);
+  assert.equal(anthropic.requests.length, 3);
+  for (const [i, body] of anthropic.requests.entries()) {
+    assert.match(JSON.stringify(body), i === 1 ? /second branch only/ : /first branch only/);
+    assert.doesNotMatch(JSON.stringify(body), i === 1 ? /first branch only/ : /second branch only/);
+  }
+  assert.deepEqual(h.errors, []);
+});
+
+for (const reason of ["off", "credential", "headers", "legacy anchor", "edited anchor", "removed summary", "edited prefix"]) {
+  test(`portable handoff eligibility: ${reason}`, async t => {
+    const h = await harness({ factories: [pi => pi.on("context", e => {
+      if (reason === "removed summary") return { messages: e.messages.filter(m => m.role !== "compactionSummary") };
+    })] });
+    t.after(() => h.close());
+    const requests = mockResponses(t, [[checkpoint(), text("msg_anchor", "reply")], [text("msg_facts", "verified facts")]]);
+    const anthropic = await mockAnthropic(t, h);
+    await h.session.prompt("source");
+    const branch = h.manager.getBranch();
+    const entry = branch.find(e => e.type === "compaction");
+    if (reason === "off") await h.session.prompt("/server-compaction off");
+    if (reason === "credential") await h.runtime.setRuntimeApiKey("openai", "rotated-fixture");
+    if (reason === "headers") {
+      const get = h.runtime.getAuth.bind(h.runtime);
+      t.mock.method(h.runtime, "getAuth", async (...args) => {
+        const result = await get(...args);
+        if (result.auth) return { ...result, auth: { ...result.auth, headers: { "x-scope": "changed" } } };
+        return result;
+      });
+    }
+    if (reason === "legacy anchor") delete entry.details.provider;
+    if (reason === "edited anchor" || reason === "edited prefix") {
+      const id = reason === "edited anchor" ? entry.firstKeptEntryId : branch.find(e => e.message?.role === "user").id;
+      h.manager.appendContextEdit(id, { content: [{ type: "text", text: "edited" }] });
+    }
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    assert.equal(requests.length, reason === "legacy anchor" ? 2 : 1);
+    assert.equal(anthropic.requests.length, 1);
+    const wire = JSON.stringify(anthropic.requests);
+    assert.doesNotMatch(wire, /opaque-cmp/);
+    if (reason === "removed summary") assert.doesNotMatch(wire, /verified facts|bounded readable fallback/);
+    else assert.match(wire, reason === "legacy anchor" ? /verified facts/ : /bounded readable fallback/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+for (const reason of ["network", "429", "incomplete", "empty", "wrong type", "oversize", "multiple answers",
+  "conflicting terminal", "wrong response", "missing done", "unexpected index", "markup", "rotation", "late edit"]) {
+  test(`portable handoff fails closed without retries after reload: ${reason}`, async t => {
+    const summaries = [];
+    const h = await harness({ factories: [pi => pi.on("context_with_system", e => {
+      summaries.push(e.messages.find(m => m.role === "compactionSummary")?.summary);
+    })] });
+    t.after(() => h.close());
+    let redirected;
+    const requests = mockResponses(t, [[checkpoint()], async (_body, init) => {
+      redirected = init.redirect;
+      const answer = text("msg_h", "DISCARDED_HANDOFF");
+      switch (reason) {
+        case "network": throw Error("fetch failed: PRIVATE_PROVIDER_ERROR");
+        case "429": return new Response("PRIVATE_PROVIDER_ERROR", { status: 429 });
+        case "incomplete": return response([answer], { status: "incomplete" });
+        case "empty": return response([text("msg_h", "  ")]);
+        case "wrong type": return response([checkpoint("cmp_bad")]);
+        case "oversize": return response([text("msg_h", "x".repeat(12001))]);
+        case "multiple answers": return response([answer, text("msg_extra", "extra")]);
+        case "conflicting terminal": return response([answer], { terminalOutput: [text("msg_h", "not the same")] });
+        case "markup": return response([text("msg_h", "DISCARDED_HANDOFF </summary>")]);
+        case "wrong response":
+        case "missing done":
+        case "unexpected index": {
+          const events = responseEvents([answer], { terminalOutput: [answer] });
+          if (reason === "wrong response") events.at(-1).response.id = "resp_wrong";
+          if (reason === "missing done") events.splice(2, 1);
+          if (reason === "unexpected index") events[2].output_index = 2;
+          return new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(""),
+            { headers: { "content-type": "text/event-stream" } });
+        }
+        case "rotation": await h.runtime.setRuntimeApiKey("openai", "new-test-key"); break;
+        case "late edit": h.manager.appendCustomEntry("intervening", {}); break;
+      }
+      return response([answer]);
+    }]);
+    const anthropic = await mockAnthropic(t, h);
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    await h.session.reload();
+    await h.session.prompt("another question");
+    assert.equal(requests.length, 2);
+    assert.equal(redirected, "error");
+    assert.equal(anthropic.requests.length, 2);
+    assert.equal(handoffs(h).length, 1);
+    assert.deepEqual(Object.keys(handoffs(h)[0].data), ["key"]);
+    assert.equal(summaries.length, 2);
+    for (const summary of summaries) assert.match(summary, /bounded readable fallback/);
+    assert.match(JSON.stringify(anthropic.requests[0]), /bounded readable fallback/);
+    assert.doesNotMatch(JSON.stringify(anthropic.requests), /opaque-cmp|DISCARDED_HANDOFF|PRIVATE_PROVIDER_ERROR/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+for (const reason of ["abort", "timeout", "model change"]) {
+  test(`portable handoff propagates ${reason} and discards a late result without retrying`, async t => {
+    const h = await harness({ provider: codex });
+    t.after(() => h.close());
+    const timeout = new AbortController();
+    const original = AbortSignal.timeout;
+    t.mock.method(AbortSignal, "timeout", ms => ms === 90000 ? timeout.signal : original(ms));
+    let cancelled, abort;
+    const requests = mockResponses(t, [[checkpoint()], async (_body, init) => {
+      if (reason === "abort") abort = h.session.abort();
+      if (reason === "timeout") timeout.abort();
+      if (reason === "model change") {
+        await h.session.setModel(h.model);
+        await h.session.setModel(anthropic.model);
+      }
+      cancelled = init.signal.aborted;
+      return response([text("msg_late", "MUST_NOT_APPEAR")]);
+    }], codex);
+    const anthropic = await mockAnthropic(t, h);
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    await abort;
+    assert.equal(cancelled, true);
+    assert.equal(handoffs(h).length, 1);
+    assert.equal(handoffs(h)[0].data.summary, undefined);
+    await h.session.prompt("resume");
+    assert.equal(requests.length, 2);
+    assert.ok(anthropic.requests.length);
+    assert.match(JSON.stringify(anthropic.requests), /bounded readable fallback/);
+    assert.doesNotMatch(JSON.stringify(anthropic.requests), /MUST_NOT_APPEAR|opaque-cmp/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+test("first-turn preflight recovers a portable summary before a smaller model replaces the checkpoint", async t => {
+  const h = await harness({ provider: codex, settings: {
+    compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+  } });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_facts", "portable preflight facts")],
+    [checkpoint("cmp_small")], [text("msg_done", "done")]], [codex, codex, "openai", "openai"]);
+  seedHistory(h);
+  await h.session.compact("server");
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "small window ".repeat(600) });
+  h.manager.appendMessage({ role: "user", timestamp: 5, content: "keep me" });
+  const model = { ...h.runtime.getModel("openai", h.model.id), contextWindow: 9600 };
+  await h.session.setModel(model);
+  await h.session.prompt("pending private question");
+  assert.deepEqual(h.errors, []);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[1].input[0], checkpoint());
+  assert.equal(requests[2].input.at(-1).type, "compaction_trigger");
+  assert.match(JSON.stringify(requests[2]), /portable preflight facts/);
+  assert.doesNotMatch(JSON.stringify(requests[2]), /opaque-cmp|bounded readable fallback/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1, 3)), /pending private question/);
+  assert.deepEqual(requests[3].input.filter(i => i.type === "compaction"), [checkpoint("cmp_small")]);
+  assert.match(JSON.stringify(requests[3]), /pending private question/);
+});
+
+test("a newer OpenAI checkpoint supersedes Codex history rather than reviving a stale checkpoint", async t => {
+  const h = await harness({ provider: codex });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [
+    [checkpoint("cmp_old")], [text("msg_one", "first handoff")], [checkpoint("cmp_new"), text("msg_second", "new answer")],
+    [text("msg_two", "second handoff")],
+    [text("msg_back", "back")],
+  ], [codex, codex, "openai", "openai", codex]);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  await h.session.prompt("new question");
+  assert.equal(h.manager.getBranch().filter(e => e.type === "compaction").length, 2);
+  await h.session.setModel(h.model);
+  await h.session.prompt("back again");
+  assert.equal(requests.length, 5);
+  assert.ok(requests[4].context_management);
+  assert.deepEqual(requests[3].input[0], checkpoint("cmp_new"));
+  assert.doesNotMatch(JSON.stringify([requests[2], requests[4]]), /opaque-cmp/);
+  assert.match(JSON.stringify(requests[2].input), /first handoff/);
+  assert.match(JSON.stringify(requests[4].input), /second handoff/);
+  assert.doesNotMatch(JSON.stringify(requests[4].input), /first handoff/);
+  assert.match(JSON.stringify(requests[4].input), /new answer/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("bare compact on Anthropic supersedes the earlier Codex checkpoint on return", async t => {
+  const h = await harness({ provider: codex });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_back", "back")]], codex);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(anthropic.model);
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "keep this request" });
+  await h.session.compact();
+  assert.equal(anthropic.requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(anthropic.requests), /opaque-cmp|context_management|compaction_trigger/);
+  assert.match(h.manager.getBranch().at(-1).summary, /Claude result 1/);
+  await h.session.setModel(h.model);
+  await h.session.prompt("resume");
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].context_management);
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /opaque-cmp/);
+  assert.match(JSON.stringify(requests[1].input), /Claude result 1/);
+  assert.match(JSON.stringify(requests[1].input), /keep this request/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a provider change cancels pending idle work even after switching straight back", async t => {
+  const h = await harness({ provider: codex, settings: {
+    compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1 },
+  } });
+  t.after(() => h.close());
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const requests = mockResponses(t, [
+    response([text("msg_begin", "started")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    async (_body, init) => { sent.resolve(init.signal); await release.promise; return response([checkpoint()]); },
+    [text("msg_back", "back")],
+  ], codex);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.prompt("begin");
+  const timer = setTimeout(() => sent.reject(Error("idle request missing")), 4000);
+  try {
+    const signal = await sent.promise;
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    await h.session.setModel(anthropic.model);
+    assert.equal(signal.aborted, true);
+    await h.session.setModel(h.model);
+  } finally { clearTimeout(timer); release.resolve(); }
+  await new Promise(resolve => setImmediate(resolve));
+  await h.session.prompt("back again");
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].context_management);
+  assert.match(JSON.stringify(requests[2].input), /ORCHID ledger/);
+  assert.equal(anthropic.requests.length, 0);
+  assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+  assert.deepEqual(h.errors, []);
+});
+
+for (const provider of ["openai", codex]) test(`${provider}: /compact server saves the prefix and replays after reload`, async t => {
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]], provider);
+  const h = await harness({ provider, settings: { serverCompaction: { manual: "local", retainUserTokens: 20 } } });
+  try {
+    seedHistory(h);
+    await h.session.compact("server");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.equal(requests[0].context_management, undefined);
+    assert.doesNotMatch(JSON.stringify(requests[0].input), /latest instruction/);
+    const saved = h.manager.getBranch().at(-1);
+    assert.equal(saved.details.kind, explicitKind);
+    assert.equal(saved.usage.totalTokens, 1000);
+    await h.session.reload();
+    await h.session.prompt("resume");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].input.filter(i => i.type === "compaction").length, 1);
+    const wire = JSON.stringify(requests[1].input);
+    assert.match(wire, /Remember the ORCHID ledger/);
+    assert.match(wire, /latest instruction/);
+    assert.doesNotMatch(wire, /old record|compaction_trigger|bounded readable fallback/);
+    assert.equal(h.session.getSessionStats().tokens.total, 2000);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const [command, setting] of [["local", "server"], [undefined, "local"]]) {
+  test(`manual ${command ?? "default"} uses local summary with manual=${setting}`, async t => {
+    const requests = mockResponses(t, [[text("msg_summary", "local")]]);
+    const h = await harness({ settings: { serverCompaction: { manual: setting } } });
+    try {
+      seedHistory(h);
+      await h.session.compact(command);
+      assert.equal(requests.length, 1);
+      assert.ok(!requests[0].input.some(i => i.type === "compaction_trigger"));
+      assert.equal(h.manager.getBranch().at(-1).summary, "local");
+    } finally { await h.close(); }
+  });
+}
+
+test("manual default uses a trigger; invalid output falls back to Pi exactly once", async t => {
+  const requests = mockResponses(t, [[checkpoint(), checkpoint("cmp_second")], [text("msg_summary", "fallback")]]);
+  const h = await harness();
+  try {
+    seedHistory(h);
+    await h.session.compact();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.equal(h.manager.getBranch().at(-1).summary, "fallback");
+  } finally { await h.close(); }
+});
+
+test("explicit server failure keeps history without a second paid request", async t => {
+  const requests = mockResponses(t, [[text("msg_wrong", "not a checkpoint")]]);
+  const h = await harness();
+  try {
+    seedHistory(h);
+    const leaf = h.manager.getLeafId();
+    await assert.rejects(h.session.compact("server"), /cancelled/i);
+    assert.equal(requests.length, 1);
+    assert.equal(h.manager.getLeafId(), leaf);
+  } finally { await h.close(); }
+});
+
+test("manual server honors off without a paid request", async t => {
+  const requests = mockResponses(t, []);
+  const h = await harness({ enabled: false });
+  try {
+    seedHistory(h);
+    await assert.rejects(h.session.compact("server"), /cancelled/i);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("aborting a server compact does not start the fallback or adopt partial output", async t => {
+  const h = await harness();
+  const requests = mockResponses(t, [(_body, init) => {
+    assert.equal(init.redirect, "error");
+    h.session.abortCompaction();
+    assert.equal(init.signal.aborted, true);
+    return response([checkpoint()]);
+  }]);
+  try {
+    seedHistory(h);
+    const leaf = h.manager.getLeafId();
+    await assert.rejects(h.session.compact(), /cancelled/i);
+    assert.equal(h.manager.getLeafId(), leaf);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const blockImages of [false, true]) {
+  test(`server image budget moves older images into the prefix, blockImages=${blockImages}`, async t => {
+    const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]]);
+    const h = await harness({ settings: {
+      compaction: { enabled: false, keepRecentTokens: 5000 },
+      images: { blockImages }, serverCompaction: { maxRetainedImages: 0 },
+    } });
+    try {
+      h.manager.appendMessage({ role: "user", content: "start the archive", timestamp: 0 });
+      h.manager.appendMessage({ role: "user", content: "archived ".repeat(3500), timestamp: 1 });
+      h.manager.appendCustomMessageEntry("hidden-test", "do-not-export", false);
+      h.manager.appendMessage({ role: "user", timestamp: 2, content: [
+        { type: "text", text: "scan caption" }, { type: "image", mimeType: "image/png", data: "YWJjZA==" },
+      ] });
+      const recent = h.manager.appendMessage({ role: "user", content: "Keep me!", timestamp: 3 });
+      await h.session.compact("server");
+      const saved = h.manager.getBranch().at(-1);
+      assert.equal(saved.firstKeptEntryId, recent);
+      assert.doesNotMatch(saved.summary, /do-not-export|YWJjZA==/);
+      const wire = JSON.stringify(requests[0]);
+      assert.doesNotMatch(wire, /do-not-export|Keep me!/);
+      assert.match(wire, /scan caption/);
+      assert.equal(wire.includes("YWJjZA=="), !blockImages);
+      await h.session.prompt("resume");
+      assert.match(JSON.stringify(requests[1]), /Keep me!/);
+      assert.doesNotMatch(JSON.stringify(requests[1]), /scan caption|YWJjZA==/);
+      assert.deepEqual(h.errors, []);
+    } finally { await h.close(); }
+  });
+}
+
+test("explicit compaction continues through an in-stream checkpoint and its exact suffix", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_first", "preserve this suffix")],
+    [checkpoint("cmp_b")], [text("msg_reply", "done")]]);
+  const h = await harness();
+  try {
+    await h.session.prompt("original history");
+    h.manager.appendMessage({ role: "user", content: "last request", timestamp: 4 });
+    await h.session.compact("server");
+    assert.deepEqual(requests[1].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(JSON.stringify(requests[1]).split("preserve this suffix").length, 2);
+    assert.doesNotMatch(JSON.stringify(requests[1]), /last request|bounded readable fallback/);
+    await h.session.prompt("resume");
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint("cmp_b")]);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a second explicit checkpoint compacts through the first without restoring old history", async t => {
+  const requests = mockResponses(t, [[checkpoint()], [checkpoint("cmp_b")], [text("msg_reply", "done")]]);
+  const h = await harness({ settings: { serverCompaction: { retainUserTokens: 12 } } });
+  try {
+    seedHistory(h);
+    await h.session.compact();
+    h.manager.appendMessage({ role: "user", content: "newest request", timestamp: 4 });
+    await h.session.compact();
+    await h.session.prompt("resume");
+    assert.deepEqual(requests[1].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint("cmp_b")]);
+    assert.equal(JSON.stringify(requests[2].input).split("Remember the ORCHID ledger.").length, 2);
+    assert.doesNotMatch(JSON.stringify(requests.slice(1)), /old record|bounded readable fallback/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("threshold recovery spends one trigger before Pi's summarizer and records its usage once", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const high = { ...usage, input_tokens: h.model.contextWindow - 4096, total_tokens: h.model.contextWindow - 3996 };
+  const requests = mockResponses(t, [
+    response([text("msg_answer", "done")], { usage: high }), [checkpoint()], [text("msg_next", "continued")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("continue");
+    assert.equal(requests.length, 2);
+    assert.ok(requests[0].context_management);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.equal(h.manager.getBranch().at(-1).details.kind, explicitKind);
+    await h.session.prompt("next");
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(h.session.getSessionStats().tokens.total, high.total_tokens + 2000);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("overflow recovery keeps the unanswered prompt for Pi's single retry", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const overflow = new Response(JSON.stringify({ error: {
+    code: "context_length_exceeded", message: "This model's maximum context length is 262144 tokens.",
+  } }), { status: 400, headers: { "content-type": "application/json" } });
+  const requests = mockResponses(t, [overflow, [checkpoint()], [text("msg_retry", "answer")]]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("unanswered question");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.doesNotMatch(JSON.stringify(requests[1].input), /unanswered question/);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(JSON.stringify(requests[2].input).split("unanswered question").length, 2);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("explicit checkpoint never crosses an OAuth credential change", async t => {
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]], codex);
+  const h = await harness({ provider: codex });
+  try {
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.credentials.modify(codex, async () => ({ type: "oauth", access: `${codexToken}2`,
+      refresh: "fixture", expires: Date.now() + 3600000 }));
+    await h.session.prompt("resume");
+    assert.doesNotMatch(JSON.stringify(requests[1]), /opaque-cmp/);
+    assert.match(JSON.stringify(requests[1]), /bounded readable fallback/);
+  } finally { await h.close(); }
+});
+
+test("a large incoming prompt compacts before inference, without summarizing the new prompt", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: h.model.contextWindow - 10000,
+      total_tokens: h.model.contextWindow - 9900 } }),
+    [checkpoint()], [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 1);
+    await h.session.prompt("pending input ".repeat(1100));
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.doesNotMatch(JSON.stringify(requests[1]), /pending input/);
+    assert.ok(requests[2].input.some(i => i.type === "compaction"));
+    assert.match(JSON.stringify(requests[2]), /pending input/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a model downshift prepares the projected history on the newly selected route", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const smaller = { ...h.model, id: "gpt-6-small-fixture", contextWindow: 9600 };
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_done", "done")]]);
+  try {
+    seedHistory(h);
+    await h.session.setModel(smaller);
+    await h.session.prompt("continue on new model");
+    assert.equal(requests[0].model, smaller.id);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.ok(requests[1].input.some(i => i.type === "compaction"));
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a failed turn does not rearm idle work or spend a recovery request", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1337 } } });
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    new Error("fetch failed"),
+  ]);
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const idleTimers = () => timers.mock.calls.filter(call => call.arguments[1] === 1337000).length;
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(idleTimers(), 1);
+    await h.session.prompt("continue");
+    assert.equal(idleTimers(), 1);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const state of ["current", "edited", "pending"]) test(`idle checkpoint handoff: ${state}`, async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1 } } });
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    async () => {
+      ready.resolve();
+      if (state === "pending") await release.promise;
+      return response([checkpoint()]);
+    }, [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 1);
+    const timer = setTimeout(() => ready.reject(Error("idle request missing")), 4000);
+    try { await ready.promise; } finally { clearTimeout(timer); }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+    if (state === "edited") {
+      const old = h.manager.getBranch().find(e => e.type === "message" && e.message.role === "user");
+      h.manager.appendContextEdit(old.id, { content: [{ type: "text", text: "edited objective" }] });
+    } else if (state === "pending") {
+      const manual = h.session.compact("server");
+      setImmediate(release.resolve);
+      await manual;
+      assert.equal(requests.length, 2, "manual compaction must join pending preparation");
+    }
+    await h.session.prompt("continue");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].input.some(i => i.type === "compaction"), state !== "edited");
+    if (state === "edited") assert.match(JSON.stringify(requests[2].input), /edited objective/);
+    assert.deepEqual(h.errors, []);
+  } finally { release.resolve(); await h.close(); }
+});
+
+for (const inline of [false, true]) test(`speculation preserves new tool results and yields to in-stream adoption (inline=${inline})`, async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "speculative" } }, factories: [pi => pi.registerTool({
+      name: "test_read", label: "Read", description: "Synthetic read",
+      parameters: { type: "object", properties: {} },
+      async execute() { return { content: [{ type: "text", text: "fresh tool result" }], details: undefined }; },
+    })] });
+  const call = { type: "function_call", id: "fc_read", call_id: "call_read", name: "test_read",
+    arguments: "{}", status: "completed" };
+  const respond = async payload => {
+    if (payload.input.at(-1).type === "compaction_trigger") return response([checkpoint()]);
+    await new Promise(resolve => setImmediate(resolve));
+    return response([...(inline ? [checkpoint("inline")] : []), text("msg_cont", "suffix answer")]);
+  };
+  const requests = mockResponses(t, [
+    response([call], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    respond, respond, [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 3);
+    await h.session.prompt("next");
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests[3].input.filter(i => i.type === "compaction"), [inline ? checkpoint("inline") : checkpoint()]);
+    assert.equal(h.manager.getBranch().filter(e => e.type === "compaction").length, 1);
+    if (!inline) assert.match(JSON.stringify(requests[3].input), /fresh tool result/);
+    assert.match(JSON.stringify(requests[3].input), /suffix answer/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
 test("custom manual compaction still uses standard Pi without context_management", async (t) => {
   const requests = mockResponses(t, [[text("msg_summary", "focused summary")]]);
   const h = await harness();
@@ -964,12 +1805,13 @@ test("invalid or too-late thresholds leave ordinary inference unchanged", async 
   } finally { await h.close(); }
 });
 
-test("Pi's enabled threshold safety net still summarizes when the server returns no checkpoint", async (t) => {
+test("Pi's enabled threshold safety net still summarizes when both server attempts return no checkpoint", async (t) => {
   const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
   const requests = mockResponses(t, [
     [text("msg_initial", "ready")],
     response([text("msg_answer", "done")], { usage: { ...usage,
       input_tokens: h.model.contextWindow - 4096, total_tokens: h.model.contextWindow - 3996 } }),
+    [text("msg_wrong", "no checkpoint")],
     [text("msg_summary", "small summary")],
     [text("msg_prefix", "small turn prefix")],
   ]);
@@ -981,7 +1823,8 @@ test("Pi's enabled threshold safety net still summarizes when the server returns
     h.manager.appendMessage({ role: "user", content: "recent", timestamp: 2 });
     h.session.agent.state.messages = h.manager.buildSessionProjection().messages;
     await h.session.prompt("continue");
-    assert.equal(requests.length, 4, "initialization, ordinary inference and Pi's two split-span summaries");
+    assert.equal(requests.length, 5, "initialization, ordinary inference, explicit recovery, two local summaries");
+    assert.equal(requests[2].input.at(-1).type, "compaction_trigger");
     assert.ok(requests[0].context_management);
     assert.ok(requests[1].context_management);
     assert.equal(requests[2].context_management, undefined);
@@ -1187,8 +2030,8 @@ for (const route of ["openai", codex]) for (const fault of ["missing-provider", 
   });
 }
 
-test("cancellation after receiving a checkpoint does not commit it", async (t) => {
-  mockResponses(t, [[checkpoint(), text("msg_1", "answer")]]);
+test("cancellation after receiving a checkpoint neither commits it nor pauses future requests", async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
   const h = await harness({ factories: [(pi) => pi.on("provider_stream_event", (event, ctx) => {
     if (event.data?.type === "response.output_item.done" && event.data.item?.type === "compaction") ctx.abort();
   })] });
@@ -1196,6 +2039,9 @@ test("cancellation after receiving a checkpoint does not commit it", async (t) =
     await h.session.prompt("preserve history");
     assert.equal(h.manager.getBranch().some((e) => e.type === "compaction"), false);
     assert.match(JSON.stringify(h.manager.buildSessionProjection().messages), /preserve history/);
+    await h.session.prompt("continue");
+    assert.equal(requests[1].context_management?.[0].type, "compaction");
+    assert.ok(!requests[1].input.some(item => item.type === "compaction"));
   } finally { await h.close(); }
 });
 

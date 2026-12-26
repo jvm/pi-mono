@@ -1,5 +1,106 @@
 # Automatic compaction: live comparison
 
+## Codex explicit trigger vs automatic compaction (2026-12-26)
+
+`live-experiments/paired.mjs` measures the **protocol boundary**, not two
+different CLIs. Both arms use Pi 1.10.0's `ModelRuntime`, `openai-codex`
+subscription OAuth, `gpt-6.3-astra`, SSE, low effort, the same namespace
+tools, no Fast override and no retries. No private session material is sent.
+Each pair uses the same synthetic tool output and keys, distinct session IDs
+and batch IDs, and alternating arm order. Both start with an already completed
+synthetic `load_batch` call. No warm-up request seeds the cache.
+
+- **Automatic:** request `context_management`, take the last checkpoint and
+  exact output suffix, append the result of `verify_batch`, then ask for the answer.
+- **V2:** append `compaction_trigger` to the history on a separate Responses
+  request. Keep the original user task and returned checkpoint, request
+  `verify_batch`, then supply its result and ask for the answer. This isolates
+  foreground V2, not Codex's full retention policy or experimental background work.
+- Time to action includes any separate compaction request and ends when the
+  response containing the tool call completes. End-to-end time additionally
+  includes the receipt and final answer. Recall checks presence of three keys
+  from the beginning, middle and end of the tool output plus the new receipt.
+  Charts exercise image transport and context load, **not visual recall**.
+
+### Results
+
+35/36 authorized requests were used. All 35 returned HTTP 200 and completed.
+All 14 trials produced one checkpoint, requested the correct tool, and
+recalled 4/4 values. Time in seconds, including the V2 trigger:
+
+| Input (approx. tokens) | First arm | Auto action | V2 action | Auto finish | V2 finish |
+|---|---|---:|---:|---:|---:|
+| 8k smoke | V2 | 8.038 | 6.295 | 10.966 | 9.680 |
+| 31k text | Auto | 6.143 | 7.989 | 8.899 | 10.193 |
+| 31k text | V2 | 5.868 | 6.697 | 7.987 | 8.538 |
+| 34k with images | Auto | 9.485 | 8.080 | 11.509 | 10.097 |
+| 34k with images | V2 | 6.441 | 8.074 | 8.973 | 11.426 |
+| 155k text | Auto | 9.193 | 9.393 | 11.034 | 11.424 |
+| 155k text | V2 | 8.005 | 9.714 | 10.118 | 12.653 |
+
+The automatic thresholds were 6,000 for smoke, 28,000 for medium text and
+images, and 153,369 (the extension default for this model) for long text.
+Each image payload included five synthetic PNGs and exceeded 7 MiB.
+
+| Aggregate | Automatic | Foreground V2 |
+|---|---:|---:|
+| Requests | 14 | 21 |
+| Time to tool, median | 8.005 s | 8.074 s |
+| Time to finish, median | 10.118 s | 10.193 s |
+| Time to finish, sum | 69.486 s | 74.011 s |
+| Reported input tokens | 450,829 | 451,879 |
+| Reported output tokens | 580 | 754 |
+| Final request input tokens, median | 250 | 247 |
+
+**Keep automatic mode as the default.** It needed one fewer request per
+checkpoint, finished sooner in 5/7 pairs and used 6.1% less summed wall time.
+The median within-pair saving was 551 ms. Both long pairs favored automatic;
+the image pairs split. Differences in reported usage are small relative to
+total input, and output accounting differs (465 reasoning tokens reported
+for automatic, zero for V2). These are not billing or quota estimates.
+
+This is not evidence of a universal speed advantage. Both arms reported zero
+cache reads. Repetitive records with three marked keys compress much more
+easily than an evolving research session. Two trials per main workload
+cannot estimate tail latency. Before changing the default, measure warm
+multi-turn histories with many retained constraints, repeated checkpoint
+boundaries, changing tools, visual recall, and the actual session effort.
+Track time to first useful action, total task time, missed checkpoints, and
+fallback pauses separately. A standalone trigger is worth testing for
+**recovery** if Pi is about to summarize despite an eligible automatic
+attempt, not as a second request after every successful checkpoint.
+
+### Why the CLI uses a different boundary
+
+Codex [replaced its standalone endpoint](https://github.com/openai/codex/pull/44255)
+with an explicit streamed trigger for both manual and automatic compaction.
+That change did **not** compare the trigger with `context_management`.
+[The trigger contract](https://github.com/openai/codex/pull/22809) preserves
+client control over rebuilding history. This lets Codex retain particular
+[tool outputs](https://github.com/openai/codex/pull/52937) and reconcile
+[messages arriving during background work](https://github.com/openai/codex/pull/68319).
+It does not establish a speed advantage. Background compaction is
+[separately gated](https://github.com/openai/codex/pull/53595).
+
+The [OpenAI compaction guide](https://developers.openai.com/api/docs/guides/compaction/)
+documents both mechanisms on Responses. For explicit triggers, resupply tools:
+the checkpoint does not carry earlier `additional_tools` declarations. Public
+API documentation is not a guarantee of matching behavior on the subscription
+route. This trial uses request-level tools in both arms, not dynamic tool updates.
+
+### Reproduction
+
+Requires fresh explicit approval for up to 36 subscription requests. Run from
+the repository root with a new private directory. The script reserves a slot
+before each POST and stops on transport or protocol failure. Do not retry
+with another directory under the same authorization.
+
+```bash
+run=$(mktemp -d /tmp/pi-pair-XXXXXXXX)
+PI_LIVE_COMPACTION=1 PI_COMPACTION_APPROVED_REQUESTS=36 \
+  node packages/pi-codex-compaction/tests/live-experiments/paired.mjs "$run"
+```
+
 ## Astra 6.3 offline comparison
 
 Run `node packages/pi-codex-compaction/tests/astra-context.mjs` without credentials.
