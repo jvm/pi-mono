@@ -990,6 +990,157 @@ function seedHistory(h) {
   h.manager.appendMessage({ role: "user", content: "latest instruction", timestamp: 3 });
 }
 
+// Exercise the real Messages serializer and standard Pi summarizer when leaving
+// Responses. The wrapped fetch is the offline Responses fixture, never the network.
+async function mockAnthropic(t, h) {
+  const model = h.runtime.getModel("anthropic", "claude-sonnet-4-6");
+  assert.ok(model);
+  await h.credentials.modify("anthropic", async () => ({ type: "api_key", key: "offline-test-fixture" }));
+  const responses = globalThis.fetch;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (new URL(url).hostname !== "api.anthropic.com") return responses(url, init);
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    const events = [
+      { type: "message_start", message: { id: `msg_other_${requests.length}`, type: "message", role: "assistant",
+        model: model.id, content: [], stop_reason: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `Claude result ${requests.length}` } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ];
+    return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  return { model, requests };
+}
+
+for (const from of [codex, "openai"]) for (const method of ["in-stream", "explicit"]) {
+  for (const to of ["anthropic", from === codex ? "openai" : codex]) {
+    test(`${method} checkpoint round trip ${from} → ${to} → ${from}`, async t => {
+      const h = await harness({ provider: from, enabled: null });
+      t.after(() => h.close());
+      const first = method === "explicit" ? [checkpoint()] : [checkpoint(), text("msg_before", "saved answer")];
+      const last = [text("msg_after", "back")];
+      const other = to === "anthropic";
+      const requests = mockResponses(t, other ? [first, last] : [first, [text("msg_away", "away result")], last],
+        other ? from : [from, to, from]);
+      const anthropic = other ? await mockAnthropic(t, h) : undefined;
+      h.manager.appendMessage({ role: "user", timestamp: 1,
+        content: `first fact ${"a".repeat(9000)} omitted middle fact ${"b".repeat(9000)} final fact` });
+      h.manager.appendMessage({ role: "user", timestamp: 2, content: "recent instruction" });
+      if (method === "explicit") await h.session.compact("server");
+      else await h.session.prompt("save history");
+      await h.session.setModel(anthropic?.model ?? h.runtime.getModel(to, h.model.id));
+      await h.session.prompt("away question");
+      const away = other ? anthropic.requests[0] : requests[1];
+      assert.ok(away);
+      assert.equal(!!away.context_management, !other);
+      const wire = JSON.stringify(away);
+      assert.match(wire, /bounded readable fallback/);
+      assert.match(wire, /first fact/);
+      assert.match(wire, /final fact/);
+      assert.doesNotMatch(wire, /opaque-cmp|omitted middle fact|compaction_trigger/);
+      // An unsupported provider cannot compact explicitly. Even on the other
+      // OpenAI route, a forced trigger cannot reuse a foreign checkpoint.
+      await assert.rejects(h.session.compact("server"), /cancelled/i);
+      if (other) assert.equal(anthropic.requests.length, 1);
+      assert.equal(requests.length, other ? 1 : 2);
+      await h.session.setModel(h.model);
+      await h.session.prompt("back again");
+      assert.equal(requests.length, other ? 2 : 3);
+      const back = requests.at(-1);
+      assert.ok(back.context_management);
+      assert.deepEqual(back.input.filter(i => i.type === "compaction"), [checkpoint()]);
+      assert.doesNotMatch(JSON.stringify(back.input), /bounded readable fallback/);
+      assert.match(JSON.stringify(back.input), /away question/);
+      assert.match(JSON.stringify(back.input), other ? /Claude result 1/ : /away result/);
+      assert.deepEqual(h.errors, []);
+    });
+  }
+}
+
+test("a newer OpenAI checkpoint supersedes Codex history rather than reviving a stale checkpoint", async t => {
+  const h = await harness({ provider: codex });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [
+    [checkpoint("cmp_old")], [checkpoint("cmp_new"), text("msg_second", "new answer")],
+    [text("msg_back", "back")],
+  ], [codex, "openai", codex]);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  await h.session.prompt("new question");
+  assert.equal(h.manager.getBranch().filter(e => e.type === "compaction").length, 2);
+  await h.session.setModel(h.model);
+  await h.session.prompt("back again");
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].context_management);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1)), /opaque-cmp/);
+  assert.match(JSON.stringify(requests[2].input), /bounded readable fallback/);
+  assert.match(JSON.stringify(requests[2].input), /new answer/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("bare compact on Anthropic supersedes the earlier Codex checkpoint on return", async t => {
+  const h = await harness({ provider: codex });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_back", "back")]], codex);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(anthropic.model);
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "keep this request" });
+  await h.session.compact();
+  assert.equal(anthropic.requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(anthropic.requests), /opaque-cmp|context_management|compaction_trigger/);
+  assert.match(h.manager.getBranch().at(-1).summary, /Claude result 1/);
+  await h.session.setModel(h.model);
+  await h.session.prompt("resume");
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].context_management);
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /opaque-cmp/);
+  assert.match(JSON.stringify(requests[1].input), /Claude result 1/);
+  assert.match(JSON.stringify(requests[1].input), /keep this request/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a provider change cancels pending idle work even after switching straight back", async t => {
+  const h = await harness({ provider: codex, settings: {
+    compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1 },
+  } });
+  t.after(() => h.close());
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const requests = mockResponses(t, [
+    response([text("msg_begin", "started")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    async (_body, init) => { sent.resolve(init.signal); await release.promise; return response([checkpoint()]); },
+    [text("msg_back", "back")],
+  ], codex);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.prompt("begin");
+  const timer = setTimeout(() => sent.reject(Error("idle request missing")), 4000);
+  try {
+    const signal = await sent.promise;
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    await h.session.setModel(anthropic.model);
+    assert.equal(signal.aborted, true);
+    await h.session.setModel(h.model);
+  } finally { clearTimeout(timer); release.resolve(); }
+  await new Promise(resolve => setImmediate(resolve));
+  await h.session.prompt("back again");
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].context_management);
+  assert.match(JSON.stringify(requests[2].input), /ORCHID ledger/);
+  assert.equal(anthropic.requests.length, 0);
+  assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+  assert.deepEqual(h.errors, []);
+});
+
 for (const provider of ["openai", codex]) test(`${provider}: /compact server saves the prefix and replays after reload`, async t => {
   const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]], provider);
   const h = await harness({ provider, settings: { serverCompaction: { manual: "local", retainUserTokens: 20 } } });

@@ -299,6 +299,27 @@ The extension does not change the default model.
   totals may not include discarded requests. Bounded success diagnostics stay
   local; they contain timing and size counters, not conversation content.
 
+### Switching providers and switching back
+
+Changing models cancels pending background preparation. It does not convert an
+encrypted checkpoint. Even `openai` and `openai-codex` with the same model ID
+cannot exchange checkpoints. The new provider can see the recent conversation
+and a **plaintext excerpt** of the compacted history, not the encrypted item.
+For long histories this excerpt keeps the first 4,000 and last 8,000 characters
+of serialized text. Facts in the middle can be missing.
+
+On unsupported providers, Pi handles compaction. `/compact server` cancels
+without calling another provider. On the other eligible OpenAI route, new
+in-stream checkpoints can still be created, but `/compact server` cannot build
+on the incompatible checkpoint. Bare `/compact` can use Pi's summarizer instead.
+
+Switching back can restore encrypted replay with the intervening turns **only
+if the original checkpoint is still active and its binding still matches**.
+A newer checkpoint or standard Pi summary replaces it on that branch. For
+research that spans providers, ask the original model for a readable handoff
+with key facts, sources and open questions before switching. The original
+transcript remains in the session file.
+
 ### Recovering a session that reports missing tools
 
 Stop an active goal's continuation loop with `/goal pause`, if applicable.
