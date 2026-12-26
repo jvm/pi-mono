@@ -89,6 +89,7 @@ function mockResponses(t, outputs, provider = "openai") {
     requests.push(JSON.parse(raw));
     assert.ok(outputs.length, "unexpected additional request");
     const next = outputs.shift();
+    if (next instanceof Error) throw next;
     return next instanceof Response ? next : response(next, { id: `resp_${requests.length}` });
   });
   return requests;
@@ -539,6 +540,27 @@ for (const [from, to] of [["openai", codex], [codex, "openai"]]) {
   });
 }
 
+test("Codex keeps inline tools and adopts a checkpoint with over 4 MiB of image history", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_large", "done")], [text("msg_next", "next")]], codex);
+  const image = "data:image/png;base64," + "A".repeat(5 * 1024 * 1024);
+  let first = true;
+  const h = await harness({ provider: codex, extensionLast: true, factories: [pi =>
+    pi.on("before_provider_request", ({ payload }) => {
+      inlineTools(payload);
+      if (first) payload.input.push({ role: "user", content: [{ type: "input_image", image_url: image }] });
+      first = false;
+    })] });
+  try {
+    await h.session.prompt("inspect");
+    assert.equal(requests[0].context_management?.[0].type, "compaction");
+    assert.ok(requests[0].tools.some(tool => tool.type === "namespace"));
+    assert.equal(requests[0].input.at(-1).content[0].image_url.length, image.length);
+    await h.session.prompt("continue");
+    assert.ok(requests[1].input.some(item => item.type === "compaction"));
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
 test("inline tool declarations automatically gain a stable namespace base and adopt checkpoints", async (t) => {
   const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")]]);
   const h = await harness({ extensionLast: true, factories: [(pi) =>
@@ -840,7 +862,29 @@ test("model switches do not replay an incompatible checkpoint", async (t) => {
   } finally { await h.close(); }
 });
 
-test("a failed request pauses automatic mode but preserves history and does not add paid retries", async (t) => {
+for (const failure of ["fetch failed", "terminated: Body Timeout Error (UND_ERR_BODY_TIMEOUT)",
+  "WebSocket stream closed before response.completed", 408, 429, 503]) {
+  test(`automatic mode survives ${failure} without issuing a retry`, async t => {
+    const requests = mockResponses(t, [
+      typeof failure === "number" ? new Response('{"error":{"message":"temporary failure"}}', { status: failure })
+        : new TypeError(failure),
+      [checkpoint(), text("msg_recovered", "done")],
+    ]);
+    const h = await harness();
+    try {
+      await h.session.prompt("first");
+      assert.equal(requests.length, 1);
+      assert.equal(h.session.messages.at(-1).stopReason, "error");
+      assert.equal(h.manager.getBranch().some(e => e.type === "compaction"), false);
+      await h.session.prompt("second");
+      assert.equal(requests[1].context_management?.[0].type, "compaction");
+      assert.ok(h.manager.getBranch().some(e => e.type === "compaction"));
+      assert.deepEqual(h.errors, []);
+    } finally { await h.close(); }
+  });
+}
+
+test("a rejected request pauses automatic mode but preserves history and does not add paid retries", async (t) => {
   const requests = mockResponses(t, [
     new Response(JSON.stringify({ error: { message: "fixture rejection", type: "invalid_request_error" } }), { status: 400 }),
     [text("msg_2", "two")],
@@ -1187,8 +1231,8 @@ for (const route of ["openai", codex]) for (const fault of ["missing-provider", 
   });
 }
 
-test("cancellation after receiving a checkpoint does not commit it", async (t) => {
-  mockResponses(t, [[checkpoint(), text("msg_1", "answer")]]);
+test("cancellation after receiving a checkpoint neither commits it nor pauses future requests", async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "answer")], [text("msg_2", "next")]]);
   const h = await harness({ factories: [(pi) => pi.on("provider_stream_event", (event, ctx) => {
     if (event.data?.type === "response.output_item.done" && event.data.item?.type === "compaction") ctx.abort();
   })] });
@@ -1196,6 +1240,9 @@ test("cancellation after receiving a checkpoint does not commit it", async (t) =
     await h.session.prompt("preserve history");
     assert.equal(h.manager.getBranch().some((e) => e.type === "compaction"), false);
     assert.match(JSON.stringify(h.manager.buildSessionProjection().messages), /preserve history/);
+    await h.session.prompt("continue");
+    assert.equal(requests[1].context_management?.[0].type, "compaction");
+    assert.ok(!requests[1].input.some(item => item.type === "compaction"));
   } finally { await h.close(); }
 });
 

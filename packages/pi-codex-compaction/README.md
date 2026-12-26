@@ -179,14 +179,16 @@ The extension does not change the default model.
 - Inline tools need the automatic namespace base. Inline-only requests
   lost tool access in direct Responses tests without Pi, before client replay.
   Unknown tool shapes, conflicting namespaces, foreign top-level declarations,
-  missing effective loadouts, and inputs over 4 MiB leave ordinary inference
-  unchanged rather than guessing a tool mapping.
+  missing effective loadouts, and inline tool declarations totaling over 4 MiB
+  leave ordinary inference unchanged. Images and conversation history do not
+  count toward this tool limit.
 - Keep Pi's normal automatic compaction enabled. If no checkpoint is adopted,
   its normal threshold and overflow recovery remain available. Manual `/compact`,
   including custom instructions, uses Pi's standard summarizer.
 - Failed, cancelled, malformed, oversized, or unsupported output does not
-  replace history. An unsuccessful automatic attempt pauses new automatic
-  requests until `/server-compaction on` or session reload. The extension does
+  replace history. Cancellation, recognized network failures, HTTP 408, 429,
+  and 5xx leave automatic mode enabled for the next eligible request. Other
+  failed attempts pause it until `/server-compaction on` or reload. The extension does
   not issue an extra paid retry or switch credentials; Pi owns its own retries.
 - Adoption supports reasoning, single-text assistant messages, function/custom
   calls, and compaction items. Other output shapes leave history intact.

@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Count only inline tool declarations toward the 4 MiB adaptation limit so image-heavy conversations can compact automatically.
+- Keep automatic compaction enabled after cancellation, recognized network failures, HTTP 408, 429, and 5xx without issuing an extra request.
+
 ## [0.3.2] - 2026-12-22
 
 ### Changed

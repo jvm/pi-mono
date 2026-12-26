@@ -51,6 +51,18 @@ interface Attempt {
   started: number;
 }
 
+// A transient transport failure says nothing about compaction support. Pi owns
+// retries; we only decide whether to opt in on its next eligible request.
+function transientFailure(status: number | undefined, message: string | undefined): boolean {
+  if (status !== undefined && status >= 400) {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  // Network errors may occur before headers or after a successful SSE handshake.
+  const networkError = /\b(fetch failed|network error|socket hang up|connection (?:reset|closed)|websocket (?:stream )?closed|timed out)\b/i;
+  const networkCode = /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_(?:\w+_TIMEOUT|SOCKET))\b/;
+  return networkError.test(message ?? "") || networkCode.test(message ?? "");
+}
+
 function record(value: unknown): value is Item {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -501,7 +513,9 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     inTurn = false;
     if (!current) return;
     if (event.outcome !== "completed" || current.invalid || !current.completed || !current.output) {
-      blocked = true; // Later requests in this session omit context_management.
+      if (event.outcome === "aborted" || (event.outcome === "error" && event.message.role === "assistant" &&
+          transientFailure(current.httpStatus, event.message.errorMessage))) return;
+      blocked = true;
       // The API rejected our context_management together with an effort update
       // (for example one added by a later extension). That 400 is free and the
       // turn produced nothing, so agent_before_settle retries it once without
