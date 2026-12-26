@@ -7,6 +7,54 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { initializeLedger, reserveRequest, readEvents, summarizeUsage } from "./live-experiments/support.mjs";
+import { trial } from "./live-experiments/paired.mjs";
+
+const checkpoint = { type: "compaction", id: "cmp_test", encrypted_content: "synthetic" };
+const verify = { type: "function_call", name: "verify_batch", call_id: "call_test", arguments: "{}" };
+const batch = { output: [], facts: ["start", "middle", "end"] };
+
+for (const [failure, mode, action] of [
+  ["missing checkpoint", "auto", [verify]],
+  ["blank checkpoint", "auto", [{ ...checkpoint, encrypted_content: " " }, verify]],
+  ["missing tool", "auto", [checkpoint]],
+  ["wrong tool", "v2", [{ ...verify, name: "load_batch" }]],
+  ["missing call ID", "v2", [{ ...verify, call_id: "" }]],
+  ["unexpected arguments", "v2", [{ ...verify, arguments: '{"extra":true}' }]],
+]) {
+  test(`paired comparison stops before another request on ${failure}`, async () => {
+    const phases = [];
+    await assert.rejects(trial(0, mode, batch, async (_id, _input, phase) => {
+      phases.push(phase);
+      return phase === "compact" ? [checkpoint] : action;
+    }), /stopped/);
+    assert.deepEqual(phases, mode === "auto" ? ["act"] : ["compact", "act"]);
+  });
+}
+
+test("paired comparison stops on an unfinished trigger or a missing final answer", async () => {
+  const phases = [];
+  await assert.rejects(trial(0, "v2", batch, async (_id, _input, phase) => {
+    phases.push(phase);
+    return [{ ...checkpoint, status: "in_progress" }];
+  }), /stopped/);
+  assert.deepEqual(phases, ["compact"]);
+  await assert.rejects(trial(0, "auto", batch, async (_id, _input, phase) =>
+    phase === "act" ? [checkpoint, verify] : []), /stopped/);
+});
+
+for (const mode of ["auto", "v2"]) {
+  test(`paired comparison completes the ${mode} workflow with one verification`, async () => {
+    const phases = [];
+    await trial(0, mode, batch, async (_id, input, phase) => {
+      phases.push(phase);
+      if (phase === "compact") return [checkpoint];
+      if (phase === "act") return mode === "auto" ? [checkpoint, verify] : [verify];
+      assert.deepEqual(input.at(-1), { type: "function_call_output", call_id: verify.call_id, output: "V74821" });
+      return [{ type: "message", content: [{ text: "start middle end V74821" }] }];
+    });
+    assert.deepEqual(phases, mode === "auto" ? ["act", "answer"] : ["compact", "act", "answer"]);
+  });
+}
 
 test("paired comparison refuses missing consent or a different request allowance", async () => {
   const script = fileURLToPath(new URL("./live-experiments/paired.mjs", import.meta.url));

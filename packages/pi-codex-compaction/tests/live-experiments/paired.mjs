@@ -10,7 +10,6 @@ const root = process.argv[2];
 const live = process.env.PI_LIVE_COMPACTION === "1" &&
   process.env.PI_COMPACTION_APPROVED_REQUESTS === "36";
 const send = globalThis.fetch;
-globalThis.fetch = async () => { throw Error("blocked"); };
 const log = record => console.log(JSON.stringify(record));
 const route = "openai-codex";
 let runtime, count = 0, stage = "setup";
@@ -104,9 +103,13 @@ async function request(model, sessionId, input, mode, phase, threshold) {
   return items;
 }
 
-async function trial(model, pair, mode, data, threshold) {
+const nonblank = value => typeof value === "string" && value.trim().length > 0;
+const usable = item => nonblank(item.id) && nonblank(item.encrypted_content) &&
+  (item.status === undefined || item.status === "completed");
+
+export async function trial(pair, mode, data, sendRequest) {
   const id = randomUUID();
-  const run = (input, phase) => request(model, id, input, mode, phase, threshold);
+  const run = (input, phase) => sendRequest(id, input, phase);
   const task = user(`Batch ${id}. After load_batch call verify_batch once with {}. Then reply with just the start, middle and end keys from the batch and the receipt from verification, in order.`);
   const history = [task,
     { type: "function_call", name: "load_batch", call_id: "call_load", arguments: "{}" },
@@ -115,27 +118,29 @@ async function trial(model, pair, mode, data, threshold) {
   let input = history;
   if (mode === "v2") {
     const output = await run([...history, { type: "compaction_trigger" }], "compact");
-    const checkpoints = output.filter(i => i.type === "compaction" && i.encrypted_content);
-    check(checkpoints.length === 1);
+    const checkpoints = output.filter(i => i.type === "compaction");
+    check(checkpoints.length === 1 && usable(checkpoints[0]));
     input = [task, ...checkpoints];
   }
   const result = await run(input, "act");
   const actMs = Math.round(performance.now() - started);
   const boundary = result.findLastIndex(i => i.type === "compaction");
   const calls = result.filter(i => i.type === "function_call");
-  const tool = calls.length === 1 && calls[0].name === "verify_batch";
-  const adopted = mode === "v2" || boundary >= 0;
+  const tool = calls.length === 1 && calls[0].name === "verify_batch" && nonblank(calls[0].call_id) &&
+    typeof calls[0].arguments === "string" && /^\s*\{\s*\}\s*$/.test(calls[0].arguments);
+  const adopted = boundary < 0 ? mode === "v2" : usable(result[boundary]);
   log({ pair, mode, actMs, adopted, tool });
-  if (!tool || !adopted) return;
+  check(tool && adopted);
   const next = boundary < 0 ? [...input, ...result] : result.slice(boundary);
   const receipt = `V${74821 + pair}`;
   const final = await run([...next, { type: "function_call_output", call_id: calls[0].call_id, output: receipt }], "answer");
   const text = final.filter(i => i.type === "message").flatMap(i => i.content).map(c => c.text).join(" ");
+  check(nonblank(text) && !final.some(i => i.type === "function_call"));
   log({ pair, mode, totalMs: Math.round(performance.now() - started),
     recall: [...data.facts, receipt].map(f => text.includes(f)) });
 }
 
-try {
+async function main() {
   check(live && /^\/tmp\/pi-pair-[a-zA-Z0-9]+$/.test(root));
   runtime = await ModelRuntime.create({ modelsPath: null, modelsStorePath: join(root, "models.json") });
   const model = runtime.getModel(route, "gpt-6.3-astra");
@@ -147,12 +152,19 @@ try {
     const data = fixture(pair, lines, images);
     log({ pair, lines, images, threshold, bytes: Buffer.byteLength(JSON.stringify(data.output)) });
     for (const mode of pair % 2 ? ["auto", "v2"] : ["v2", "auto"]) {
-      await trial(model, pair, mode, data, threshold);
+      await trial(pair, mode, data, (id, input, phase) => request(model, id, input, mode, phase, threshold));
     }
   }
-} catch {
-  log({ stopped: true, stage, count });
-  process.exitCode = 1;
-} finally {
-  await runtime?.dispose?.();
+}
+
+if (import.meta.main) {
+  globalThis.fetch = async () => { throw Error("blocked"); };
+  try {
+    await main();
+  } catch {
+    log({ stopped: true, stage, count });
+    process.exitCode = 1;
+  } finally {
+    await runtime?.dispose?.();
+  }
 }
