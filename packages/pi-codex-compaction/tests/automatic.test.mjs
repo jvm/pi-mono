@@ -519,12 +519,12 @@ test("Codex SSE adopts only the last checkpoint, replays after reload and preser
 });
 
 for (const [from, to] of [["openai", codex], [codex, "openai"]]) {
-  test(`switching ${from} to ${to} with the same model never replays the other route's checkpoint`, async t => {
+  test(`handoff disabled: switching ${from} to ${to} never replays the other route's checkpoint`, async t => {
     const requests = mockResponses(t, [
       [checkpoint("cmp_private"), text("msg_1", "one")], [checkpoint("cmp_new"), text("msg_2", "two")],
       [text("msg_3", "three")],
     ], [from, to, to]);
-    const h = await harness({ provider: from });
+    const h = await harness({ provider: from, settings: { serverCompaction: { portableHandoff: false } } });
     t.after(() => h.close());
     // Isolate endpoint binding: neither the key, headers, nor auth mode changes.
     t.mock.method(h.runtime, "getAuth", async () => ({ auth: { apiKey: codexToken } }));
@@ -851,15 +851,18 @@ test("repeated checkpoints replace the old window once and do not double-count u
   } finally { await h.close(); }
 });
 
-test("model switches do not replay an incompatible checkpoint", async (t) => {
-  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "one")], [text("msg_2", "two")]]);
+test("model switches use a single handoff instead of replaying an incompatible checkpoint", async (t) => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_1", "one")], [text("msg_h", "prior facts")], [text("msg_2", "two")]]);
   const h = await harness();
   try {
     await h.session.prompt("first");
     await h.session.setModel({ ...h.model, id: "gpt-5.6-sol" });
     await h.session.prompt("second");
-    assert.equal(requests[1].input.some((i) => i.type === "compaction"), false);
-    assert.match(JSON.stringify(requests[1].input), /bounded readable fallback/);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].model, h.model.id);
+    assert.equal(requests[2].model, "gpt-5.6-sol");
+    assert.equal(requests[2].input.some((i) => i.type === "compaction"), false);
+    assert.match(JSON.stringify(requests[2].input), /prior facts/);
   } finally { await h.close(); }
 });
 
@@ -984,6 +987,8 @@ test("late tool registration changes the current declaration without reintroduci
 });
 
 const explicitKind = "pi-codex-compaction:explicit:v1";
+const handoffKind = "pi-codex-compaction:handoff:v1";
+const handoffs = h => h.manager.getBranch().filter(e => e.type === "custom" && e.customType === handoffKind);
 function seedHistory(h) {
   h.manager.appendMessage({ role: "user", content: "Remember the ORCHID ledger.", timestamp: 1 });
   h.manager.appendMessage({ role: "user", content: "old record ".repeat(600), timestamp: 2 });
@@ -1025,8 +1030,9 @@ for (const from of [codex, "openai"]) for (const method of ["in-stream", "explic
       const first = method === "explicit" ? [checkpoint()] : [checkpoint(), text("msg_before", "saved answer")];
       const last = [text("msg_after", "back")];
       const other = to === "anthropic";
-      const requests = mockResponses(t, other ? [first, last] : [first, [text("msg_away", "away result")], last],
-        other ? from : [from, to, from]);
+      const transfer = [text("msg_h", "Confirmed: omitted middle fact. Reference: ORCHID/4317. Next: verify date.")];
+      const requests = mockResponses(t, other ? [first, transfer, last] : [first, transfer, [text("msg_away", "away result")], last],
+        other ? from : [from, from, to, from]);
       const anthropic = other ? await mockAnthropic(t, h) : undefined;
       h.manager.appendMessage({ role: "user", timestamp: 1,
         content: `first fact ${"a".repeat(9000)} omitted middle fact ${"b".repeat(9000)} final fact` });
@@ -1034,27 +1040,43 @@ for (const from of [codex, "openai"]) for (const method of ["in-stream", "explic
       if (method === "explicit") await h.session.compact("server");
       else await h.session.prompt("save history");
       await h.session.setModel(anthropic?.model ?? h.runtime.getModel(to, h.model.id));
+      assert.equal(requests.length, 1, "browsing models is free");
       await h.session.prompt("away question");
-      const away = other ? anthropic.requests[0] : requests[1];
+      assert.deepEqual(h.errors, []);
+      assert.equal(requests.length, other ? 2 : 3);
+      const bridge = requests[1];
+      assert.equal(bridge.model, h.model.id);
+      assert.equal(bridge.input.length, 2);
+      assert.deepEqual(bridge.input[0], checkpoint());
+      assert.match(bridge.instructions, /objectives.*constraints/);
+      assert.equal(bridge.store, false);
+      assert.equal(bridge.context_management, undefined);
+      assert.equal(bridge.tools?.length ?? 0, 0);
+      assert.doesNotMatch(JSON.stringify(bridge), /first fact|saved answer|save history|recent instruction|away question|test assistant|compaction_trigger/);
+      const away = other ? anthropic.requests[0] : requests[2];
       assert.ok(away);
       assert.equal(!!away.context_management, !other);
       const wire = JSON.stringify(away);
-      assert.match(wire, /bounded readable fallback/);
-      assert.match(wire, /first fact/);
-      assert.match(wire, /final fact/);
-      assert.doesNotMatch(wire, /opaque-cmp|omitted middle fact|compaction_trigger/);
-      // An unsupported provider cannot compact explicitly. Even on the other
-      // OpenAI route, a forced trigger cannot reuse a foreign checkpoint.
-      await assert.rejects(h.session.compact("server"), /cancelled/i);
-      if (other) assert.equal(anthropic.requests.length, 1);
-      assert.equal(requests.length, other ? 1 : 2);
+      assert.match(wire, /omitted middle fact.*ORCHID\/4317.*verify date/);
+      assert.match(wire, /away question/);
+      assert.match(wire, method === "explicit" ? /recent instruction/ : /saved answer/);
+      assert.doesNotMatch(wire, /opaque-cmp|bounded readable fallback|compaction_trigger/);
+      const usageEntries = h.manager.getBranch().filter(e => e.type === "usage" && e.kind === "portable_handoff");
+      assert.equal(usageEntries.length, 1);
+      assert.equal(usageEntries[0].usage.totalTokens, 1000);
+      assert.equal(usageEntries[0].provider, from);
+      assert.doesNotMatch(JSON.stringify(handoffs(h)), /opaque-cmp|away question|fixture-account|sk-fixture/);
+      if (other) {
+        await assert.rejects(h.session.compact("server"), /cancelled/i);
+        assert.equal(anthropic.requests.length, 1);
+      }
       await h.session.setModel(h.model);
       await h.session.prompt("back again");
-      assert.equal(requests.length, other ? 2 : 3);
+      assert.equal(requests.length, other ? 3 : 4);
       const back = requests.at(-1);
       assert.ok(back.context_management);
       assert.deepEqual(back.input.filter(i => i.type === "compaction"), [checkpoint()]);
-      assert.doesNotMatch(JSON.stringify(back.input), /bounded readable fallback/);
+      assert.doesNotMatch(JSON.stringify(back.input), /bounded readable fallback|ORCHID\/4317/);
       assert.match(JSON.stringify(back.input), /away question/);
       assert.match(JSON.stringify(back.input), other ? /Claude result 1/ : /away result/);
       assert.deepEqual(h.errors, []);
@@ -1062,13 +1084,266 @@ for (const from of [codex, "openai"]) for (const method of ["in-stream", "explic
   }
 }
 
+test("one portable handoff survives reload and multiple destinations; native summary inherits it", async t => {
+  const summaries = [];
+  const h = await harness({ provider: codex, factories: [pi => pi.on("context_with_system", (e, ctx) => {
+    if (ctx.model.provider === "anthropic") summaries.push(e.messages.find(m => m.role === "compactionSummary")?.summary);
+  })] });
+  t.after(() => h.close());
+  const reasoning = { type: "reasoning", id: "rs_1", encrypted_content: "private reasoning", summary: [] };
+  const answer = text("msg_facts", "Archive A/13 confirms 1902; 1903 is a hypothesis.");
+  const requests = mockResponses(t, [
+    [checkpoint(), text("msg_seed", "start")],
+    response([reasoning, answer], { terminalOutput: [{ ...reasoning, encrypted_content: "re-encrypted" }, answer] }),
+    [text("msg_away", "second destination")],
+  ], [codex, codex, "openai"]);
+  const anthropic = await mockAnthropic(t, h);
+  await h.session.prompt("source");
+  await h.session.setModel(anthropic.model);
+  await h.session.setModel(h.model);
+  await h.session.setModel(anthropic.model);
+  assert.equal(requests.length, 1);
+  await h.session.prompt("first destination");
+  await h.session.reload();
+  await h.session.prompt("after reload");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  await h.session.prompt("next destination");
+  await h.session.setModel(anthropic.model);
+  await h.session.compact("local");
+  assert.equal(requests.length, 3);
+  // Anthropic can send only the delta on its existing thread. Pi may
+  // summarize the retained turn prefix in a separate concurrent request.
+  assert.equal(summaries.length, 2);
+  assert.equal(summaries[0], summaries[1]);
+  assert.match(summaries[1], /Archive A\/13/);
+  const native = anthropic.requests.find(b => JSON.stringify(b).includes("<previous-summary>"));
+  assert.ok(native);
+  for (const body of [requests[2], anthropic.requests[0], native]) {
+    assert.match(JSON.stringify(body), /Archive A\/13 confirms 1902/);
+    assert.doesNotMatch(JSON.stringify(body), /opaque-cmp|private reasoning|re-encrypted|bounded readable fallback/);
+  }
+  assert.equal(handoffs(h).filter(e => e.data.summary).length, 1);
+  assert.equal(h.manager.getBranch().filter(e => e.kind === "portable_handoff").length, 1);
+  assert.doesNotMatch(JSON.stringify(handoffs(h)), /private reasoning|re-encrypted/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a forced server checkpoint can use a cached handoff, never the source ciphertext or retained requests", async t => {
+  const h = await harness({ provider: codex, settings: { serverCompaction: { retainUserTokens: 100 } } });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_facts", "portable evidence")],
+    [text("msg_away", "other route")], [checkpoint("cmp_second")], [text("msg_next", "continued")]],
+  [codex, codex, "openai", "openai", "openai"]);
+  seedHistory(h);
+  await h.session.compact("server");
+  await h.session.setModel(h.runtime.getModel("openai", h.model.id));
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "extra retained instruction" });
+  await assert.rejects(h.session.compact("server"), /cancelled/i);
+  assert.equal(requests.length, 1, "manual attempt cannot spend on an unrelated route");
+  await h.session.prompt("foreign question");
+  await h.session.compact("server");
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].input.at(-1).type, "compaction_trigger");
+  assert.match(JSON.stringify(requests[3]), /portable evidence/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1)), /ORCHID ledger/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(2)), /opaque-cmp|bounded readable fallback/);
+  await h.session.prompt("next");
+  assert.deepEqual(requests[4].input.filter(i => i.type === "compaction"), [checkpoint("cmp_second")]);
+  assert.deepEqual(h.errors, []);
+});
+
+test("a sibling branch cannot use another branch's portable handoff", async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_a", "first branch only")], [text("msg_b", "second branch only")]]);
+  const anthropic = await mockAnthropic(t, h);
+  seedHistory(h);
+  await h.session.compact("server");
+  const fork = h.manager.getLeafId();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("first branch");
+  const firstLeaf = h.manager.getLeafId();
+  h.manager.branch(fork);
+  await h.session.reload();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("second branch");
+  h.manager.branch(firstLeaf);
+  await h.session.reload();
+  await h.session.setModel(anthropic.model);
+  await h.session.prompt("resume branch");
+  assert.equal(requests.length, 3);
+  assert.equal(anthropic.requests.length, 3);
+  for (const [i, body] of anthropic.requests.entries()) {
+    assert.match(JSON.stringify(body), i === 1 ? /second branch only/ : /first branch only/);
+    assert.doesNotMatch(JSON.stringify(body), i === 1 ? /first branch only/ : /second branch only/);
+  }
+  assert.deepEqual(h.errors, []);
+});
+
+for (const reason of ["off", "credential", "headers", "legacy anchor", "edited anchor", "removed summary", "edited prefix"]) {
+  test(`portable handoff eligibility: ${reason}`, async t => {
+    const h = await harness({ factories: [pi => pi.on("context", e => {
+      if (reason === "removed summary") return { messages: e.messages.filter(m => m.role !== "compactionSummary") };
+    })] });
+    t.after(() => h.close());
+    const requests = mockResponses(t, [[checkpoint(), text("msg_anchor", "reply")], [text("msg_facts", "verified facts")]]);
+    const anthropic = await mockAnthropic(t, h);
+    await h.session.prompt("source");
+    const branch = h.manager.getBranch();
+    const entry = branch.find(e => e.type === "compaction");
+    if (reason === "off") await h.session.prompt("/server-compaction off");
+    if (reason === "credential") await h.runtime.setRuntimeApiKey("openai", "rotated-fixture");
+    if (reason === "headers") {
+      const get = h.runtime.getAuth.bind(h.runtime);
+      t.mock.method(h.runtime, "getAuth", async (...args) => {
+        const result = await get(...args);
+        if (result.auth) return { ...result, auth: { ...result.auth, headers: { "x-scope": "changed" } } };
+        return result;
+      });
+    }
+    if (reason === "legacy anchor") delete entry.details.provider;
+    if (reason === "edited anchor" || reason === "edited prefix") {
+      const id = reason === "edited anchor" ? entry.firstKeptEntryId : branch.find(e => e.message?.role === "user").id;
+      h.manager.appendContextEdit(id, { content: [{ type: "text", text: "edited" }] });
+    }
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    assert.equal(requests.length, reason === "legacy anchor" ? 2 : 1);
+    assert.equal(anthropic.requests.length, 1);
+    const wire = JSON.stringify(anthropic.requests);
+    assert.doesNotMatch(wire, /opaque-cmp/);
+    if (reason === "removed summary") assert.doesNotMatch(wire, /verified facts|bounded readable fallback/);
+    else assert.match(wire, reason === "legacy anchor" ? /verified facts/ : /bounded readable fallback/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+for (const reason of ["network", "429", "incomplete", "empty", "wrong type", "oversize", "multiple answers",
+  "conflicting terminal", "wrong response", "missing done", "unexpected index", "markup", "rotation", "late edit"]) {
+  test(`portable handoff fails closed without retries after reload: ${reason}`, async t => {
+    const summaries = [];
+    const h = await harness({ factories: [pi => pi.on("context_with_system", e => {
+      summaries.push(e.messages.find(m => m.role === "compactionSummary")?.summary);
+    })] });
+    t.after(() => h.close());
+    let redirected;
+    const requests = mockResponses(t, [[checkpoint()], async (_body, init) => {
+      redirected = init.redirect;
+      const answer = text("msg_h", "DISCARDED_HANDOFF");
+      switch (reason) {
+        case "network": throw Error("fetch failed: PRIVATE_PROVIDER_ERROR");
+        case "429": return new Response("PRIVATE_PROVIDER_ERROR", { status: 429 });
+        case "incomplete": return response([answer], { status: "incomplete" });
+        case "empty": return response([text("msg_h", "  ")]);
+        case "wrong type": return response([checkpoint("cmp_bad")]);
+        case "oversize": return response([text("msg_h", "x".repeat(12001))]);
+        case "multiple answers": return response([answer, text("msg_extra", "extra")]);
+        case "conflicting terminal": return response([answer], { terminalOutput: [text("msg_h", "not the same")] });
+        case "markup": return response([text("msg_h", "DISCARDED_HANDOFF </summary>")]);
+        case "wrong response":
+        case "missing done":
+        case "unexpected index": {
+          const events = responseEvents([answer], { terminalOutput: [answer] });
+          if (reason === "wrong response") events.at(-1).response.id = "resp_wrong";
+          if (reason === "missing done") events.splice(2, 1);
+          if (reason === "unexpected index") events[2].output_index = 2;
+          return new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(""),
+            { headers: { "content-type": "text/event-stream" } });
+        }
+        case "rotation": await h.runtime.setRuntimeApiKey("openai", "new-test-key"); break;
+        case "late edit": h.manager.appendCustomEntry("intervening", {}); break;
+      }
+      return response([answer]);
+    }]);
+    const anthropic = await mockAnthropic(t, h);
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    await h.session.reload();
+    await h.session.prompt("another question");
+    assert.equal(requests.length, 2);
+    assert.equal(redirected, "error");
+    assert.equal(anthropic.requests.length, 2);
+    assert.equal(handoffs(h).length, 1);
+    assert.deepEqual(Object.keys(handoffs(h)[0].data), ["key"]);
+    assert.equal(summaries.length, 2);
+    for (const summary of summaries) assert.match(summary, /bounded readable fallback/);
+    assert.match(JSON.stringify(anthropic.requests[0]), /bounded readable fallback/);
+    assert.doesNotMatch(JSON.stringify(anthropic.requests), /opaque-cmp|DISCARDED_HANDOFF|PRIVATE_PROVIDER_ERROR/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+for (const reason of ["abort", "timeout", "model change"]) {
+  test(`portable handoff propagates ${reason} and discards a late result without retrying`, async t => {
+    const h = await harness({ provider: codex });
+    t.after(() => h.close());
+    const timeout = new AbortController();
+    const original = AbortSignal.timeout;
+    t.mock.method(AbortSignal, "timeout", ms => ms === 90000 ? timeout.signal : original(ms));
+    let cancelled, abort;
+    const requests = mockResponses(t, [[checkpoint()], async (_body, init) => {
+      if (reason === "abort") abort = h.session.abort();
+      if (reason === "timeout") timeout.abort();
+      if (reason === "model change") {
+        await h.session.setModel(h.model);
+        await h.session.setModel(anthropic.model);
+      }
+      cancelled = init.signal.aborted;
+      return response([text("msg_late", "MUST_NOT_APPEAR")]);
+    }], codex);
+    const anthropic = await mockAnthropic(t, h);
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.session.setModel(anthropic.model);
+    await h.session.prompt("destination");
+    await abort;
+    assert.equal(cancelled, true);
+    assert.equal(handoffs(h).length, 1);
+    assert.equal(handoffs(h)[0].data.summary, undefined);
+    await h.session.prompt("resume");
+    assert.equal(requests.length, 2);
+    assert.ok(anthropic.requests.length);
+    assert.match(JSON.stringify(anthropic.requests), /bounded readable fallback/);
+    assert.doesNotMatch(JSON.stringify(anthropic.requests), /MUST_NOT_APPEAR|opaque-cmp/);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+test("first-turn preflight recovers a portable summary before a smaller model replaces the checkpoint", async t => {
+  const h = await harness({ provider: codex, settings: {
+    compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+  } });
+  t.after(() => h.close());
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_facts", "portable preflight facts")],
+    [checkpoint("cmp_small")], [text("msg_done", "done")]], [codex, codex, "openai", "openai"]);
+  seedHistory(h);
+  await h.session.compact("server");
+  h.manager.appendMessage({ role: "user", timestamp: 4, content: "small window ".repeat(600) });
+  h.manager.appendMessage({ role: "user", timestamp: 5, content: "keep me" });
+  const model = { ...h.runtime.getModel("openai", h.model.id), contextWindow: 9600 };
+  await h.session.setModel(model);
+  await h.session.prompt("pending private question");
+  assert.deepEqual(h.errors, []);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[1].input[0], checkpoint());
+  assert.equal(requests[2].input.at(-1).type, "compaction_trigger");
+  assert.match(JSON.stringify(requests[2]), /portable preflight facts/);
+  assert.doesNotMatch(JSON.stringify(requests[2]), /opaque-cmp|bounded readable fallback/);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1, 3)), /pending private question/);
+  assert.deepEqual(requests[3].input.filter(i => i.type === "compaction"), [checkpoint("cmp_small")]);
+  assert.match(JSON.stringify(requests[3]), /pending private question/);
+});
+
 test("a newer OpenAI checkpoint supersedes Codex history rather than reviving a stale checkpoint", async t => {
   const h = await harness({ provider: codex });
   t.after(() => h.close());
   const requests = mockResponses(t, [
-    [checkpoint("cmp_old")], [checkpoint("cmp_new"), text("msg_second", "new answer")],
+    [checkpoint("cmp_old")], [text("msg_one", "first handoff")], [checkpoint("cmp_new"), text("msg_second", "new answer")],
+    [text("msg_two", "second handoff")],
     [text("msg_back", "back")],
-  ], [codex, "openai", codex]);
+  ], [codex, codex, "openai", "openai", codex]);
   seedHistory(h);
   await h.session.compact("server");
   await h.session.setModel(h.runtime.getModel("openai", h.model.id));
@@ -1076,11 +1351,14 @@ test("a newer OpenAI checkpoint supersedes Codex history rather than reviving a 
   assert.equal(h.manager.getBranch().filter(e => e.type === "compaction").length, 2);
   await h.session.setModel(h.model);
   await h.session.prompt("back again");
-  assert.equal(requests.length, 3);
-  assert.ok(requests[2].context_management);
-  assert.doesNotMatch(JSON.stringify(requests.slice(1)), /opaque-cmp/);
-  assert.match(JSON.stringify(requests[2].input), /bounded readable fallback/);
-  assert.match(JSON.stringify(requests[2].input), /new answer/);
+  assert.equal(requests.length, 5);
+  assert.ok(requests[4].context_management);
+  assert.deepEqual(requests[3].input[0], checkpoint("cmp_new"));
+  assert.doesNotMatch(JSON.stringify([requests[2], requests[4]]), /opaque-cmp/);
+  assert.match(JSON.stringify(requests[2].input), /first handoff/);
+  assert.match(JSON.stringify(requests[4].input), /second handoff/);
+  assert.doesNotMatch(JSON.stringify(requests[4].input), /first handoff/);
+  assert.match(JSON.stringify(requests[4].input), /new answer/);
   assert.deepEqual(h.errors, []);
 });
 

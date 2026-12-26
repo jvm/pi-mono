@@ -42,6 +42,9 @@ This does not turn off automatic server checkpoints.
   changing providers, models, credentials, or billing mode.
 - Preserves Pi's effective tools, streamed text, tool continuations, and Fast tier.
 - Saves checkpoints on the session branch for reload and continuation.
+- When you switch models or providers, the first incompatible turn can make
+  **one additional request to the original model** for a readable handoff.
+  [How to disable it and what gets shared](#switching-providers-and-switching-back).
 - Tries one explicit server checkpoint before Pi's standard threshold or overflow
   recovery. Idle and speculative checkpoint requests are **off by default**.
 
@@ -129,6 +132,7 @@ want to change. Pi merges trusted project settings with your global settings.
   "serverCompaction": {
     "manual": "server",
     "recovery": true,
+    "portableHandoff": true,
     "retainUserTokens": 0,
     "maxRetainedImages": 8,
     "background": "off",
@@ -138,8 +142,8 @@ want to change. Pi merges trusted project settings with your global settings.
 }
 ```
 
-`/server-compaction off` stops **all new server checkpoints** on that branch,
-including manual and background requests. It does not disable Pi's summarizer.
+`/server-compaction off` stops **all new server checkpoints** and portable
+handoffs on that branch. It does not disable Pi's summarizer.
 Leave Pi's `compaction.enabled` on for preflight, recovery and background work.
 
 - **Recovery.** With `recovery: true`, Pi checks the estimated size of a new
@@ -174,7 +178,7 @@ provider and authentication, not `/responses/compact`. It sends the projected
 prefix, not the agent's full system prompt or tool definitions. It does **not**
 run other extensions' ordinary context or request transforms. If you rely on
 those for redaction, disable the separate requests (`manual: "local"`,
-`recovery: false`, `background: "off"`) and avoid `/compact server`.
+`recovery: false`, `portableHandoff: false`, `background: "off"`) and avoid `/compact server`.
 
 Each explicit request can consume quota, even if cancelled or discarded.
 Preparation is held in memory only. If a checkpoint is needed while preparation
@@ -233,7 +237,8 @@ inference during the server's compaction pass. It does not set `background: true
 
 Authentication stays with Pi. `openai-codex` uses its own ChatGPT login.
 On `openai`, **Sign in with ChatGPT** uses plan quota; an OpenAI API key
-uses separate API billing. The extension never switches credentials or providers.
+uses separate API billing. The extension never changes Pi's selected provider
+or transfers credentials. A handoff can use quota on the original route.
 Both methods use `/responses`. Eligibility does not guarantee that the server
 accepts both `context_management` and `compaction_trigger` on a given account.
 
@@ -241,12 +246,12 @@ accepts both `context_management` and `compaction_trigger` on a given account.
 | --- | --- |
 | `openai` + `openai-responses` at `https://api.openai.com/v1` | ChatGPT sign-in or API key. Existing live checks and their model coverage are recorded in the benchmark. |
 | `openai-codex` + `openai-codex-responses` at `https://chatgpt.com/backend-api` | ChatGPT login. Live `gpt-6.3-astra` checks cover WebSocket tool continuation, cached turns, SSE, reload and recall. |
-| Custom endpoints, Azure, third-party providers, other APIs, routed model mismatch | Left unchanged. Sharing an API name or model ID is not sufficient. |
+| Custom endpoints, Azure, third-party providers, other APIs, routed model mismatch | No server checkpoints or encrypted replay. They can receive a readable handoff. |
 
 Virtual-model selections are also ineligible, including when their physical
 dispatch returns to the same OpenAI model. The selected virtual model alone
 does not identify the physical request or its credentials.
-Existing checkpoints use their bounded readable fallback rather than opaque
+Existing checkpoints use readable context rather than opaque
 replay. Pi's ordinary routed context-limit checks and standard compaction remain
 available; no checkpoint identity is inferred from the payload's model name.
 
@@ -265,8 +270,8 @@ The extension does not change the default model.
   count toward this tool limit.
 - Keep Pi's normal automatic compaction enabled. If neither server method
   supplies a usable checkpoint, Pi's standard recovery remains available.
-- Model changes are checked on the **new** route, not by calling the previous
-  model. Incompatible checkpoints are never transferred between models. A
+- Context limits are checked on the **new** route. Incompatible encrypted
+  checkpoints are never transferred between models. A
   session that is already too large may still need Pi's standard summarizer.
 - Failed, cancelled, malformed, oversized, or unsupported output does not
   replace history. Cancellation, recognized network failures, HTTP 408, 429,
@@ -301,24 +306,38 @@ The extension does not change the default model.
 
 ### Switching providers and switching back
 
-Changing models cancels pending background preparation. It does not convert an
-encrypted checkpoint. Even `openai` and `openai-codex` with the same model ID
-cannot exchange checkpoints. The new provider can see the recent conversation
-and a **plaintext excerpt** of the compacted history, not the encrypted item.
-For long histories this excerpt keeps the first 4,000 and last 8,000 characters
-of serialized text. Facts in the middle can be missing.
+Changing models cancels background preparation but spends no quota by itself.
+Even `openai` and `openai-codex` with the same model ID cannot exchange
+encrypted checkpoints. With `portableHandoff` on (the default in trusted projects):
 
-On unsupported providers, Pi handles compaction. `/compact server` cancels
-without calling another provider. On the other eligible OpenAI route, new
-in-stream checkpoints can still be created, but `/compact server` cannot build
-on the incompatible checkpoint. Bare `/compact` can use Pi's summarizer instead.
+1. The first turn on a different model or provider, including its automatic
+   preflight, can ask the **original model** to summarize the active checkpoint.
+   This adds latency and can consume its quota. The original route gets the
+   checkpoint and a fixed prompt, not the new question, tools or later turns.
+2. Pi saves the **plaintext summary** on the branch and sends it with recent
+   conversation to the new provider. It asks for objectives, constraints,
+   verified facts, references, hypotheses and open work. Check important facts
+   against the sources; the model can omit or misstate them.
+3. Later turns, reloads and other destinations reuse that handoff. Switching
+   back restores the original encrypted checkpoint and intervening turns if
+   the checkpoint is still active and its credential binding matches. A newer
+   checkpoint or standard Pi summary replaces it on that branch.
 
-Switching back can restore encrypted replay with the intervening turns **only
-if the original checkpoint is still active and its binding still matches**.
-A newer checkpoint or standard Pi summary replaces it on that branch. For
-research that spans providers, ask the original model for a readable handoff
-with key facts, sources and open questions before switching. The original
-transcript remains in the session file.
+Set `"serverCompaction": { "portableHandoff": false }` in Pi's `settings.json`
+to stop generating and substituting handoffs. This does not erase stored text.
+With handoffs off, a changed source credential, an unavailable source, or a
+failed request, Pi uses the **limited excerpt** instead. It keeps at most the
+first 4,000 and last 8,000 characters of serialized text; facts in the middle
+can be missing. Pi warns in the UI. A sent request is not retried automatically
+on that branch, even after cancellation or reload. Successful handoff usage is
+recorded separately as `portable_handoff`.
+
+Manual `/compact` commands never initiate a handoff. They can use one already
+saved. On unsupported providers Pi handles compaction and `/compact server`
+cancels. On the other eligible OpenAI route `/compact server` can build a new
+checkpoint from a saved handoff, never from foreign ciphertext. If you compact
+before the first turn and no handoff exists, Pi's summarizer can only see the
+excerpt and recent history.
 
 ### Recovering a session that reports missing tools
 
@@ -337,8 +356,9 @@ Do not delete or edit the original session file.
 ## Compatibility with older checkpoints
 
 Existing `openai` automatic checkpoints retain their original credential
-binding. Switching to `openai-codex` or back uses the readable fallback,
-not the other provider's encrypted content. Old RemoteCompactionV2 checkpoints
+binding. For older checkpoints the extension checks the original assistant or
+recorded model selection before requesting a handoff. If it cannot identify
+the route, it uses the excerpt. Old RemoteCompactionV2 checkpoints
 are not migrated. Session files are not rewritten.
 
 Pi owns the Codex connection. This extension does not restore direct backend
@@ -353,7 +373,8 @@ together with automatic compaction.
 
 Tests use real Pi sessions with mocked transport to cover effective loadouts,
 streaming, tool continuations, checkpoint ordering, branches, reloads,
-cancellation, credential changes, context edits, manual selectors, preflight,
+cancellation, credential changes, context edits, provider round trips and
+portable handoffs, manual selectors, preflight,
 image budgets, idle and speculative adoption, and the standard compaction
 safety net. The loading regression test packs the actual
 npm tarball and loads it outside the checkout with only declared runtime

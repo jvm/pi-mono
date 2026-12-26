@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Generate a readable handoff on the first incompatible turn in trusted projects. This can spend quota on the original model and share a plaintext summary with the selected provider. Reuse it on the branch; set `serverCompaction.portableHandoff` to `false` to disable it.
 - Prefer a server checkpoint for `/compact`. Use `/compact server` to require one, `/compact local` for Pi's standard summarizer, or `serverCompaction.manual` to change the default. Custom instructions still use Pi's summarizer.
 - Check incoming prompt size against the current model on new and resumed sessions. Try an explicit Responses checkpoint before standard threshold or overflow recovery, without replacing automatic in-stream compaction.
 - Add bounded user-text and image retention for explicit checkpoints, plus optional idle and speculative preparation. Background requests are disabled by default and can consume quota even when discarded.

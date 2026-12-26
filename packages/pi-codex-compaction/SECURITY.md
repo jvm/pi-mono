@@ -67,15 +67,40 @@ context edits apply. A compatible prior encrypted checkpoint can replace its
 excerpt. This is a separate provider call, **not** an ordinary agent turn:
 transient `context`, header and payload transforms from other extensions do not
 run. Do not rely on them to redact these requests. To avoid them, set
-`serverCompaction.manual` to `local`, `recovery` to `false` and `background`
-to `off`, and do not request `/compact server`. `/server-compaction off`
-stops all new server checkpoints.
+`serverCompaction.manual` to `local`, `recovery` and `portableHandoff` to `false`,
+and `background` to `off`. Do not request `/compact server`.
+`/server-compaction off` stops new checkpoints and portable handoffs.
 
 Background preparation is opt-in and requires a trusted project. It can incur
 usage while the user is idle or while another request is active. Only one
 candidate is kept in memory. Adoption checks the session, branch ancestry,
 context edits, intervening checkpoints, settings, model and credential binding.
 Discarded requests may still be billed and may be absent from Pi's totals.
+
+## Cross-provider handoffs
+
+`serverCompaction.portableHandoff` defaults to `true` in trusted projects.
+The first turn on an incompatible model or provider, including automatic
+preflight, can spend quota on the **previous** route. Selection alone and
+manual compaction commands do not initiate this request. It uses Pi's public
+provider API, not the ordinary agent hooks. Only the original official model,
+endpoint and credential binding are eligible. The extension checks the binding
+again before saving the result. It never searches other accounts for a match.
+
+The request contains the encrypted checkpoint and a fixed summarization prompt,
+not the new question, tools, retained user messages or later history. The same
+one-POST guard applies, with SSE, `store: false`, no redirects or retries, and
+a 90-second abort signal. A branch-local attempt marker is written before
+transport. Failure, cancellation or a stale result leaves the excerpt in place.
+
+The resulting **plaintext** can disclose facts omitted from that excerpt,
+including sensitive information. A prompt asking the model to omit secrets is
+not a redaction guarantee. A completed answer (at most 12,000 characters and
+32 KiB) is saved in a custom session entry and can be sent to subsequent
+providers and summarizers on that branch. Reasoning items are not copied.
+Disabling handoffs prevents new requests and direct reuse, not disclosure of
+text already incorporated in later history. Protect session files and review
+the destination provider's data policy before switching.
 
 ## Checkpoints and local data
 

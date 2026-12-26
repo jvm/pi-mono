@@ -168,6 +168,31 @@ test("installed-host inline-tool contracts", {
       assert.deepEqual(executions.map(e => e[0]).sort(), ["host_fixture", "host_raw"]);
       h.session.dispose();
     });
+    await t.test("model handoff survives reload and leaves the original checkpoint and tools intact", async () => {
+      const h = await make({ manager: await seed() });
+      const other = { ...model, id: "gpt-6-foreign-fixture" };
+      const n = requests.length;
+      await h.session.setModel(other);
+      assert.equal(requests.length, n);
+      outputs.push([text("msg_bridge")]);
+      const away = await prompt(h);
+      assert.equal(requests.length, n + 2);
+      assert.deepEqual(requests[n].input[0], checkpoint);
+      assert.equal(requests[n].model, model.id);
+      assert.equal(requests[n].input.length, 2);
+      assert.match(JSON.stringify(away.input), /Handoff from the previous model/);
+      assert.doesNotMatch(JSON.stringify(away.input), /synthetic-only|bounded readable fallback/);
+      await h.session.reload();
+      const again = await prompt(h);
+      assert.match(JSON.stringify(again.input), /Handoff from the previous model/);
+      await h.session.setModel(model);
+      const back = await prompt(h);
+      checkReplay(back);
+      assert.equal(requests.length, n + 4);
+      assert.doesNotMatch(JSON.stringify(back.input), /Handoff from the previous model/);
+      assert.equal(h.manager.getBranch().filter(e => e.kind === "portable_handoff").length, 1);
+      h.session.dispose();
+    });
     await t.test("fresh native declarations enable compaction for function and grammar execution", async () => {
       const h = await make();
       executions = [];

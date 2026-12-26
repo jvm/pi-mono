@@ -1,15 +1,16 @@
-import { normalizeContext, type Model, type ProviderHeaders } from "@earendil-works/pi-ai";
+import type { Model } from "@earendil-works/pi-ai";
 import {
   convertToLlm, estimateTokens, getLatestCompactionEntry, type CompactionResult, type ExtensionAPI, type ExtensionContext,
   type ProjectedSessionEntry, type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { requestOnce, type Route, type RouteHooks } from "./checkpoint-request.js";
 
 type Item = Record<string, unknown>;
-type Route = Model<"openai-responses" | "openai-codex-responses">;
 export const EXPLICIT = "pi-codex-compaction:explicit:v1";
 export interface ExplicitCheckpoint {
   kind: typeof EXPLICIT;
   identity: string;
+  provider?: string;
   model: string;
   firstKeptEntryId: string;
   summary: string;
@@ -17,14 +18,10 @@ export interface ExplicitCheckpoint {
   retained: string[];
 }
 
-interface Hooks {
+interface Hooks extends RouteHooks {
   enabled(): boolean;
-  supports(model: ExtensionContext["model"]): model is Route;
-  resolve(ctx: ExtensionContext, model: Route): Promise<{
-    identity: string; apiKey: string; headers?: ProviderHeaders; env?: Record<string, string>;
-  } | undefined>;
   prepare(payload: Item, ctx: ExtensionContext, identity: string): { payload: Item; retained: string[] } | undefined;
-  validOutput(items: unknown): boolean;
+  portable(ctx: ExtensionContext, summary: string): string | undefined;
   summary(messages: ReturnType<typeof convertToLlm>): string;
 }
 
@@ -44,6 +41,7 @@ export function preferences(pi: ExtensionAPI) {
   return {
     manual: settings.manual === "local" ? "local" : "server",
     recovery: settings.recovery !== false,
+    portableHandoff: settings.portableHandoff !== false,
     background: settings.background === "idle" || settings.background === "speculative" ? settings.background : "off",
     percent: integer(settings.backgroundPercent, 10, 95, 50),
     idleMs: integer(settings.idleSeconds, 1, 3600, 30) * 1000,
@@ -160,7 +158,8 @@ async function generate(pi: ExtensionAPI, hooks: Hooks, ctx: ExtensionContext, m
     return m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted");
   });
   if (!messages.some(m => m.role !== "compactionSummary")) return;
-  const transcript = convertToLlm(messages);
+  const transcript = convertToLlm(messages.map(m => m.role === "compactionSummary"
+    ? { ...m, summary: hooks.portable(ctx, m.summary) ?? m.summary } : m));
   // Direct provider calls do not run the agent's blockImages wrapper.
   if (prefs.blockImages || !model.input.includes("image")) {
     for (const [i, m] of transcript.entries()) {
@@ -170,63 +169,24 @@ async function generate(pi: ExtensionAPI, hooks: Hooks, ctx: ExtensionContext, m
       }
     }
   }
-  const provider = ctx.modelRegistry.getProvider(model.provider);
   const auth = await hooks.resolve(ctx, model);
-  if (!provider || !auth || signal.aborted || !hooks.enabled() || !matches(pi, ctx, snapshot)) return;
-  // Serialize and send with the exact auth snapshot used to authorize any prior
-  // checkpoint. Let Pi resolve it again before accepting the new one.
-  const { identity, ...credentials } = auth;
-  const endpoint = model.provider === "openai" ? "https://api.openai.com/v1/responses" :
-    "https://chatgpt.com/backend-api/codex/responses";
-  let sent = false, prepared = false, bad = false, complete = false;
+  if (!auth) return;
   let retained: string[] = [];
-  let responseId: string | undefined, item: Item | undefined;
-  const result = await provider.streamSimple(model, normalizeContext({ messages: transcript }), {
-    ...credentials, transport: "sse", maxRetries: 0, signal,
-    onPayload(raw) {
-      if (prepared || !object(raw) || raw.model !== model.id || !Array.isArray(raw.input)) throw Error("Unexpected route");
-      const history = hooks.prepare(raw, ctx, identity);
+  const result = await requestOnce(ctx, hooks, model, auth, signal, transcript, {
+    current: () => hooks.enabled() && matches(pi, ctx, snapshot),
+    prepare(raw) {
+      const history = hooks.prepare(raw, ctx, auth.identity);
       if (!history || !Array.isArray(history.payload.input) || !history.payload.input.length) throw Error("Ineligible history");
       retained = retain(history.retained, prefix, prefs.retainUserTokens);
-      prepared = true;
-      return { ...history.payload, store: false, stream: true,
+      return { ...history.payload,
         instructions: "Preserve the user's objectives, constraints, evidence, decisions and outstanding work.",
         input: [...history.payload.input, { type: "compaction_trigger" }] };
     },
-    fetch(url, init) {
-      if (!prepared || sent || String(url) !== endpoint || init?.method !== "POST" || signal.aborted ||
-          !hooks.enabled() || !matches(pi, ctx, snapshot)) {
-        throw Error("Unexpected transport");
-      }
-      sent = true;
-      return globalThis.fetch(url, { ...init, redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal });
-    },
-    onProviderStreamEvent(data) {
-      if (bad || !object(data)) return;
-      if (data.type === "response.created") {
-        if (responseId || !object(data.response) || typeof data.response.id !== "string") bad = true;
-        else responseId = data.response.id;
-      } else if (data.type === "response.output_item.done") {
-        if (!responseId || complete || item || data.output_index !== 0 || !object(data.item) ||
-            data.item.type !== "compaction" || !hooks.validOutput([data.item])) bad = true;
-        else item = structuredClone(data.item);
-      } else if (data.type === "response.completed" || (model.provider === "openai-codex" && data.type === "response.done")) {
-        const r = data.response;
-        if (complete || !item || !object(r) || !responseId || r.id !== responseId || r.status !== "completed" ||
-            !Array.isArray(r.output) || (r.output.length && (r.output.length !== 1 || !object(r.output[0]) ||
-              r.output[0].type !== "compaction" || r.output[0].id !== item.id ||
-              r.output[0].encrypted_content !== item.encrypted_content))) bad = true;
-        complete = true;
-      } else if (["response.incomplete", "response.failed", "error"].includes(String(data.type))) bad = true;
-    },
-  }).result();
-  if (!sent || bad || !complete || !item || signal.aborted || result.stopReason !== "stop" ||
-      identity !== (await hooks.resolve(ctx, model))?.identity || signal.aborted ||
-      !hooks.enabled() || !matches(pi, ctx, snapshot)) return;
+  });
+  if (!result || result.output.length !== 1 || result.output[0]?.type !== "compaction") return;
   const summary = hooks.summary(transcript);
-  const details: ExplicitCheckpoint = { kind: EXPLICIT, identity, model: model.id, summary,
-    firstKeptEntryId, replay: [item], retained };
+  const details: ExplicitCheckpoint = { kind: EXPLICIT, identity: auth.identity, provider: model.provider, model: model.id,
+    summary, firstKeptEntryId, replay: result.output, retained };
   if (Buffer.byteLength(JSON.stringify(details)) > 4 * 1024 * 1024) return;
   return { ...snapshot, result: { summary, firstKeptEntryId, tokensBefore, usage: result.usage, details } };
 }
@@ -395,5 +355,5 @@ export function registerExplicit(pi: ExtensionAPI, hooks: Hooks) {
     }
     notify("Server checkpoint unavailable. Using Pi’s standard compaction.");
   }
-  return { before, clear };
+  return { before, clear, preflighting: () => !!preflight };
 }
