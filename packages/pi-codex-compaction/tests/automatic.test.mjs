@@ -90,6 +90,7 @@ function mockResponses(t, outputs, provider = "openai") {
     assert.ok(outputs.length, "unexpected additional request");
     const next = outputs.shift();
     if (next instanceof Error) throw next;
+    if (typeof next === "function") return next(requests.at(-1), init);
     return next instanceof Response ? next : response(next, { id: `resp_${requests.length}` });
   });
   return requests;
@@ -982,6 +983,351 @@ test("late tool registration changes the current declaration without reintroduci
   } finally { await h.close(); }
 });
 
+const explicitKind = "pi-codex-compaction:explicit:v1";
+function seedHistory(h) {
+  h.manager.appendMessage({ role: "user", content: "Remember the ORCHID ledger.", timestamp: 1 });
+  h.manager.appendMessage({ role: "user", content: "old record ".repeat(600), timestamp: 2 });
+  h.manager.appendMessage({ role: "user", content: "latest instruction", timestamp: 3 });
+}
+
+for (const provider of ["openai", codex]) test(`${provider}: /compact server saves the prefix and replays after reload`, async t => {
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]], provider);
+  const h = await harness({ provider, settings: { serverCompaction: { manual: "local", retainUserTokens: 20 } } });
+  try {
+    seedHistory(h);
+    await h.session.compact("server");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.equal(requests[0].context_management, undefined);
+    assert.doesNotMatch(JSON.stringify(requests[0].input), /latest instruction/);
+    const saved = h.manager.getBranch().at(-1);
+    assert.equal(saved.details.kind, explicitKind);
+    assert.equal(saved.usage.totalTokens, 1000);
+    await h.session.reload();
+    await h.session.prompt("resume");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].input.filter(i => i.type === "compaction").length, 1);
+    const wire = JSON.stringify(requests[1].input);
+    assert.match(wire, /Remember the ORCHID ledger/);
+    assert.match(wire, /latest instruction/);
+    assert.doesNotMatch(wire, /old record|compaction_trigger|bounded readable fallback/);
+    assert.equal(h.session.getSessionStats().tokens.total, 2000);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const [command, setting] of [["local", "server"], [undefined, "local"]]) {
+  test(`manual ${command ?? "default"} uses local summary with manual=${setting}`, async t => {
+    const requests = mockResponses(t, [[text("msg_summary", "local")]]);
+    const h = await harness({ settings: { serverCompaction: { manual: setting } } });
+    try {
+      seedHistory(h);
+      await h.session.compact(command);
+      assert.equal(requests.length, 1);
+      assert.ok(!requests[0].input.some(i => i.type === "compaction_trigger"));
+      assert.equal(h.manager.getBranch().at(-1).summary, "local");
+    } finally { await h.close(); }
+  });
+}
+
+test("manual default uses a trigger; invalid output falls back to Pi exactly once", async t => {
+  const requests = mockResponses(t, [[checkpoint(), checkpoint("cmp_second")], [text("msg_summary", "fallback")]]);
+  const h = await harness();
+  try {
+    seedHistory(h);
+    await h.session.compact();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.equal(h.manager.getBranch().at(-1).summary, "fallback");
+  } finally { await h.close(); }
+});
+
+test("explicit server failure keeps history without a second paid request", async t => {
+  const requests = mockResponses(t, [[text("msg_wrong", "not a checkpoint")]]);
+  const h = await harness();
+  try {
+    seedHistory(h);
+    const leaf = h.manager.getLeafId();
+    await assert.rejects(h.session.compact("server"), /cancelled/i);
+    assert.equal(requests.length, 1);
+    assert.equal(h.manager.getLeafId(), leaf);
+  } finally { await h.close(); }
+});
+
+test("manual server honors off without a paid request", async t => {
+  const requests = mockResponses(t, []);
+  const h = await harness({ enabled: false });
+  try {
+    seedHistory(h);
+    await assert.rejects(h.session.compact("server"), /cancelled/i);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("aborting a server compact does not start the fallback or adopt partial output", async t => {
+  const h = await harness();
+  const requests = mockResponses(t, [(_body, init) => {
+    assert.equal(init.redirect, "error");
+    h.session.abortCompaction();
+    assert.equal(init.signal.aborted, true);
+    return response([checkpoint()]);
+  }]);
+  try {
+    seedHistory(h);
+    const leaf = h.manager.getLeafId();
+    await assert.rejects(h.session.compact(), /cancelled/i);
+    assert.equal(h.manager.getLeafId(), leaf);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const blockImages of [false, true]) {
+  test(`server image budget moves older images into the prefix, blockImages=${blockImages}`, async t => {
+    const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]]);
+    const h = await harness({ settings: {
+      compaction: { enabled: false, keepRecentTokens: 5000 },
+      images: { blockImages }, serverCompaction: { maxRetainedImages: 0 },
+    } });
+    try {
+      h.manager.appendMessage({ role: "user", content: "start the archive", timestamp: 0 });
+      h.manager.appendMessage({ role: "user", content: "archived ".repeat(3500), timestamp: 1 });
+      h.manager.appendCustomMessageEntry("hidden-test", "do-not-export", false);
+      h.manager.appendMessage({ role: "user", timestamp: 2, content: [
+        { type: "text", text: "scan caption" }, { type: "image", mimeType: "image/png", data: "YWJjZA==" },
+      ] });
+      const recent = h.manager.appendMessage({ role: "user", content: "Keep me!", timestamp: 3 });
+      await h.session.compact("server");
+      const saved = h.manager.getBranch().at(-1);
+      assert.equal(saved.firstKeptEntryId, recent);
+      assert.doesNotMatch(saved.summary, /do-not-export|YWJjZA==/);
+      const wire = JSON.stringify(requests[0]);
+      assert.doesNotMatch(wire, /do-not-export|Keep me!/);
+      assert.match(wire, /scan caption/);
+      assert.equal(wire.includes("YWJjZA=="), !blockImages);
+      await h.session.prompt("resume");
+      assert.match(JSON.stringify(requests[1]), /Keep me!/);
+      assert.doesNotMatch(JSON.stringify(requests[1]), /scan caption|YWJjZA==/);
+      assert.deepEqual(h.errors, []);
+    } finally { await h.close(); }
+  });
+}
+
+test("explicit compaction continues through an in-stream checkpoint and its exact suffix", async t => {
+  const requests = mockResponses(t, [[checkpoint(), text("msg_first", "preserve this suffix")],
+    [checkpoint("cmp_b")], [text("msg_reply", "done")]]);
+  const h = await harness();
+  try {
+    await h.session.prompt("original history");
+    h.manager.appendMessage({ role: "user", content: "last request", timestamp: 4 });
+    await h.session.compact("server");
+    assert.deepEqual(requests[1].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(JSON.stringify(requests[1]).split("preserve this suffix").length, 2);
+    assert.doesNotMatch(JSON.stringify(requests[1]), /last request|bounded readable fallback/);
+    await h.session.prompt("resume");
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint("cmp_b")]);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a second explicit checkpoint compacts through the first without restoring old history", async t => {
+  const requests = mockResponses(t, [[checkpoint()], [checkpoint("cmp_b")], [text("msg_reply", "done")]]);
+  const h = await harness({ settings: { serverCompaction: { retainUserTokens: 12 } } });
+  try {
+    seedHistory(h);
+    await h.session.compact();
+    h.manager.appendMessage({ role: "user", content: "newest request", timestamp: 4 });
+    await h.session.compact();
+    await h.session.prompt("resume");
+    assert.deepEqual(requests[1].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint("cmp_b")]);
+    assert.equal(JSON.stringify(requests[2].input).split("Remember the ORCHID ledger.").length, 2);
+    assert.doesNotMatch(JSON.stringify(requests.slice(1)), /old record|bounded readable fallback/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("threshold recovery spends one trigger before Pi's summarizer and records its usage once", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const high = { ...usage, input_tokens: h.model.contextWindow - 4096, total_tokens: h.model.contextWindow - 3996 };
+  const requests = mockResponses(t, [
+    response([text("msg_answer", "done")], { usage: high }), [checkpoint()], [text("msg_next", "continued")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("continue");
+    assert.equal(requests.length, 2);
+    assert.ok(requests[0].context_management);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.equal(h.manager.getBranch().at(-1).details.kind, explicitKind);
+    await h.session.prompt("next");
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(h.session.getSessionStats().tokens.total, high.total_tokens + 2000);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("overflow recovery keeps the unanswered prompt for Pi's single retry", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const overflow = new Response(JSON.stringify({ error: {
+    code: "context_length_exceeded", message: "This model's maximum context length is 262144 tokens.",
+  } }), { status: 400, headers: { "content-type": "application/json" } });
+  const requests = mockResponses(t, [overflow, [checkpoint()], [text("msg_retry", "answer")]]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("unanswered question");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.doesNotMatch(JSON.stringify(requests[1].input), /unanswered question/);
+    assert.deepEqual(requests[2].input.filter(i => i.type === "compaction"), [checkpoint()]);
+    assert.equal(JSON.stringify(requests[2].input).split("unanswered question").length, 2);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("explicit checkpoint never crosses an OAuth credential change", async t => {
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_reply", "done")]], codex);
+  const h = await harness({ provider: codex });
+  try {
+    seedHistory(h);
+    await h.session.compact("server");
+    await h.credentials.modify(codex, async () => ({ type: "oauth", access: `${codexToken}2`,
+      refresh: "fixture", expires: Date.now() + 3600000 }));
+    await h.session.prompt("resume");
+    assert.doesNotMatch(JSON.stringify(requests[1]), /opaque-cmp/);
+    assert.match(JSON.stringify(requests[1]), /bounded readable fallback/);
+  } finally { await h.close(); }
+});
+
+test("a large incoming prompt compacts before inference, without summarizing the new prompt", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: h.model.contextWindow - 10000,
+      total_tokens: h.model.contextWindow - 9900 } }),
+    [checkpoint()], [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 1);
+    await h.session.prompt("pending input ".repeat(1100));
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.doesNotMatch(JSON.stringify(requests[1]), /pending input/);
+    assert.ok(requests[2].input.some(i => i.type === "compaction"));
+    assert.match(JSON.stringify(requests[2]), /pending input/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a model downshift prepares the projected history on the newly selected route", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
+  const smaller = { ...h.model, id: "gpt-6-small-fixture", contextWindow: 9600 };
+  const requests = mockResponses(t, [[checkpoint()], [text("msg_done", "done")]]);
+  try {
+    seedHistory(h);
+    await h.session.setModel(smaller);
+    await h.session.prompt("continue on new model");
+    assert.equal(requests[0].model, smaller.id);
+    assert.equal(requests[0].input.at(-1).type, "compaction_trigger");
+    assert.ok(requests[1].input.some(i => i.type === "compaction"));
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test("a failed turn does not rearm idle work or spend a recovery request", async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1337 } } });
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    new Error("fetch failed"),
+  ]);
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const idleTimers = () => timers.mock.calls.filter(call => call.arguments[1] === 1337000).length;
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(idleTimers(), 1);
+    await h.session.prompt("continue");
+    assert.equal(idleTimers(), 1);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+for (const state of ["current", "edited", "pending"]) test(`idle checkpoint handoff: ${state}`, async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "idle", idleSeconds: 1 } } });
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const requests = mockResponses(t, [
+    response([text("msg_start", "working")], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    async () => {
+      ready.resolve();
+      if (state === "pending") await release.promise;
+      return response([checkpoint()]);
+    }, [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 1);
+    const timer = setTimeout(() => ready.reject(Error("idle request missing")), 4000);
+    try { await ready.promise; } finally { clearTimeout(timer); }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[1].input.at(-1).type, "compaction_trigger");
+    assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+    if (state === "edited") {
+      const old = h.manager.getBranch().find(e => e.type === "message" && e.message.role === "user");
+      h.manager.appendContextEdit(old.id, { content: [{ type: "text", text: "edited objective" }] });
+    } else if (state === "pending") {
+      const manual = h.session.compact("server");
+      setImmediate(release.resolve);
+      await manual;
+      assert.equal(requests.length, 2, "manual compaction must join pending preparation");
+    }
+    await h.session.prompt("continue");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].input.some(i => i.type === "compaction"), state !== "edited");
+    if (state === "edited") assert.match(JSON.stringify(requests[2].input), /edited objective/);
+    assert.deepEqual(h.errors, []);
+  } finally { release.resolve(); await h.close(); }
+});
+
+for (const inline of [false, true]) test(`speculation preserves new tool results and yields to in-stream adoption (inline=${inline})`, async t => {
+  const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+    serverCompaction: { background: "speculative" } }, factories: [pi => pi.registerTool({
+      name: "test_read", label: "Read", description: "Synthetic read",
+      parameters: { type: "object", properties: {} },
+      async execute() { return { content: [{ type: "text", text: "fresh tool result" }], details: undefined }; },
+    })] });
+  const call = { type: "function_call", id: "fc_read", call_id: "call_read", name: "test_read",
+    arguments: "{}", status: "completed" };
+  const respond = async payload => {
+    if (payload.input.at(-1).type === "compaction_trigger") return response([checkpoint()]);
+    await new Promise(resolve => setImmediate(resolve));
+    return response([...(inline ? [checkpoint("inline")] : []), text("msg_cont", "suffix answer")]);
+  };
+  const requests = mockResponses(t, [
+    response([call], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+    respond, respond, [text("msg_done", "done")],
+  ]);
+  try {
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.equal(requests.length, 3);
+    await h.session.prompt("next");
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests[3].input.filter(i => i.type === "compaction"), [inline ? checkpoint("inline") : checkpoint()]);
+    assert.equal(h.manager.getBranch().filter(e => e.type === "compaction").length, 1);
+    if (!inline) assert.match(JSON.stringify(requests[3].input), /fresh tool result/);
+    assert.match(JSON.stringify(requests[3].input), /suffix answer/);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
 test("custom manual compaction still uses standard Pi without context_management", async (t) => {
   const requests = mockResponses(t, [[text("msg_summary", "focused summary")]]);
   const h = await harness();
@@ -1008,12 +1354,13 @@ test("invalid or too-late thresholds leave ordinary inference unchanged", async 
   } finally { await h.close(); }
 });
 
-test("Pi's enabled threshold safety net still summarizes when the server returns no checkpoint", async (t) => {
+test("Pi's enabled threshold safety net still summarizes when both server attempts return no checkpoint", async (t) => {
   const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 } } });
   const requests = mockResponses(t, [
     [text("msg_initial", "ready")],
     response([text("msg_answer", "done")], { usage: { ...usage,
       input_tokens: h.model.contextWindow - 4096, total_tokens: h.model.contextWindow - 3996 } }),
+    [text("msg_wrong", "no checkpoint")],
     [text("msg_summary", "small summary")],
     [text("msg_prefix", "small turn prefix")],
   ]);
@@ -1025,7 +1372,8 @@ test("Pi's enabled threshold safety net still summarizes when the server returns
     h.manager.appendMessage({ role: "user", content: "recent", timestamp: 2 });
     h.session.agent.state.messages = h.manager.buildSessionProjection().messages;
     await h.session.prompt("continue");
-    assert.equal(requests.length, 4, "initialization, ordinary inference and Pi's two split-span summaries");
+    assert.equal(requests.length, 5, "initialization, ordinary inference, explicit recovery, two local summaries");
+    assert.equal(requests[2].input.at(-1).type, "compaction_trigger");
     assert.ok(requests[0].context_management);
     assert.ok(requests[1].context_management);
     assert.equal(requests[2].context_management, undefined);

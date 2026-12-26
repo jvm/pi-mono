@@ -1,6 +1,6 @@
 # pi-codex-compaction
 
-Continue a long conversation in Pi as you approach the context limit. For supported OpenAI and Codex requests, the server can create an encrypted checkpoint. Pi can then continue without a separate request for a summary.
+Continue a long conversation in Pi without waiting for a separate summary on every checkpoint. Supported OpenAI and Codex models can compact during an ordinary response. Use `/compact` to make a checkpoint before a large task.
 
 ## Install
 
@@ -10,7 +10,26 @@ pi install npm:pi-codex-compaction
 
 Load this package **after extensions that change provider requests**. Extensions that run later can add incompatible fields.
 
-Run `/server-compaction status` to check the selected model.
+Run `/server-compaction status` to check the selected model and configured modes.
+
+## Manual compaction
+
+| Command | What happens |
+| --- | --- |
+| `/compact` | Prefer a server checkpoint. If unavailable, use Pi's standard summarizer. |
+| `/compact server` | Require a server checkpoint. On failure, leave history intact without starting a second request. |
+| `/compact local` | Use Pi's standard summarizer, without a server checkpoint request. |
+| `/compact Focus on unresolved questions` | Give Pi's standard summarizer custom instructions. |
+
+These are Pi's built-in commands, not a second command family. Only the exact
+words `server` and `local` select a method. **Local does not mean offline**:
+Pi's summarizer can call a paid model and receives `local` as an instruction
+when you use that selector. Pi can reject a small or already compacted session
+before the extension runs.
+
+To make bare `/compact` use Pi's summarizer instead, put
+`"serverCompaction": { "manual": "local" }` in Pi's `settings.json`.
+This does not turn off automatic server checkpoints.
 
 [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
@@ -23,8 +42,8 @@ Run `/server-compaction status` to check the selected model.
   changing providers, models, credentials, or billing mode.
 - Preserves Pi's effective tools, streamed text, tool continuations, and Fast tier.
 - Saves checkpoints on the session branch for reload and continuation.
-- Keeps `/server-compaction off`, manual `/compact`, and Pi's standard compactor
-  as recovery options.
+- Tries one explicit server checkpoint before Pi's standard threshold or overflow
+  recovery. Idle and speculative checkpoint requests are **off by default**.
 
 ### Codemode and compatibility
 
@@ -100,12 +119,75 @@ Very small thresholds can compact repeatedly within one response and increase
 latency and token use. Do not use the 1,000-token protocol-test threshold for
 ordinary long sessions.
 
+### Explicit checkpoints and optional background work
+
+These are the defaults in Pi's `settings.json`. You can set just the fields you
+want to change. Pi merges trusted project settings with your global settings.
+
+```json
+{
+  "serverCompaction": {
+    "manual": "server",
+    "recovery": true,
+    "retainUserTokens": 0,
+    "maxRetainedImages": 8,
+    "background": "off",
+    "backgroundPercent": 50,
+    "idleSeconds": 30
+  }
+}
+```
+
+`/server-compaction off` stops **all new server checkpoints** on that branch,
+including manual and background requests. It does not disable Pi's summarizer.
+Leave Pi's `compaction.enabled` on for preflight, recovery and background work.
+
+- **Recovery.** With `recovery: true`, Pi checks the estimated size of a new
+  prompt and its images against the selected model's remaining budget before
+  sending it. This includes the first ordinary prompt after resume or a switch
+  to a smaller window. The prompt stays out of the checkpoint. Pi handles tool
+  continuations, queued inputs, threshold crossings and overflow retries through
+  its own compaction hooks. Set `recovery: false` to skip preflight and new
+  recovery requests. This does not disable manual or in-stream checkpoints.
+- **Retention.** Explicit requests compact the older history and leave a recent
+  suffix in Pi, using `compaction.keepRecentTokens` and model overrides. Tool
+  results stay with their calls. `maxRetainedImages` (0–64) moves older image
+  groups into the compacted prefix; the newest group can exceed this soft cap.
+  It does not limit images sent for compaction. Pi's `images.blockImages` is
+  honored. To keep early objectives verbatim, set `retainUserTokens` (0–4096).
+  Up to eight distinct whole plain-text user messages that fit the estimated
+  budget are replayed before the encrypted checkpoint, oldest first. This is
+  not semantic fact extraction. It can repeat old instructions and uses context.
+- **Idle.** Set `background: "idle"` to prepare a checkpoint after `idleSeconds`
+  (1–3600) with no pending work. Preparation starts at `backgroundPercent`
+  (10–95) of Pi's **local** trigger, below that trigger. A ready checkpoint can
+  be applied at the next ordinary prompt. A timer never interrupts the agent.
+- **Speculative.** `"speculative"` also permits preparation during a tool
+  sequence. A later turn boundary can accept the result and retain everything
+  added since it started. An intervening in-stream checkpoint wins. Stale
+  results are discarded. Both background modes require a trusted project and
+  limit attempts to one per checkpoint window in the active session.
+
+Explicit compaction uses a separate streaming Responses request ending in
+`compaction_trigger` (RemoteCompactionV2). It uses the selected model and Pi's
+provider and authentication, not `/responses/compact`. It sends the projected
+prefix, not the agent's full system prompt or tool definitions. It does **not**
+run other extensions' ordinary context or request transforms. If you rely on
+those for redaction, disable the separate requests (`manual: "local"`,
+`recovery: false`, `background: "off"`) and avoid `/compact server`.
+
+Each explicit request can consume quota, even if cancelled or discarded.
+Preparation is held in memory only. If a checkpoint is needed while preparation
+is running, the extension waits for it instead of sending a duplicate. Failed
+bare or recovery requests can still incur Pi's standard summarization cost.
+No speedup is guaranteed. Start with the foreground defaults.
+
 ## How continuation works
 
 The extension adds
 `context_management: [{ type: "compaction", compact_threshold: ... }]`,
-`store: false`, and `stream: true` to eligible ordinary requests. It does not
-construct a separate compaction request. Compatible requests retain Pi's grammar
+`store: false`, and `stream: true` to eligible ordinary requests. This in-stream
+path needs no separate request. Compatible requests retain Pi's grammar
 tools, hidden loadouts, reasoning options, and Fast settings.
 
 For inline tool declarations, the extension derives the initial visible
@@ -131,7 +213,7 @@ inline positions are preserved. When automatic mode is off or adaptation is
 unavailable, current leading inline declarations are moved after the checkpoint,
 before its output suffix, to repair replay from existing sessions.
 
-Before adopting a checkpoint, the extension verifies the retained assistant
+Before adopting an in-stream checkpoint, the extension verifies the retained assistant
 through the configured provider's public `streamSimple` / `onPayload` boundary.
 This is a local serialization-only operation: it stops before transport, uses no
 real credential, blocks fetch, and adds no model request or usage. It does not
@@ -143,7 +225,7 @@ use the selected branch, not a global cache. Turning the mode off stops requesti
 new checkpoints but still replays a compatible saved checkpoint while the
 extension remains loaded.
 
-Successful adoption avoids a separate Pi compaction lifecycle, including between
+Successful in-stream adoption avoids a separate Pi compaction lifecycle, including between
 tool continuations. It does **not** promise zero server-side delay or concurrent
 inference during the server's compaction pass. It does not set `background: true`.
 
@@ -152,9 +234,8 @@ inference during the server's compaction pass. It does not set `background: true
 Authentication stays with Pi. `openai-codex` uses its own ChatGPT login.
 On `openai`, **Sign in with ChatGPT** uses plan quota; an OpenAI API key
 uses separate API billing. The extension never switches credentials or providers.
-This is automatic `context_management` in ordinary
-`/responses`, not the standalone `/responses/compact` API or the removed private
-RemoteCompactionV2 protocol.
+Both methods use `/responses`. Eligibility does not guarantee that the server
+accepts both `context_management` and `compaction_trigger` on a given account.
 
 | Route | Behavior |
 | --- | --- |
@@ -182,9 +263,11 @@ The extension does not change the default model.
   missing effective loadouts, and inline tool declarations totaling over 4 MiB
   leave ordinary inference unchanged. Images and conversation history do not
   count toward this tool limit.
-- Keep Pi's normal automatic compaction enabled. If no checkpoint is adopted,
-  its normal threshold and overflow recovery remain available. Manual `/compact`,
-  including custom instructions, uses Pi's standard summarizer.
+- Keep Pi's normal automatic compaction enabled. If neither server method
+  supplies a usable checkpoint, Pi's standard recovery remains available.
+- Model changes are checked on the **new** route, not by calling the previous
+  model. Incompatible checkpoints are never transferred between models. A
+  session that is already too large may still need Pi's standard summarizer.
 - Failed, cancelled, malformed, oversized, or unsupported output does not
   replace history. Cancellation, recognized network failures, HTTP 408, 429,
   and 5xx leave automatic mode enabled for the next eligible request. Other
@@ -211,9 +294,10 @@ The extension does not change the default model.
   invalidate cached prefixes. Stable subsequent requests can reuse cache again.
   The extension preserves Pi's existing affinity/cache fields and does not
   enable explicit-cache options rejected by the tested ChatGPT sign-in route.
-- Usage stays on the ordinary assistant response and is counted once. Bounded
-  success diagnostics stay local; they contain timing and size counters, not
-  conversation content.
+- In-stream usage stays on the ordinary assistant response. An adopted explicit
+  checkpoint records its separate usage once on the compaction entry. Pi's
+  totals may not include discarded requests. Bounded success diagnostics stay
+  local; they contain timing and size counters, not conversation content.
 
 ### Recovering a session that reports missing tools
 
@@ -248,8 +332,9 @@ together with automatic compaction.
 
 Tests use real Pi sessions with mocked transport to cover effective loadouts,
 streaming, tool continuations, checkpoint ordering, branches, reloads,
-cancellation, credential changes, context edits, default-on behavior, and
-the standard compaction safety net. The loading regression test packs the actual
+cancellation, credential changes, context edits, manual selectors, preflight,
+image budgets, idle and speculative adoption, and the standard compaction
+safety net. The loading regression test packs the actual
 npm tarball and loads it outside the checkout with only declared runtime
 dependencies—no physical Pi peers. It uses the shipped bundled host's embedded
 module mapping, not just the ordinary SDK's filesystem aliases. It checks CLI

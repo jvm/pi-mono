@@ -43,11 +43,39 @@ An auth override must resolve to the same endpoint. Stream events and the
 retained assistant must match the request's provider, API and model. The two
 endpoints have distinct replay bindings even with identical credentials.
 
-The extension transforms ordinary Pi requests. It does not open a connection,
-register a provider, add beta headers or send private compaction requests.
-Pi owns TLS, transport limits, cancellation, provider retries, authentication,
-and credential refresh. The extension does not copy credentials between
-providers or fall back from subscription authentication to API-key billing.
+Automatic checkpoints use the ordinary Pi request. Explicit checkpoints use
+the selected Pi provider's public `streamSimple` API and the exact credentials
+and headers resolved by Pi for that model. The extension does not register a
+provider, add beta headers, copy credentials between providers or fall back
+from subscription authentication to API-key billing.
+
+## Separate checkpoint requests
+
+Bare `/compact` and automatic recovery prefer an explicit server checkpoint.
+`/compact server` requires one. The request ends in `compaction_trigger` and
+uses SSE, `store: false`, a three-minute abort signal, and no transport retries.
+The fetch guard permits one POST to the exact official Responses endpoint,
+without redirects. A failed bare or recovery attempt may be followed by Pi's
+standard summarizer. `/compact local` selects that summarizer directly; it is
+not necessarily offline.
+
+The request contains projected session history up to the retention boundary,
+including user messages, assistant messages, tool calls and results, and
+potentially images. It omits system and hidden custom messages, failed or
+aborted assistant attempts, and respects `images.blockImages`. Persisted
+context edits apply. A compatible prior encrypted checkpoint can replace its
+excerpt. This is a separate provider call, **not** an ordinary agent turn:
+transient `context`, header and payload transforms from other extensions do not
+run. Do not rely on them to redact these requests. To avoid them, set
+`serverCompaction.manual` to `local`, `recovery` to `false` and `background`
+to `off`, and do not request `/compact server`. `/server-compaction off`
+stops all new server checkpoints.
+
+Background preparation is opt-in and requires a trusted project. It can incur
+usage while the user is idle or while another request is active. Only one
+candidate is kept in memory. Adoption checks the session, branch ancestry,
+context edits, intervening checkpoints, settings, model and credential binding.
+Discarded requests may still be billed and may be absent from Pi's totals.
 
 ## Checkpoints and local data
 
@@ -57,6 +85,10 @@ Added/partial items are never treated as checkpoints. Unknown output forms,
 missing indices, failed streams, and cancellation leave history intact.
 Encrypted checkpoint strings are additionally limited to 2 million characters.
 The complete persisted details are bounded to 4 MiB.
+Explicit requests require one completed checkpoint, with matching response
+identity and no other output. When `retainUserTokens` is enabled, details may
+also include up to eight plaintext user messages (16,384 characters total)
+for verbatim replay. This setting does not remove existing retained text.
 
 The checkpoint and its exact post-checkpoint output suffix are sensitive session
 data. Provider encryption does not make the surrounding transcript or suffix
@@ -74,7 +106,7 @@ fallback remain subject to the user's Pi session-file permissions and retention.
 New excerpts skip hidden `@narumitw/pi-goal` continuation and summary requests
 with a goal ID. Other hidden messages can still appear in the excerpt.
 
-Replay checks the canonical retained assistant and serialized output
+In-stream replay checks the canonical retained assistant and serialized output
 fingerprints. Before adoption, serialization uses the configured provider's
 public payload hook and aborts before transport. It uses a non-credential
 placeholder (an unsigned synthetic account claim for the Codex serializer),
@@ -122,7 +154,8 @@ automatic paid retry after a failed attempt. Pi's standard compaction remains
 available. Local success diagnostics contain only a version, elapsed
 milliseconds, byte count and output-item count.
 
-No project settings are read. Install telemetry is best-effort, once per
+The extension reads Pi's effective settings, not project files. Pi excludes
+settings from untrusted projects. Install telemetry is best-effort, once per
 version, with a five-second timeout. It sends only package/version/runtime
 metadata and respects CI, `PI_OFFLINE`, `PI_TELEMETRY`, and
 `enableInstallTelemetry: false`.

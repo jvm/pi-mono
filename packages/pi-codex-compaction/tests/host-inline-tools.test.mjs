@@ -153,6 +153,21 @@ test("installed-host inline-tool contracts", {
       }
       return p.input.slice(index + 1);
     }
+    await t.test("manual server checkpoint preserves native declarations on continuation", async () => {
+      const h = await make({ settings: { compaction: { enabled: false, keepRecentTokens: 1 } } });
+      h.manager.appendMessage({ role: "user", content: "old instruction", timestamp: 1 });
+      h.manager.appendMessage({ role: "user", content: "recent instruction", timestamp: 2 });
+      outputs.push([checkpoint]);
+      await h.session.compact("server");
+      assert.equal(requests.at(-1).input.at(-1).type, "compaction_trigger");
+      executions = [];
+      const p = await prompt(h, [call("post_manual"), call("post_manual_raw", true)]);
+      checkReplay(p);
+      assert.match(JSON.stringify(p.input), /recent instruction/);
+      assert.doesNotMatch(JSON.stringify(p.input), /old instruction|bounded readable fallback/);
+      assert.deepEqual(executions.map(e => e[0]).sort(), ["host_fixture", "host_raw"]);
+      h.session.dispose();
+    });
     await t.test("fresh native declarations enable compaction for function and grammar execution", async () => {
       const h = await make();
       executions = [];
@@ -274,8 +289,9 @@ test("installed-host inline-tool contracts", {
       assert.deepEqual(h.errors, []);
       h.session.dispose();
     });
-    await t.test("standard threshold compaction still runs when automatic inference returns no checkpoint", async () => {
+    await t.test("standard threshold compaction still runs with explicit recovery disabled", async () => {
       const h = await make({ settings: {
+        serverCompaction: { recovery: false },
         compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
       } });
       await prompt(h);

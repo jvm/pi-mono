@@ -56,6 +56,16 @@ function fixture(modelChanges = {}, flagOverride, thresholdOverride) {
   };
 }
 
+test("status shows the effective manual and recovery modes after a branch toggle", async () => {
+  const h = fixture();
+  await h.toggle("status");
+  assert.match(h.notices.at(-1), /\/compact: server · Server recovery: on · Background: off/);
+  await h.toggle("off");
+  assert.match(h.notices.at(-1), /\/compact: local · Server recovery: off · Background: off/);
+  assert.doesNotMatch(h.notices.at(-1), /Use \/compact server/);
+  assert.equal(h.authCalls(), 0);
+});
+
 test("default-on registration uses only the public request pipeline", async () => {
   const h = fixture();
   assert.equal(h.flags.get("server-compaction").default, true);
