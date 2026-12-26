@@ -1,7 +1,7 @@
 {
   "name": "pi-codex-compaction",
-  "version": "0.3.2",
-  "description": "Compact long Pi sessions inside supported OpenAI and Codex Responses requests without a separate summary call.",
+  "version": "0.4.0",
+  "description": "Compact long Pi sessions with automatic and manual OpenAI and Codex checkpoints, plus readable handoffs when switching providers.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",

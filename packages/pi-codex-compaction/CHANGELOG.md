@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - Generate a readable handoff on the first incompatible turn in trusted projects. This can spend quota on the original model and share a plaintext summary with the selected provider. Reuse it on the branch; set `serverCompaction.portableHandoff` to `false` to disable it.
