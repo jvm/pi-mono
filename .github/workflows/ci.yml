@@ -49,31 +49,49 @@ jobs:
         run: npm run pack:dry-run
 
   processes:
-    name: processes (${{ matrix.os }}, ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: ["22.19.0", "24"]
+        include:
+          - os: ubuntu-latest
+            node: "22.19.0"
+          - os: ubuntu-latest
+            node: "24"
+          # Allocate one macOS runner. Reinstall native PTY bindings for each Node version.
+          - os: macos-latest
+            node: "22.19.0"
+            second_node: "24"
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Node
+      - name: Setup Node ${{ matrix.node }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        run: npm ci
-      - name: Check process runtime
-        run: npm run -w packages/pi-processes check
-      - name: Test real pipe, PTY, and Pi integration paths
-        run: npm test -w packages/pi-processes
+      - name: Check and test pi-processes on Node ${{ matrix.node }}
+        run: &test-processes |
+          npm ci
+          npm run -w packages/pi-processes check
+          npm test -w packages/pi-processes
+
+      # Run both versions even if the first fails. Either failure still fails the job.
+      - name: Set up the second Node version on macOS
+        id: setup_second
+        if: ${{ !cancelled() && matrix.second_node && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.second_node }}
+          package-manager-cache: false
+      - name: Check and test pi-processes on Node ${{ matrix.second_node }}
+        if: ${{ !cancelled() && steps.setup_second.outcome == 'success' }}
+        run: *test-processes
 
   codemode:
     name: codemode (Pi 1.10.0)
