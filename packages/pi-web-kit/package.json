@@ -64,8 +64,8 @@
     "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "typebox": "^1.4.9",
-    "typescript": "^7.0.2"
+    "typebox": "^1.4.10",
+    "typescript": "^7.1.2"
   },
   "publishConfig": {
     "access": "public"
