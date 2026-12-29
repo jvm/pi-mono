@@ -13,23 +13,8 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-goal check
-npm test -w packages/pi-goal
-npm run -w packages/pi-goal pack:dry-run
-```
-
-Test scheduler and lifecycle wiring for persistence or continuation changes.
-
-## Development
-
-Run a single test file:
-
-```bash
-node --import tsx --test tests/core.test.mjs
-```
-
-Local Pi testing (no install required): `pi -e /path/to/pi-mono/packages/pi-goal`.
+- Test scheduler and lifecycle wiring for persistence or continuation changes.
+- For persistent routes or companion hooks, run `node --import tsx --test tests/persistent-goal.test.mjs` from the repo root. The default samples combinations. Set `PI_GOAL_ALL_SUBSETS=1` to exercise every companion subset in both directions before claiming full coverage. Provider responses are simulated.
 
 ## Architecture
 
@@ -54,4 +39,3 @@ Data flow: user `/goal` command or model goal tool → `extensions/index.ts` →
 
 - Persisted custom entry shapes and model tool schemas are public API; update docs and tests with any changes.
 - JSON-encode or otherwise safely delimit goal objectives before putting them in model-visible continuation context.
-- Exercise `tests/persistent-goal.test.mjs` at the repository root for persistent route or companion hook changes.
