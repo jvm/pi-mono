@@ -1,6 +1,6 @@
 {
   "name": "pi-insomnia",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Inhibit idle sleep on macOS and Linux while Pi works, then release the sleep lock automatically.",
   "type": "module",
   "license": "MIT",

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
 - Set `PI_MONO_FOOTER=text` for plain-text goal status with the same budget counts.
 - Select OpenAI persistent reasoning or Codex-style persistence for eligible GPT-6.3 Astra timed goals. This can increase usage. Report the backend and keep client-side limits and fallback without switching credentials.
 - Recover OpenAI deadlines across reload, pause, interruption and compaction from branch-local timing and tool references. Enforce earlier hosted cutoffs during waits and after reload. Never retry an unconfirmed deadline update.

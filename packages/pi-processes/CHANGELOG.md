@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
 - Let optional task owners such as `pi-goal` defer a turn to background completion and veto stale automatic delivery without stopping the job or losing its retained output.
 
 ## [0.5.2] - 2026-12-22

@@ -1,6 +1,6 @@
 {
   "name": "@mocito/pi-goal",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Set a goal in Pi with /goal, continue across turns, and track progress against a token budget or deadline.",
   "type": "module",
   "license": "MIT",

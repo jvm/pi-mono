@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
 - Set `PI_MONO_FOOTER=text` for plain-text Fast status without a special font.
 - Skip Fast for provider persistence advertised by `pi-goal`, including when Fast loads first.
 

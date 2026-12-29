@@ -1,6 +1,6 @@
 {
   "name": "pi-dcg",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Check agent and user shell commands in Pi against your local Destructive Command Guard (dcg) policy.",
   "type": "module",
   "license": "MIT",
