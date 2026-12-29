@@ -123,8 +123,8 @@ absence of a returned tier does not prove Fast delivery.
 Tested the public `openai` / `openai-responses` route with an existing ChatGPT
 subscription credential and `gpt-6-astra`, using the repository's Pi 1.1.0
 dependencies. No API-key billing, private session history or images were used.
-The user authorized eight Responses requests, then two additional verification
-requests after a stream-shape bug was fixed. Ten requests were sent in total.
+The approved run used eight Responses requests plus two verification requests
+after a stream-shape fix, for ten requests in total.
 No further live requests are part of ordinary validation.
 
 ## Reproduction
@@ -357,8 +357,8 @@ without a new explicit usage allowance.
 
 ## Single automatic adapter: GPT-6.1 Sol comparison
 
-The user subsequently authorized implementation and further testing, without
-an opt-in or a user-selectable strategy. A new, independent persistent allowance
+The implementation used one automatic strategy without a selection control.
+A separate approved allowance
 bounded this investigation to 72 Responses requests and 6 MiB of serialized
 input. Prior exhausted allowances were not reset. Requests used synthetic text,
 the public endpoint, existing ChatGPT sign-in, low reasoning, and a 90-second
