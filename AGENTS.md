@@ -65,6 +65,14 @@ Run `npm run validate:packages` after manifest, package structure, telemetry, ro
 - Compose with existing editors/hooks instead of replacing unrelated extension behavior.
 - Bound network/process/tool output and never expose credentials.
 
+### Extension interoperability
+
+- Each extension must install, load and provide its core behavior independently. Do not import sibling extensions at runtime, declare them as dependencies or peers, or assume a particular load order.
+- When adding or changing behavior, check which extensions could benefit from each other's capabilities. Use them automatically when available and enabled, especially to avoid duplicate work, conflicting hooks or unnecessary model calls.
+- Detect capabilities through public Pi APIs, not package names or installation paths. If Pi has no suitable hook, use a small, namespaced, versioned event on `pi.events`. Share only the data needed and clear subscriptions and stale state on reload or shutdown.
+- If a companion is absent, disabled, incompatible or does not respond, retain normal standalone behavior. Never bypass approvals, limits or explicit user settings to obtain an optimization.
+- A required dependency is an exception. Get explicit approval before adding one. Document the reason, required capability and behavior when unavailable in the affected package's `AGENTS.md` and `README.md`.
+
 ### Install telemetry
 
 Publishable extension packages use `src/install-telemetry.ts` and call `reportInstallTelemetry()` first in `extensions/index.ts`. It must be best-effort, once per version, use a 5-second timeout, and respect CI, `PI_OFFLINE`, `PI_TELEMETRY`, and `enableInstallTelemetry: false`.
@@ -138,6 +146,7 @@ README openings state user problem/outcome, then only high-signal features. Keep
 | --- | --- |
 | Docs only | `git diff --check` |
 | Package code | package `check` and `test` |
+| Extension interaction | Test each extension alone and together in both load orders through real Pi hooks. Assert the benefit and the fallback. Cover disabled or incompatible capabilities, reload and relevant multi-extension combinations. |
 | Bug fix | above plus regression test |
 | Manifest/dependency | scoped lock refresh, `validate:packages`, `npm ci --dry-run` |
 | Published files/assets | package `pack:dry-run`; inspect contents |
