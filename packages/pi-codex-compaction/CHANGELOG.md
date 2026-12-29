@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Skip automatic adaptation and checkpoint replay when a companion advertises provider persistence, regardless of load order.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

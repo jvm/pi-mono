@@ -475,7 +475,13 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     if (!supports(model) || !record(event.payload) || event.payload.model !== model.id) return;
     let payload = event.payload;
     // Never splice a conventional checkpoint into a deadline-bearing history.
-    const hasDeadline = deadline(payload);
+    let hasDeadline = deadline(payload);
+    if (!hasDeadline && inTurn && !compacting) {
+      pi.events?.emit("pi-goal:persistence-query:v1", {
+        sessionId: ctx.sessionManager.getSessionId(), provider: model.provider, model: model.id,
+        reply(mode: unknown) { if (mode === "openai" || mode === "codex") hasDeadline = true; },
+      });
+    }
     if (inTurn && !compacting) restricted = hasDeadline || incompatible(payload, true);
     if (hasDeadline || payload.previous_response_id != null || payload.conversation != null) return;
     const checkpoint = activeCheckpoint(ctx);

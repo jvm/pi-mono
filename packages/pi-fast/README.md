@@ -65,6 +65,7 @@ and legacy `openai-codex`:
 This is the extension's allowlist, not a guarantee of provider availability.
 Account, region, and plan restrictions apply. Other models and requests marked
 for experimental persistent reasoning are left unchanged.
+When `pi-goal` advertises OpenAI or Codex persistence for the current turn, Fast skips that request regardless of extension order. The toggle remains enabled for subsequent ordinary requests. No companion extension is required.
 
 For subscription access, run `/login openai` and select **Sign in with ChatGPT**.
 Both OpenAI API-key and ChatGPT OAuth

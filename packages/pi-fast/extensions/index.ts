@@ -78,6 +78,13 @@ export default function piFast(pi: ExtensionAPI): void {
 
   pi.on("before_provider_request", (event, ctx) => {
     if (!enabled || !supportsFastMode(ctx.model)) return;
+    // A later hook can add persistence after this one has already run.
+    let persistent = false;
+    pi.events?.emit("pi-goal:persistence-query:v1", {
+      sessionId: ctx.sessionManager?.getSessionId?.(), provider: ctx.model?.provider, model: ctx.model?.id,
+      reply(mode: unknown) { if (mode === "openai" || mode === "codex") persistent = true; },
+    });
+    if (persistent) return;
     return rewritePayload(event.payload, ctx);
   });
 

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Skip Fast for provider persistence advertised by `pi-goal`, including when Fast loads first.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

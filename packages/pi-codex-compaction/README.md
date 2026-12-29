@@ -95,7 +95,7 @@ Use the standard endpoint for `openai` or `openai-codex`. A saved `off` setting 
 
 The extension skips requests that specify experimental persistent reasoning, the `persistent` effort, or a reasoning deadline. It does not replay or renew provider deadlines.
 
-The client command `/goal --persistent` uses ordinary requests. The session branch keeps its deadline across checkpoints.
+When `pi-goal` advertises OpenAI or Codex persistence, automatic request adaptation and checkpoint replay are skipped regardless of extension order. Client-only timed goals retain ordinary compaction. No companion extension is required.
 
 ```text
 /server-compaction status
