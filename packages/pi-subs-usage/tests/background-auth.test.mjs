@@ -286,10 +286,19 @@ test("configuration changes during the raw credential check are inspected before
 test("safe environment and literal headers retain Pi precedence; commands in other models do not disable the provider", async t => {
   const h = await setup(t, command => ({ providers: {
     "opencode-go": {
-      ...goConfig([{ id: "safe", headers: { Authorization: "Bearer ${SUBS_USAGE_TEST_TOKEN}" } },
-        { id: "unused-command", headers: { Authorization: command } }]),
+      ...goConfig([
+        { id: "safe", headers: { Authorization: "Bearer unused-literal" } },
+        { id: "command-override", headers: { Authorization: "Bearer unused-literal" } },
+        { id: "command-definition", headers: { Authorization: command } },
+        { id: "duplicate", headers: { Authorization: "Bearer unused-literal" } },
+        { id: "duplicate", headers: { Authorization: command } },
+      ]),
       apiKey: go.token,
-      modelOverrides: { safe: { headers: { Authorization: command } } },
+      modelOverrides: {
+        safe: { headers: { Authorization: "Bearer ${SUBS_USAGE_TEST_TOKEN}" } },
+        "command-override": { headers: { Authorization: command } },
+        "command-definition": { headers: { Authorization: "Bearer unused-literal" } },
+      },
     },
   } }));
   process.env.SUBS_USAGE_TEST_TOKEN = "unused-environment-fixture";
@@ -300,7 +309,8 @@ test("safe environment and literal headers retain Pi precedence; commands in oth
   h.emit("session_start");
   await h.refresh();
   assert.match(h.status(h.models[0]), /^\[5h/);
-  assert.equal(h.status(h.models[1]), blocked);
+  for (const model of h.models.slice(1)) assert.equal(h.status(model), blocked, model.id);
+  assert.equal(h.auth.mock.callCount(), 1);
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(await h.commandCount(), 0);
 });

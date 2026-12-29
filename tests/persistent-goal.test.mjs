@@ -174,9 +174,10 @@ function mistralResponse(_n, body) {
   });
 }
 
-// Pi 1.10 predates the Nano catalog entry.
 function mistralModel(h) {
-  return h.modelRuntime.getModel("mistral", "mistral-5-nano") ?? h.modelRuntime.getModel("mistral", "mistral-small-latest");
+  const model = h.modelRuntime.getModel("mistral", "mistral-5-nano");
+  assert.ok(model, "Pi catalog must include Mistral 5 Nano");
+  return model;
 }
 
 for (const factories of [stack, stack.toReversed()]) {

@@ -69,7 +69,7 @@ Turn abort and runtime shutdown cancel active and queued DCG confirmations. Late
 
 ### Host composition limits
 
-Command sealing protects against later `tool_call` mutations, not a replacement of the entire input object by an earlier handler. In tests on Pi 1.10.0, Pi retained the original execution arguments while DCG saw the replacement. Earlier handlers must mutate argument fields in place. Do not assume that every combination of hooks executes exactly the checked command.
+Command sealing protects against later `tool_call` mutations, not a replacement of the entire input object by an earlier handler. In tests on Pi 1.12.0, Pi retained the original execution arguments while DCG saw the replacement. Earlier handlers must mutate argument fields in place. Do not assume that every combination of hooks executes exactly the checked command.
 
 The confirmation queue is local to one DCG extension instance. Pi owns
 the dialog stack. Mixed DCG startup and process-input tests verify that

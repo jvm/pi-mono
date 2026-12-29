@@ -95,7 +95,8 @@ test("recognizes only allowlisted models on supported OpenAI provider/API pairs"
 // classified here or in OPENAI_FAST_MODELS when the development Pi is upgraded.
 const KNOWN_NON_FAST = new Set([
   // Separate healthcare endpoints: no verified Fast contract.
-  "gpt-6-astra-healthcare", "gpt-6.1-sol-healthcare", "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare",
+  "gpt-6-astra-healthcare", "gpt-6-luna-healthcare", "gpt-6.1-sol-healthcare", "gpt-6.1-terra-healthcare",
+  "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare", "gpt-6.3-astra-healthcare",
   "gpt-6-cyber",
   "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5-pro", "gpt-5.6-cyber",
   "gpt-daybreak-blue-latest", "gpt-daybreak-red-latest",
