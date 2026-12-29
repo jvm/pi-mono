@@ -133,6 +133,10 @@ export async function resolveUsageRequest(
   if (provider === "radius") {
     const gateway = registry.getProvider(provider)?.baseUrl;
     if (gateway !== undefined) validateOrigin(provider, gateway);
+    // A Radius OAuth grant records the gateway that issued it.
+    const stored = readCredential(provider);
+    const issuedBy = stored?.type === "oauth" ? object(stored).gateway : undefined;
+    if (typeof issuedBy === "string") validateOrigin(provider, issuedBy);
   }
   const resolved = await registry.getApiKeyAndHeaders(model);
   if (!resolved.ok) throw new UsageError("auth required");

@@ -114,6 +114,13 @@ test("Radius rejects a custom gateway origin before resolving its credential", a
   await assert.rejects(resolveUsageRequest("radius", model(f), registry({
     apiKey: f.token, baseUrl: "https://radius.example/v1",
   }), emptyStore), /custom endpoint unsupported/);
+  // The grant records its gateway, which the cached model URL does not override.
+  const grant = gateway => () => ({ type: "oauth", access: f.token, refresh: "unused-radius-fixture",
+    expires: Date.now() + 3600000, ...(gateway ? { gateway } : {}) });
+  await assert.rejects(resolveUsageRequest("radius", model(f), registry({ apiKey: f.token }),
+    grant("https://radius.example")), /custom endpoint unsupported/);
+  assert.equal((await resolveUsageRequest("radius", model(f), registry({ apiKey: f.token }), grant())).url,
+    ENDPOINTS.radius);
 });
 
 test("custom model and resolved-auth origins are rejected before credential forwarding", async () => {
