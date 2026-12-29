@@ -1,4 +1,4 @@
-import { ENDPOINTS, type UsageRequest } from "./auth.js";
+import { ENDPOINTS, RADIUS_CONTEXT_URL, type UsageRequest } from "./auth.js";
 import { UsageError } from "./types.js";
 
 export const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -25,7 +25,26 @@ export async function fetchUsageJson(
   fetcher: typeof fetch = globalThis.fetch,
 ): Promise<unknown> {
   if (request.url !== ENDPOINTS[request.provider]) throw new UsageError("custom endpoint unsupported");
+  if (request.provider === "radius") return fetchRadiusMembership(request, signal, fetcher);
   return getJson(request.url, request.headers, signal, fetcher);
+}
+
+/**
+ * Radius reports one organization membership whose seats can belong to other
+ * members, so the caller's identity is a required second read on the same
+ * fixed origin. Both routes receive only the already-resolved Pi bearer and
+ * share the poll's abort deadline.
+ */
+async function fetchRadiusMembership(
+  request: UsageRequest,
+  signal: AbortSignal,
+  fetcher: typeof fetch,
+): Promise<unknown> {
+  const [membership, context] = await Promise.all([
+    getJson(request.url, request.headers, signal, fetcher),
+    getJson(RADIUS_CONTEXT_URL, request.headers, signal, fetcher),
+  ]);
+  return { membership, context };
 }
 
 export async function fetchResetCredits(request: UsageRequest, signal: AbortSignal): Promise<unknown> {

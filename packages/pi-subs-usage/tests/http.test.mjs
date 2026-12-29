@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchResetCredits, fetchUsageJson, MAX_RESPONSE_BYTES, abortable } from "../src/http.ts";
-import { ENDPOINTS } from "../src/auth.ts";
+import { ENDPOINTS, RADIUS_CONTEXT_URL } from "../src/auth.ts";
 import { errorMessage } from "../src/types.ts";
+import { cases } from "./fixtures.mjs";
 
 const request = { provider: "opencode-go", url: ENDPOINTS["opencode-go"], headers: { Authorization: "Bearer unused-fixture" } };
 const signal = () => new AbortController().signal;
@@ -27,6 +28,26 @@ test("reset inventory rejects unrelated providers and crossed regional credentia
     await assert.rejects(fetchResetCredits(crossed, signal()), /custom endpoint unsupported/);
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("Radius reads only the two fixed same-origin routes with the resolved bearer", async () => {
+  const radius = cases.find(c => c.provider === "radius");
+  const seen = [];
+  const result = await fetchUsageJson({
+    provider: "radius", url: ENDPOINTS.radius, headers: { Authorization: `Bearer ${radius.token}` },
+  }, signal(), async (url, init) => {
+    seen.push(url);
+    assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    return Response.json(url === RADIUS_CONTEXT_URL ? radius.payload.context : radius.payload.membership);
+  });
+  assert.deepEqual(seen.sort(), [ENDPOINTS.radius, RADIUS_CONTEXT_URL].sort());
+  // Identity and seats stay distinct so a parser can never mix up another member.
+  assert.deepEqual(result, { membership: radius.payload.membership, context: radius.payload.context });
+  await assert.rejects(fetchUsageJson({ provider: "radius", url: ENDPOINTS.mistral, headers: {} }, signal(), () => {
+    assert.fail("must not fetch");
+  }), /custom endpoint unsupported/);
 });
 
 test("rejects arbitrary destinations, oversized bodies, invalid JSON, and HTTP failures", async () => {

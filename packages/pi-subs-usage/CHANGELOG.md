@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Show the monthly Radius organization-membership allowance for the caller's own seat, with the current period end as its reset.
+
 ## [0.2.3] - 2026-12-29
 
 ### Fixed

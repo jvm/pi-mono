@@ -289,6 +289,29 @@ function mistral(root: ObjectValue): UsageSnapshot {
   return finish(windows);
 }
 
+/**
+ * Radius bills a monthly organization membership. Each seat carries an explicit
+ * monetary allowance, so the consumed percentage is a real share of that
+ * allowance rather than an inferred quota. The seat list can include other
+ * members, so only the caller's own principal from the identity read is used.
+ */
+function radius(payload: ObjectValue): UsageSnapshot {
+  const principalId = object(object(payload.context).actor).principal_id;
+  if (typeof principalId !== "string" || !principalId) throw new UsageError("invalid quota data");
+  const membership = object(payload.membership);
+  const seat = list(membership.seats).map(object).find(candidate => candidate.principal_id === principalId);
+  if (!seat) throw new UsageError("quota unavailable");
+  const allowance = nonnegative(seat.allowance);
+  const used = nonnegative(seat.used);
+  if (!allowance || used === undefined) throw new UsageError("invalid quota data");
+  const period = object(membership.membership);
+  return finish([{
+    label: "month",
+    usedPercent: requiredPercent(used / allowance * 100),
+    resetsAt: period.status === "active" ? iso(period.current_period_end) : undefined,
+  }]);
+}
+
 export function formatNumber(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
@@ -303,6 +326,7 @@ export function parseUsage(provider: UsageProvider, payload: unknown, model: str
     case "zai-coding-cn": return zai(root, now);
     case "opencode-go": return go(root, now);
     case "mistral": return mistral(root);
+    case "radius": return radius(root);
     case "openai": throw new UsageError("native quota unavailable");
   }
 }

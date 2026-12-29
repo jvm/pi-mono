@@ -51,6 +51,7 @@ function readingLines(reading: Reading, current: boolean, width: number, now: nu
   }
   if (provider === "openai") note(theme.fg("warning", "Codex login · may be a different account"));
   if (provider === "mistral") note(theme.fg("muted", "Organization budgets"));
+  if (provider === "radius") note(theme.fg("muted", "Monthly seat allowance"));
   for (const window of snapshot.windows) lines.push(...windowLines(window, width, now, theme));
   for (const text of snapshot.notes) note(text);
   for (const credits of snapshot.resetCredits ?? []) {
