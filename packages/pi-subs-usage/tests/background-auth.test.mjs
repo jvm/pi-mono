@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime, VERSION } from "@earendil-works/pi-coding-agent";
 import subsUsage from "../index.ts";
 import { assertBackgroundAuthSafe, supportsBackgroundAuthVersion } from "../src/background-auth.ts";
@@ -41,7 +41,7 @@ async function setup(t, configure) {
   await writeFile(modelsPath, JSON.stringify({ providers: config.providers }), { mode: 0o600 });
   await writeFile(authPath, JSON.stringify(config.stored ?? {}), { mode: 0o600 });
   const runtime = await ModelRuntime.create({
-    modelsPath, authPath, modelsStorePath: join(dir, "models-store.json"),
+    modelsPath, authPath, modelsStore: config.modelsStore, modelsStorePath: join(dir, "models-store.json"),
     // Pi's own startup availability checks are outside this extension. In the
     // stored-command test they would execute the command before monitoring.
     refreshOnCreate: !config.stored, allowModelNetwork: false,
@@ -107,6 +107,26 @@ test(`Pi ${VERSION}: real entrypoint accepts safe background auth on supported r
   assert.equal(h.auth.mock.callCount(), 1);
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(await h.commandCount(), 0);
+});
+
+test("a cached public Radius model cannot authorize polling a custom gateway account", async t => {
+  const radius = cases.find(c => c.provider === "radius");
+  const modelsStore = new InMemoryModelsStore();
+  await modelsStore.write("radius", { models: [{ ...model(radius), api: "pi-messages" }], checkedAt: Date.now() });
+  const h = await setup(t, () => ({
+    modelsStore,
+    providers: { radius: { oauth: "radius", baseUrl: "https://gateway.example/v1", apiKey: radius.token } },
+  }));
+  const cached = h.registry.find("radius", radius.id);
+  assert.equal(cached.baseUrl, radius.baseUrl);
+  assert.equal(h.registry.getProvider("radius").baseUrl, "https://gateway.example/v1");
+  h.registry.getAvailable.mock.mockImplementation(() => [cached]);
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("No quota request is allowed"));
+  h.emit("session_start");
+  await h.refresh();
+  assert.equal(h.auth.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(h.status(cached), "[custom endpoint unsupported]");
 });
 
 test("real Pi entrypoint skips seven inactive slow key commands on startup and repeated polls", async t => {

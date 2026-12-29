@@ -131,6 +131,11 @@ export async function resolveUsageRequest(
     if (fallback) return fallback;
   }
   await assertBackgroundAuthSafe(registry, model, signal);
+  if (provider === "radius") {
+    // Pi can retain public model URLs in its catalog after the user switches gateways.
+    const gateway = registry.getProvider(provider)?.baseUrl;
+    if (gateway !== undefined) validateOrigin(provider, gateway);
+  }
   const resolved = await registry.getApiKeyAndHeaders(model);
   if (!resolved.ok) throw new UsageError("auth required");
   if (resolved.baseUrl !== undefined) validateOrigin(provider, resolved.baseUrl);

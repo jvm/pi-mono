@@ -111,11 +111,9 @@ test("Radius rejects a custom gateway origin before resolving its credential", a
     getApiKeyAndHeaders: async () => { called = true; throw new Error("must not resolve"); },
   }, emptyStore), /custom endpoint unsupported/);
   assert.equal(called, false);
-  const registryOrigin = await resolveUsageRequest("radius", model(f), {
-    ...backgroundAuthMetadata(),
-    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: f.token, baseUrl: "https://radius.example/v1" }),
-  }, emptyStore).then(() => "resolved", error => error.message);
-  assert.equal(registryOrigin, "custom endpoint unsupported");
+  await assert.rejects(resolveUsageRequest("radius", model(f), registry({
+    apiKey: f.token, baseUrl: "https://radius.example/v1",
+  }), emptyStore), /custom endpoint unsupported/);
 });
 
 test("custom model and resolved-auth origins are rejected before credential forwarding", async () => {

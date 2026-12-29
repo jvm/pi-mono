@@ -129,7 +129,7 @@ Use Pi `/login`, an environment variable, or a literal key in Pi's normal privat
 - Custom/proxy origins are rejected, including a custom origin returned by Pi's auth resolver. Credentials are never sent to a guessed usage host.
 - Copilot requires a matching Pi `/login` grant; standalone inference tokens and GitHub Enterprise Server credentials cannot supply its account quota in v1.
 - Z.AI global and China keys remain regional. The package does not aggregate team/project scopes or read the ordinary pay-as-you-go GLM providers as Coding Plans.
-- Radius shows the monthly membership seat allowance only. A custom Radius gateway origin is rejected like any other custom origin, and pay-as-you-go credit balances, organization budgets, and other members' seats are not read.
+- Radius rejects custom gateways and does not query pay-as-you-go balances or organization budgets. The membership response may include other members' seats. The extension neither displays those seats nor retains them between polls.
 - Third-party credential stores work where the resolved bearer is sufficient, including the Codex fallback. Copilot and native OpenAI unavailable-status detection require an exact matching login readable through Pi's public stored-credential helper.
 - An upstream snapshot can lag actual usage. Session token counts are not substituted for account quota.
 

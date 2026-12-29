@@ -67,7 +67,8 @@ The identity response is used only to name the organization, after its ID is
 checked for path characters, and to select the caller's own seat; other members'
 seats in the membership response never supply the reading. The footer shows that
 seat's monthly allowance share, not a credit balance, budget, or payment state.
-A custom Radius gateway origin is rejected like any other custom origin.
+The configured Radius gateway origin is checked before resolving auth, even if
+Pi's cached models still point to the public gateway.
 
 Each monitored model's origin and any resolved-auth origin must match the provider's
 fixed HTTPS allowlist. Explicit auth removals and conflicting authentication
