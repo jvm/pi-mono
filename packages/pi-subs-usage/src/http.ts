@@ -30,11 +30,7 @@ export async function fetchUsageJson(
   return getJson(request.url, request.headers, signal, fetcher);
 }
 
-/**
- * Radius reports one organization membership whose seats can belong to other
- * members. The identity read says who the caller is and which organization to
- * read. Both use the resolved Pi bearer and share the poll's abort deadline.
- */
+/** The membership route needs the caller's organization, so identity is read first. */
 async function fetchRadiusMembership(
   request: UsageRequest,
   signal: AbortSignal,

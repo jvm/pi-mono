@@ -289,12 +289,7 @@ function mistral(root: ObjectValue): UsageSnapshot {
   return finish(windows);
 }
 
-/**
- * Radius bills a monthly organization membership. Each seat carries an explicit
- * monetary allowance, so the consumed percentage is a real share of that
- * allowance rather than an inferred quota. The seat list can include other
- * members, so only the caller's own principal from the identity read is used.
- */
+/** Radius reports one monthly seat per member; only the caller's own principal counts. */
 function radius(payload: ObjectValue): UsageSnapshot {
   const principalId = object(object(payload.context).actor).principal_id;
   if (typeof principalId !== "string" || !principalId) throw new UsageError("invalid quota data");
