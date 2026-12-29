@@ -46,6 +46,7 @@ Data flow: user `/goal` command or model goal tool → `extensions/index.ts` →
 | `src/continuation.ts` | Hidden continuation scheduler and context-message filtering. |
 | `src/prompts.ts` | Hidden continuation prompt construction. |
 | `src/persistence.ts` | Timed goal deadline checks and interruptible model-only wait. Never renew a deadline implicitly. |
+| `src/persistence/` | Route selection, scoped request hooks, backend replay and branch checkpoints. Never copy provider content into checkpoints. |
 | `src/ui.ts` / `src/rendering.ts` | Footer/widget updates and custom message renderers. |
 | `src/validation.ts` | Objective and token budget validation. |
 
@@ -53,3 +54,4 @@ Data flow: user `/goal` command or model goal tool → `extensions/index.ts` →
 
 - Persisted custom entry shapes and model tool schemas are public API; update docs and tests with any changes.
 - JSON-encode or otherwise safely delimit goal objectives before putting them in model-visible continuation context.
+- Exercise `tests/persistent-goal.test.mjs` at the repository root for persistent route or companion hook changes.

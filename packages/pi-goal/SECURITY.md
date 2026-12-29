@@ -25,7 +25,9 @@ The maintainer will acknowledge your report as soon as possible. When a fix or w
 
 Only a user command starts or renews a timed goal. The branch stores the absolute UTC deadline in creation/replacement or renewal metadata. Changing the system clock can affect local deadline checks. `goal_sleep` waits in the current Pi process; it cannot start commands, create an independent wake-up or grant approvals. Goals do not waive tool permissions. Use a token budget as an additional limit.
 
-Timed Astra goals can change reasoning settings and increase usage on the selected account. Selection reads Pi's authentication metadata, never credential values. The OpenAI backend retains up to 4 MiB of completed provider output (including encrypted reasoning, timing and tool items) in memory for ordered replay on the same route. It adds only a goal ID and wall deadline marker to the branch to prevent implicit reactivation. Pi's normal transcript storage still applies. Companion extensions can query persistence intent using session and model identifiers; the reply contains only the backend name.
+Timed Astra goals can change reasoning settings and increase usage on the selected account. Selection reads Pi's authentication metadata, never credential values. Companion extensions can query persistence intent using session and model identifiers; the reply contains only the backend name.
+
+`pi-goal-openai-window` branch entries record the goal ID, wall deadline, window lifecycle, and ordered timing and item references (up to 512 batches and 1 MiB of reference data per window). These include UTC timestamps, deadline reasons, item types and identifiers, not copies of messages, reasoning content, tool arguments or results. Pi's normal transcript storage still applies. Recovery validates the references against the selected branch and uses Pi's current provider input for content. Missing results, ambiguous history or an update sent without confirmation cannot authorize fresh hosted reasoning.
 
 `pi-goal` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.
 
@@ -83,7 +85,9 @@ recovery, user input, or another trusted extension's continuation.
 
 Explicit activation on creation, resume, startup/reload, and tree navigation
 rechecks the current goal, session, branch, pending work, and finalized budget.
-Old activations are invalidated on lifecycle changes. An active stored goal can
-resume on reload; use `/goal pause` to persist a stop across reloads.
+Old activations are invalidated on lifecycle changes. `pi-goal-interrupted`
+entries store the goal ID and a stop flag. Cancellation and failed automatic
+compaction suppress reload and tree activation until a new run. Other active
+goals can resume on reload; use `/goal pause` to persist a pause.
 Continuation retains JSON framing for untrusted objectives and refuses stored
 objectives beyond the public 4,000-character limit instead of truncating them.

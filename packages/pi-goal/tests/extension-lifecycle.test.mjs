@@ -50,7 +50,7 @@ function makeCtx(branch = []) {
   };
 }
 
-test("native window is branch-local and never restarted by pause, reload or compaction", async () => {
+async function openaiGoal() {
   const pi = makePi();
   piGoal(pi);
   const ctx = makeCtx(pi.entries);
@@ -58,16 +58,21 @@ test("native window is branch-local and never restarted by pause, reload or comp
   ctx.modelRegistry = { getProviderAuthStatus: () => ({ configured: true, source: "stored" }), isUsingOAuth: () => false };
   const command = args => pi.commands.get("goal").handler(args, ctx);
   const emit = (event, data = {}) => pi.handlers.get(event)[0](data, ctx);
-  const request = async () => {
+  const request = async (input = [], options = {}) => {
     await emit("turn_start");
-    return emit("before_provider_request", { payload: { model: ctx.model.id, input: [] } });
+    return emit("before_provider_request", { payload: { model: ctx.model.id, input, ...options } });
   };
   await command("--persistent --time 15m test");
   assert.ok((await request()).reasoning.experimental);
   assert.match(ctx.ui.widgets.get("pi-goal").join(" "), /OpenAI/);
   const stream = data => emit("provider_stream_event", { ...ctx.model, model: ctx.model.id, data });
+  return { pi, ctx, command, emit, request, stream };
+}
+
+test("missing output anchors never restart an OpenAI window on pause, reload or compaction", async () => {
+  const { pi, command, emit, request, stream } = await openaiGoal();
   await stream({ type: "response.completed", response: { status: "completed", output: [
-    { type: "reasoning_deadline", deadline: new Date(Date.now() + 86400000).toISOString() },
+    { type: "reasoning_deadline", reason: "activated", deadline: new Date(Date.now() + 86400000).toISOString() },
     { type: "reasoning", id: "rs_1", encrypted_content: "private-fixture" },
     { type: "function_call", call_id: "call_1" },
   ] } });
@@ -86,6 +91,61 @@ test("native window is branch-local and never restarted by pause, reload or comp
   await emit("turn_end");
   await command("status");
   assert.equal(pi.messages.at(-1).message.details.goal.status, "paused");
+  await emit("session_start");
+  await command("resume");
+  await command("status");
+  assert.equal(pi.messages.at(-1).message.details.goal.status, "paused", "reload cannot clear provider expiry");
+  await command("renew 5m");
+  await command("resume");
+  assert.ok((await request()).reasoning.experimental);
+  await emit("session_shutdown");
+});
+
+test("earlier hosted cutoff interrupts sleep; only explicit renewal updates a recovered tool loop", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+  const { pi, ctx, command, emit, request, stream } = await openaiGoal();
+  const cutoff = { type: "reasoning_deadline", reason: "activated", deadline: new Date(Date.now() + 500).toISOString() };
+  const call = { type: "function_call", id: "fc_a", call_id: "call_a" };
+  const result = { type: "function_call_output", call_id: call.call_id, output: "done" };
+  const complete = output => stream({ type: "response.completed", response: { status: "completed", output } });
+  await complete([cutoff, call]);
+  const wait = pi.tools.get("goal_sleep").execute("x", { duration_ms: 5000 }, undefined, undefined, ctx);
+  t.mock.timers.tick(500);
+  assert.equal((await wait).details.reason, "deadline");
+  pi.entries.push({ type: "message", message: { role: "toolResult", toolCallId: "call_a|fc_a" } });
+  await emit("session_start");
+  await command("status");
+  assert.equal(pi.messages.at(-1).message.details.goal.status, "paused");
+  await command("renew 1h");
+  await emit("session_start");
+  await command("resume");
+  const input = [call, result];
+  const next = await request(input);
+  assert.deepEqual(next.input.map(i => i.type), ["reasoning_deadline", "function_call", "function_call_output", "configuration_update"]);
+  const updated = { ...cutoff, reason: "updated", deadline: new Date(Date.now() + 86400000).toISOString() };
+  const again = { ...call, id: "fc_b", call_id: "call_b" };
+  await complete([updated, again]);
+  pi.entries.push({ type: "message", message: { role: "toolResult", toolCallId: "call_b|fc_b" } });
+  await command("pause");
+  await emit("session_start");
+  await command("resume");
+  const replay = await request([...input, again, { ...result, call_id: "call_b" }]);
+  assert.deepEqual(replay.input.slice(0, 5), [...next.input, updated]);
+  assert.equal(replay.input.filter(i => i.type === "configuration_update").length, 1);
+  await complete([{ type: "message", id: "msg_done", role: "assistant", phase: "final_answer" }]);
+  await emit("session_start");
+  assert.equal(await request(input), undefined, "a final answer permanently closes that window");
+  await emit("session_shutdown");
+});
+
+test("a synthetic result cannot stand in for an unsaved tool result", async () => {
+  const { emit, request, stream } = await openaiGoal();
+  const call = { type: "function_call", call_id: "call_a" };
+  await stream({ type: "response.completed", response: { status: "completed", output: [
+    { type: "reasoning_deadline", reason: "activated", deadline: new Date(Date.now() + 86400000).toISOString() }, call,
+  ] } });
+  await emit("session_tree");
+  assert.equal(await request([call, { type: "function_call_output", call_id: "call_a", output: "No result provided" }]), undefined);
   await emit("session_shutdown");
 });
 

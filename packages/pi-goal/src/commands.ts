@@ -10,6 +10,7 @@ import { parseTokenBudget, validateObjective, validateTokenBudget } from "./vali
 
 export interface CommandRuntime {
   persistence?: string;
+  providerExpired?: boolean;
   renewProvider?: (ctx: ExtensionCommandContext, goalId: string, deadline: string) => void;
   getGoal(): GoalState | null;
   setGoal(goal: GoalState | null): void;
@@ -172,7 +173,7 @@ function setGoalStatus(pi: ExtensionAPI, ctx: ExtensionCommandContext, runtime: 
   if (!current) return ctx.ui.notify("No goal set.", "error");
   const rejected = goalTransitionRejection(current, status);
   if (rejected) return ctx.ui.notify(rejected, "error");
-  if (status === "active" && current.deadline && Date.parse(current.deadline) <= Date.now()) {
+  if (status === "active" && current.deadline && (runtime.providerExpired || Date.parse(current.deadline) <= Date.now())) {
     return ctx.ui.notify("Goal deadline expired. Use /goal renew 1h before resuming.", "error");
   }
   const transitionedAt = nowIso();

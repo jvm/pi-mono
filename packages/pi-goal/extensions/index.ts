@@ -15,6 +15,7 @@ import type { ProviderLimitClassification, ProviderLimitKind } from "../src/prov
 import { clearGoalUi, updateGoalUi } from "../src/ui.js";
 import { expired, registerClock } from "../src/persistence.js";
 import { registerPersistence } from "../src/persistence/lifecycle.js";
+import { interrupted, interruption } from "../src/persistence/checkpoints.js";
 import { buildGoalContextMessage } from "../src/prompts.js";
 
 /** Only these classifications are evidence that a provider limit stopped the goal. */
@@ -44,9 +45,10 @@ export default function piGoal(pi: ExtensionAPI) {
   // Consecutive failed runs for one provider/model; a success or switch resets it.
   let errorStreak: { scope?: string; count: number } = { count: 0 };
   let automaticCompactionFailed = false;
+  let interruptedGoal: string | undefined;
   const scheduler = new GoalContinuationScheduler(pi, { getGoal: () => goal, beforeContinue: accountAndEnforceBudget });
-  const clock = registerClock(pi, () => goal, accountAndEnforceBudget);
   const persistence = registerPersistence(pi, () => goal);
+  const clock = registerClock(pi, () => goal, accountAndEnforceBudget, persistence.expired);
   let idleAccountingTimer: ReturnType<typeof setInterval> | undefined;
 
   function stopIdleAccounting(): void {
@@ -63,7 +65,7 @@ export default function piGoal(pi: ExtensionAPI) {
       try {
         if (!ctx.isIdle() || !goal) return;
         const leaf = ctx.sessionManager.getLeafId?.();
-        if (leaf === lastLeaf && !(goal.status === "active" && expired(goal))) return;
+        if (leaf === lastLeaf && !(goal.status === "active" && (expired(goal) || persistence.expired(ctx)))) return;
         accountAndEnforceBudget(ctx);
         lastLeaf = ctx.sessionManager.getLeafId?.();
       } catch {
@@ -221,7 +223,7 @@ export default function piGoal(pi: ExtensionAPI) {
         },
       );
     }
-    if (goal?.status === "active" && (expired(goal) || persistence.expired())) {
+    if (goal?.status === "active" && (expired(goal) || persistence.expired(ctx))) {
       const time = realizedTimeUsed(goal);
       const pause = statusMutation(goal, "paused", time, undefined, transitionMeta("deadline", goal, time, nowIso()));
       appendGoalMutation(pi, pause);
@@ -251,6 +253,7 @@ export default function piGoal(pi: ExtensionAPI) {
       accountAndEnforceBudget(ctx);
       await handleGoalCommand(pi, args, ctx, {
         persistence: persistence.status(ctx),
+        providerExpired: persistence.expired(ctx),
         renewProvider: persistence.renew,
         getGoal: () => goal,
         setGoal,
@@ -259,6 +262,18 @@ export default function piGoal(pi: ExtensionAPI) {
       });
     },
   });
+
+  function activateBranch(ctx: ExtensionContext, afterTree = false) {
+    accountAndEnforceBudget(ctx);
+    startIdleAccounting(ctx);
+    interruptedGoal = goal && interrupted(ctx.sessionManager.getBranch(), goal.goalId) ? goal.goalId : undefined;
+    if (goal?.status !== "active") return;
+    if (interruptedGoal) {
+      ctx.ui.notify("Goal interrupted. Use /goal resume or send new input to continue.", "info");
+      return;
+    }
+    scheduler.schedule(ctx, "continue", { afterTree });
+  }
 
   pi.on("session_start", async (_event, ctx) => {
     persistence.reset();
@@ -275,9 +290,7 @@ export default function piGoal(pi: ExtensionAPI) {
       goal = applyGoalMutation(goal, resumed);
     }
     if (diagnostics.length) ctx.ui.notify(`pi-goal: ${diagnostics[0]}`, "warning");
-    accountAndEnforceBudget(ctx);
-    startIdleAccounting(ctx);
-    if (goal?.status === "active" && ctx.isIdle() && !ctx.hasPendingMessages()) scheduler.schedule(ctx, "continue");
+    activateBranch(ctx);
   });
 
   pi.on("session_tree", async (_event, ctx) => {
@@ -287,9 +300,7 @@ export default function piGoal(pi: ExtensionAPI) {
     automaticCompactionFailed = false;
     clearProviderErrorState();
     goal = reconstructGoalState(ctx.sessionManager.getBranch() as any[]);
-    accountAndEnforceBudget(ctx);
-    startIdleAccounting(ctx);
-    if (goal?.status === "active" && !ctx.hasPendingMessages()) scheduler.schedule(ctx, "continue", { afterTree: true });
+    activateBranch(ctx, true);
   });
 
   pi.on("session_compact", async (_event, ctx) => {
@@ -310,6 +321,10 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("agent_start", () => {
+    if (interruptedGoal && goal?.goalId === interruptedGoal && goal.status === "active") {
+      pi.appendEntry(interruption, { goalId: interruptedGoal, stopped: false });
+      interruptedGoal = undefined;
+    }
     // A real run supersedes any idle activation. Never leave a timer behind
     // that could restart the session after cancellation or recovery.
     scheduler.clear();
@@ -318,9 +333,14 @@ export default function piGoal(pi: ExtensionAPI) {
     lastResponse = undefined;
   });
 
-  pi.on("agent_settled", () => {
+  pi.on("agent_settled", (event) => {
     // agent_start also fires for queued work inside the same high-level run.
     // Keep a compaction failure latched until that entire run has settled.
+    if ((event.aborted || automaticCompactionFailed) && goal?.status === "active") {
+      scheduler.clear();
+      interruptedGoal = goal.goalId;
+      pi.appendEntry(interruption, { goalId: goal.goalId, stopped: true });
+    }
     automaticCompactionFailed = false;
   });
 
@@ -390,7 +410,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("context", async (event, ctx) => {
-    if (goal?.status === "active" && (expired(goal) || persistence.expired())) accountAndEnforceBudget(ctx);
+    if (goal?.status === "active" && (expired(goal) || persistence.expired(ctx))) accountAndEnforceBudget(ctx);
     const messages = filterGoalContextMessages(event.messages, goal);
     if (goal?.status === "active" && goal.deadline && goal.objective.length <= MAX_OBJECTIVE_CHARS && !ctx.hasPendingMessages()) {
       // Rebuild missing instructions after compaction, without persisting reminders

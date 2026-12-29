@@ -140,6 +140,8 @@ test("failed compaction after a completed response does not launch another goal 
   assert.equal(outcome, "completed");
   assert.equal(state(h).status, "active");
   assert.equal(contexts(h).length, 0);
+  await h.session.reload();
+  await assertSettled(t, h, requests, 1);
 });
 
 for (const delivery of ["steer", "followUp"]) {
@@ -520,6 +522,13 @@ test("user cancellation does not restart an active goal", { timeout: 10_000 }, a
   assert.equal(state(h).status, "active", "cancellation does not change persisted goal status");
   assert.equal(contexts(h).length, 0);
   assert.equal(h.events.findLast((event) => event.type === "agent_settled").aborted, true);
+  const stopped = h.sessionManager.getLeafId();
+  await h.session.reload();
+  await assertSettled(t, h, requests, 1);
+  await h.session.prompt("/goal pause");
+  await h.session.navigateTree(stopped, { summarize: false });
+  await assertSettled(t, h, requests, 1);
+  assert.equal(state(h).status, "active");
 });
 
 test("cancellation during a later boundary handler suppresses an already proposed continuation", { timeout: 10_000 }, async (t) => {
