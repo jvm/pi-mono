@@ -3,6 +3,7 @@ import { record, withoutEffort, type Item } from "../resolver.js";
 const timing = new Set(["reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output"]);
 const calls = new Set(["function_call", "custom_tool_call"]);
 const maxBytes = 1024 * 1024;
+const maxItems = 1024;
 const settings = () => ({ experimental: { persistent: { deadline: "24h" } } });
 
 function identifier(value: unknown): value is string {
@@ -32,6 +33,36 @@ function reference(item: Item): Item | undefined {
   if (type === "clock_call_output" && utc(item.output)) return { ...base, call_id, output: item.output };
 }
 
+// Some streams leave response.completed.output empty. Keep only the same
+// allowlisted references as the checkpoint, never arguments or ciphertext.
+export class StreamOutput {
+  private items = new Map<number, Item>();
+  private invalid = false;
+
+  add(index: unknown, raw: unknown) {
+    if (this.invalid) return;
+    const item = record(raw) && reference(raw);
+    if (!item || typeof index !== "number" || !Number.isInteger(index) || index < 0 ||
+      index >= maxItems || this.items.has(index)) {
+      this.invalid = true;
+      this.items.clear();
+      return;
+    }
+    this.items.set(index, item);
+  }
+
+  finish(output: unknown): unknown {
+    if (!Array.isArray(output) || output.length || this.invalid) return output;
+    const ordered: Item[] = [];
+    for (let index = 0; index < this.items.size; index++) {
+      const item = this.items.get(index);
+      if (!item) return;
+      ordered.push(item);
+    }
+    return ordered;
+  }
+}
+
 // Pi keeps normal assistant items but drops hosted timing items. Anchor each
 // completed output to its own tool calls, never to an absolute input offset.
 export class OpenAIWindow {
@@ -54,7 +85,7 @@ export class OpenAIWindow {
   }
 
   capture(items: unknown): boolean {
-    if (!Array.isArray(items) || !items.length || items.length > 1024 || this.batches.length >= 512) return false;
+    if (!Array.isArray(items) || !items.length || items.length > maxItems || this.batches.length >= 512) return false;
     const output: Item[] = [];
     const visible: Item[] = [];
     const clocks = new Set<string>();

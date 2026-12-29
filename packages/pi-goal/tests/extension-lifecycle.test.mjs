@@ -70,6 +70,25 @@ async function openaiGoal() {
   return { pi, ctx, command, emit, request, stream };
 }
 
+test("stream-only replay uses contiguous completed references, not arrival order or private payloads", async () => {
+  const timing = { type: "reasoning_deadline", reason: "activated", deadline: new Date(Date.now() + 60000).toISOString() };
+  const call = { type: "function_call", id: "fc_a", call_id: "call_a" };
+  for (const indexes of [[1, 0], [0, 1, 1], [0, 2], [0, 1, 1024]]) {
+    const { pi, emit, stream } = await openaiGoal();
+    await stream({ type: "response.output_item.added", output_index: 0, item: call });
+    for (const index of indexes) {
+      await stream({ type: "response.output_item.done", output_index: index,
+        item: index === 0 ? timing : { ...call, arguments: "private-fixture" } });
+    }
+    assert.equal(pi.entries.at(-1).data.kind, "start");
+    await stream({ type: "response.completed", response: { status: "completed", output: [] } });
+    const entry = pi.entries.at(-1).data;
+    if (indexes[0] === 1) assert.deepEqual(entry.items, [timing, call]);
+    else assert.equal(entry.kind, "closed");
+    await emit("session_shutdown");
+  }
+});
+
 test("missing output anchors never restart an OpenAI window on pause, reload or compaction", async () => {
   const { pi, command, emit, request, stream } = await openaiGoal();
   await stream({ type: "response.completed", response: { status: "completed", output: [

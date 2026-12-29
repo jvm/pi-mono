@@ -1,14 +1,14 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GoalState } from "../types.js";
 import { codexRequest } from "./backends/codex.js";
-import { OpenAIWindow } from "./backends/openai.js";
+import { OpenAIWindow, StreamOutput } from "./backends/openai.js";
 import { marker, restore, toolResults } from "./checkpoints.js";
 import { labels, record, resolveBackend, withoutEffort, type Backend } from "./resolver.js";
 
 export function registerPersistence(pi: ExtensionAPI, current: () => GoalState | null) {
   let turn: ExtensionContext | undefined;
   let window: OpenAIWindow | undefined;
-  let awaitingOutput = false;
+  let awaitingOutput: StreamOutput | undefined;
   let key = "";
   let used = false;
   let exhausted = false;
@@ -18,7 +18,7 @@ export function registerPersistence(pi: ExtensionAPI, current: () => GoalState |
 
   function release() {
     window = undefined;
-    awaitingOutput = false;
+    awaitingOutput = undefined;
     activeRequest = "client";
   }
 
@@ -126,7 +126,7 @@ export function registerPersistence(pi: ExtensionAPI, current: () => GoalState |
     const request = window.request(payload, input, window.length ? toolResults(ctx.sessionManager.getBranch()) : undefined);
     if (!request) return downgrade(ctx, "cannot safely replay provider history");
     if (window.pendingRenewal) pi.appendEntry(marker, { goalId: goal.goalId, deadline, kind: "sent" });
-    awaitingOutput = true;
+    awaitingOutput = new StreamOutput();
     activeRequest = backend;
     return request;
   });
@@ -135,16 +135,21 @@ export function registerPersistence(pi: ExtensionAPI, current: () => GoalState |
     if (!window || !awaitingOutput || event.provider !== "openai" || event.api !== "openai-responses" ||
       event.model !== "gpt-6.3-astra" || !record(event.data)) return;
     const { type, response } = event.data;
+    if (type === "response.output_item.done") {
+      awaitingOutput.add(event.data.output_index, event.data.item);
+      return;
+    }
     if (!record(response)) return;
     if (type === "response.incomplete" && record(response.incomplete_details) &&
       response.incomplete_details.reason === "reasoning_deadline_exceeded") return close(true);
     if (type !== "response.completed") return;
-    awaitingOutput = false;
-    if (Array.isArray(response.output) && response.output.some(i => record(i) && i.type === "reasoning_deadline" &&
+    const output = awaitingOutput.finish(response.output);
+    awaitingOutput = undefined;
+    if (Array.isArray(output) && output.some(i => record(i) && i.type === "reasoning_deadline" &&
       typeof i.deadline === "string" && Date.parse(i.deadline) <= Date.now())) return close(true);
-    if (response.status === "completed" && window.capture(response.output)) {
+    if (response.status === "completed" && window.capture(output)) {
       pi.appendEntry(marker, { goalId: current()?.goalId, deadline, kind: "step", index: window.length, items: window.latest });
-    } else if (Array.isArray(response.output) && response.output.some(i =>
+    } else if (Array.isArray(output) && output.some(i =>
       record(i) && (i.type === "function_call" || i.type === "custom_tool_call"))) {
       downgrade(ctx, "incomplete or incompatible provider history");
     } else {

@@ -16,6 +16,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Keep cancelled runs and failed automatic compactions stopped across reload and tree navigation until new input or `/goal resume`.
 - Let compatible `pi-processes` jobs wake timed goals without redundant turns. Suppress automatic job delivery after goal stops or limits, and suggest `process_wait` only when available.
 
+### Fixed
+
+- Preserve OpenAI persistence across tool calls when the stream delivers completed items but the final output array is empty.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

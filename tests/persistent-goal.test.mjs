@@ -22,14 +22,15 @@ process.env.PI_OFFLINE = "1";
 const modelId = "gpt-6.3-astra";
 const deadline = { type: "reasoning_deadline", reason: "activated", deadline: new Date(Date.now() + 86400000).toISOString() };
 
-function sample(hosted = true, name = "get_goal", args = {}) {
+function sample(hosted = true, name = "get_goal", args = {}, streamedOnly = false) {
   const item = { type: "function_call", id: "fc_fixture", call_id: "call_fixture", name, arguments: JSON.stringify(args) };
   const output_index = hosted ? 1 : 0;
   return new Response([
+    ...(streamedOnly && hosted ? [{ type: "response.output_item.done", output_index: 0, item: deadline }] : []),
     { type: "response.output_item.added", output_index, item: { ...item, arguments: "" } },
     { type: "response.function_call_arguments.delta", output_index, item_id: item.id, delta: item.arguments },
     { type: "response.output_item.done", output_index, item },
-    { type: "response.completed", response: { id: "resp_tool", status: "completed", output: hosted ? [deadline, item] : [item],
+    { type: "response.completed", response: { id: "resp_tool", status: "completed", output: streamedOnly ? [] : hosted ? [deadline, item] : [item],
       usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11 } } },
   ].map(e => `data: ${JSON.stringify(e)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
 }
@@ -83,7 +84,7 @@ for (const provider of routes) for (const factories of [[goal], stack, stack.toR
       t.mock.method(globalThis, "WebSocket", function () { throw Error("offline"); });
       t.mock.method(globalThis, "fetch", async (_url, init) => {
         requests.push(requestBody(init));
-        if (requests.length === 1) return sample(provider === "key");
+        if (requests.length === 1) return sample(provider === "key", "get_goal", {}, compact && provider === "key");
         if (requests.length === 2) return new Promise((_resolve, reject) => {
           init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
           started.resolve();
@@ -101,6 +102,7 @@ for (const provider of routes) for (const factories of [[goal], stack, stack.toR
       const original = state();
       const run = h.session.prompt("Proceed.");
       await started.promise;
+      if (provider === "key") assert.deepEqual(requests[1].input.filter(i => i.type === "reasoning_deadline"), [deadline]);
       assert.equal(h.inhibitor.isInhibiting, factories.includes(inhibit));
       await h.session.abort();
       await run;
