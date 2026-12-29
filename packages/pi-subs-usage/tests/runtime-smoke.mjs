@@ -109,7 +109,7 @@ export async function runtimeSmoke() {
         assert.equal(init.headers.Authorization, `Bearer ${mistral.token}`);
         return Response.json(mistral.payload);
       }
-      if (url === "https://radius.pi.dev/v1/billing/membership") {
+      if (url === "https://radius.pi.dev/v1/organizations/org_fixture/billing/membership") {
         assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
         return Response.json(radius.payload.membership);
       }
@@ -199,7 +199,7 @@ export async function runtimeSmoke() {
     await session.setModel(pick("radius"));
     assert.ok(statuses.get(STATUS_KEY).startsWith(`[${radius.expected}`));
     // Five accounts, the Go model's separate account, GLM reset inventory, and
-    // the Radius identity read that selects this account's own seat.
+    // the Radius membership read that follows the identity read.
     const baseline = 8;
     assert.equal(requests.length, baseline);
     await session.setModel(pick("zai"));

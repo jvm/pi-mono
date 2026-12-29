@@ -185,6 +185,19 @@ test("Radius meters only the caller's own monthly membership seat", () => {
   }
   // Overage stays a real percentage above the explicit allowance.
   assert.match(formatUsage(parseUsage("radius", withSeat({ used: 27 }), "", NOW), NOW), /██████ 150%/);
+  // A large organization still finds the caller's seat.
+  const others = Array.from({ length: 200 }, (_, i) => ({ ...own, principal_id: `usr_other_${i}` }));
+  assert.equal(parseUsage("radius", {
+    ...payload, membership: { ...payload.membership, seats: [...others, own] },
+  }, "", NOW).windows[0].usedPercent, own.used / own.allowance * 100);
+  // A cancelled membership or seat is still active, but will not refill.
+  const cancelling = {
+    ...payload,
+    membership: { ...payload.membership, membership: { ...payload.membership.membership, cancel_at_period_end: true } },
+  };
+  for (const cancelled of [cancelling, withSeat({ cancel_at_period_end: true })]) {
+    assert.equal(parseUsage("radius", cancelled, "", NOW).windows[0].resetsAt, undefined);
+  }
   // A lapsed membership keeps the reading but has no scheduled reset.
   const lapsed = {
     ...payload,

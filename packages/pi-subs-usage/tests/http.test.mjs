@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchResetCredits, fetchUsageJson, MAX_RESPONSE_BYTES, abortable } from "../src/http.ts";
-import { ENDPOINTS, RADIUS_CONTEXT_URL } from "../src/auth.ts";
+import { ENDPOINTS } from "../src/auth.ts";
 import { errorMessage } from "../src/types.ts";
 import { cases } from "./fixtures.mjs";
 
@@ -30,7 +30,7 @@ test("reset inventory rejects unrelated providers and crossed regional credentia
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("Radius reads only the two fixed same-origin routes with the resolved bearer", async () => {
+test("Radius reads identity, then that organization's membership, with the resolved bearer", async () => {
   const radius = cases.find(c => c.provider === "radius");
   const seen = [];
   const result = await fetchUsageJson({
@@ -40,14 +40,21 @@ test("Radius reads only the two fixed same-origin routes with the resolved beare
     assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
     assert.equal(init.method, "GET");
     assert.equal(init.redirect, "error");
-    return Response.json(url === RADIUS_CONTEXT_URL ? radius.payload.context : radius.payload.membership);
+    return Response.json(url === ENDPOINTS.radius ? radius.payload.context : radius.payload.membership);
   });
-  assert.deepEqual(seen.sort(), [ENDPOINTS.radius, RADIUS_CONTEXT_URL].sort());
+  assert.deepEqual(seen, [ENDPOINTS.radius, "https://radius.pi.dev/v1/organizations/org_fixture/billing/membership"]);
   // Identity and seats stay distinct so a parser can never mix up another member.
   assert.deepEqual(result, { membership: radius.payload.membership, context: radius.payload.context });
   await assert.rejects(fetchUsageJson({ provider: "radius", url: ENDPOINTS.mistral, headers: {} }, signal(), () => {
     assert.fail("must not fetch");
   }), /custom endpoint unsupported/);
+  // An organization ID that could rewrite the path never reaches a second request.
+  for (const id of [undefined, "", "..", "a/b", "org?x=1", 7]) {
+    const fetcher = test.mock.fn(async () => Response.json({ organization: { id } }));
+    await assert.rejects(fetchUsageJson({ provider: "radius", url: ENDPOINTS.radius, headers: {} }, signal(), fetcher),
+      /invalid quota data/);
+    assert.equal(fetcher.mock.callCount(), 1);
+  }
 });
 
 test("rejects arbitrary destinations, oversized bodies, invalid JSON, and HTTP failures", async () => {

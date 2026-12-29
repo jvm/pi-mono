@@ -12,15 +12,9 @@ export const ENDPOINTS = {
   "zai-coding-cn": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
   "opencode-go": "https://opencode.ai/zen/go/v1/usage",
   mistral: "https://api.mistral.ai/v1/billing/budget",
-  radius: "https://radius.pi.dev/v1/billing/membership",
+  // Caller identity. It also names the organization for the membership read.
+  radius: "https://radius.pi.dev/v1/context",
 } as const;
-
-/**
- * Fixed same-origin caller identity. Radius lists every visible seat in one
- * membership response, so the actor's own principal is read separately instead
- * of attributing another member's seat to this account.
- */
-export const RADIUS_CONTEXT_URL = "https://radius.pi.dev/v1/context";
 
 const ORIGINS: Record<UsageProvider, readonly string[]> = {
   openai: ["https://api.openai.com"],

@@ -299,7 +299,9 @@ function radius(payload: ObjectValue): UsageSnapshot {
   const principalId = object(object(payload.context).actor).principal_id;
   if (typeof principalId !== "string" || !principalId) throw new UsageError("invalid quota data");
   const membership = object(payload.membership);
-  const seat = list(membership.seats).map(object).find(candidate => candidate.principal_id === principalId);
+  // One seat per member, so no `list` cap here. The response size limit already bounds it.
+  if (!Array.isArray(membership.seats)) throw new UsageError("invalid quota data");
+  const seat = membership.seats.map(object).find(candidate => candidate.principal_id === principalId);
   if (!seat) throw new UsageError("quota unavailable");
   const allowance = nonnegative(seat.allowance);
   const used = nonnegative(seat.used);
@@ -308,7 +310,9 @@ function radius(payload: ObjectValue): UsageSnapshot {
   return finish([{
     label: "month",
     usedPercent: requiredPercent(used / allowance * 100),
-    resetsAt: period.status === "active" ? iso(period.current_period_end) : undefined,
+    // A cancelled plan or seat stays active until the period ends, but never refills.
+    resetsAt: period.status === "active" && !period.cancel_at_period_end && !seat.cancel_at_period_end
+      ? iso(period.current_period_end) : undefined,
   }]);
 }
 

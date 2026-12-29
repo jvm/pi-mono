@@ -1,4 +1,5 @@
-import { ENDPOINTS, RADIUS_CONTEXT_URL, type UsageRequest } from "./auth.js";
+import { ENDPOINTS, type UsageRequest } from "./auth.js";
+import { object } from "./parse.js";
 import { UsageError } from "./types.js";
 
 export const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -31,20 +32,20 @@ export async function fetchUsageJson(
 
 /**
  * Radius reports one organization membership whose seats can belong to other
- * members, so the caller's identity is a required second read on the same
- * fixed origin. Both routes receive only the already-resolved Pi bearer and
- * share the poll's abort deadline.
+ * members. The identity read says who the caller is and which organization to
+ * read. Both use the resolved Pi bearer and share the poll's abort deadline.
  */
 async function fetchRadiusMembership(
   request: UsageRequest,
   signal: AbortSignal,
   fetcher: typeof fetch,
 ): Promise<unknown> {
-  const [membership, context] = await Promise.all([
-    getJson(request.url, request.headers, signal, fetcher),
-    getJson(RADIUS_CONTEXT_URL, request.headers, signal, fetcher),
-  ]);
-  return { membership, context };
+  const context = await getJson(request.url, request.headers, signal, fetcher);
+  const id = object(object(context).organization).id;
+  // The ID becomes part of a URL, so reject anything that could change the path.
+  if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw new UsageError("invalid quota data");
+  const url = new URL(`/v1/organizations/${id}/billing/membership`, request.url).href;
+  return { membership: await getJson(url, request.headers, signal, fetcher), context };
 }
 
 export async function fetchResetCredits(request: UsageRequest, signal: AbortSignal): Promise<unknown> {

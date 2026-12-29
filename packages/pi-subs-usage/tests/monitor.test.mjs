@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { before, after } from "node:test";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import subsUsage from "../index.ts";
-import { ENDPOINTS, RADIUS_CONTEXT_URL } from "../src/auth.ts";
+import { ENDPOINTS } from "../src/auth.ts";
 import { STATUS_KEY, POLL_MS, TICK_MS } from "../src/monitor.ts";
 import { CODEX_RESETS_URL, REQUEST_TIMEOUT_MS, ZAI_RESETS_URLS } from "../src/http.ts";
 import { backgroundAuthMetadata, cases, model, NOW, legacyToken } from "./fixtures.mjs";
@@ -92,20 +92,21 @@ function harness(t, { mode = "tui", configured = cases, selected = configured[0]
   };
 }
 
-const fullPollRequests = cases.length + 2; // One extra GLM inventory read and one Radius identity read.
+const RADIUS_MEMBERSHIP_URL = "https://radius.pi.dev/v1/organizations/org_fixture/billing/membership";
+const fullPollRequests = cases.length + 2; // One extra GLM inventory read and one Radius membership read.
 function mockUsage(t) {
   return t.mock.method(globalThis, "fetch", async (url, init) => {
     if (url === ZAI_RESETS_URLS.zai) return Response.json({ success: false });
-    if (url === RADIUS_CONTEXT_URL) {
+    if (url === RADIUS_MEMBERSHIP_URL) {
       const radius = cases.find(fixture => fixture.provider === "radius");
       assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
-      return Response.json(radius.payload.context);
+      return Response.json(radius.payload.membership);
     }
     const fixture = cases.find(f => ENDPOINTS[f.provider] === url);
     assert.ok(fixture, "only fixed supported quota routes may be called");
     const expected = fixture.provider === "github-copilot" ? "token unused-github-fixture" : `Bearer ${fixture.token}`;
     assert.equal(init.headers.Authorization, expected);
-    return Response.json(fixture.provider === "radius" ? fixture.payload.membership : fixture.payload);
+    return Response.json(fixture.provider === "radius" ? fixture.payload.context : fixture.payload);
   });
 }
 

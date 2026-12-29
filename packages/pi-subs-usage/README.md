@@ -41,11 +41,11 @@ All bars and percentages show **consumed** allowance. Any nonzero usage fills at
 | Z.AI/GLM — `zai`, `zai-coding-cn` | Coding Plan model-usage windows and personal 5h and weekly reset cards; MCP allowance excluded | Pi's resolved regional API key |
 | OpenCode Go — `opencode-go` | Rolling 5h, weekly, and monthly windows when returned | Pi's resolved OpenCode API key |
 | Mistral — `mistral` | Separate API and Vibe Code budgets for the current billing period | Pi's resolved Mistral API key with `see_org_inference_usage` |
-| Radius — `radius` | Monthly organization-membership allowance for the caller's own seat; reset at the current period end | Pi's resolved Radius login, read from the configured gateway |
+| Radius — `radius` | Monthly organization-membership allowance for the caller's own seat; reset at the current period end, unless cancelled | Pi's resolved Radius login, sent to `https://radius.pi.dev` only |
 
 Mistral normally shows the API budget first, then Vibe. These are organization budgets, not usage by this Pi session. Adjacent meters with the same reset time share one timestamp: `[API ███░░░ 50% | Vibe █░░░░░ 0.5% ↻1/1 00:00]`.
 
-Radius meters the monthly allowance of your own organization-membership seat, for example `[month █░░░░░ 2.95% ↻1/28 12:43]`. The membership response can list several members' seats, so the package reads the caller's identity from the same origin and never attributes another member's seat to you. Pay-as-you-go credit balances, organization budgets, and other members' seats are not shown.
+Radius meters the monthly allowance of your own organization-membership seat, for example `[month █░░░░░ 2.95% ↻1/28 12:43]`. The membership response can list several members' seats, so the package reads the caller's identity from the same origin and never attributes another member's seat to you. A cancelled membership or seat shows usage without a reset time. Pay-as-you-go credit balances, organization budgets, and other members' seats are not shown.
 
 Copilot may return only an absolute credit-use counter; that is displayed as credits used, not as a percentage.
 
@@ -165,8 +165,8 @@ CodexBar separates provider fetch strategies from normalized usage windows. Some
 | Z.AI China reset cards | `GET https://open.bigmodel.cn/api/biz/customer-package-reset/list?targetType=PERSONAL` |
 | OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage` |
 | Mistral | `GET https://api.mistral.ai/v1/billing/budget` |
-| Radius | `GET https://radius.pi.dev/v1/billing/membership` |
 | Radius caller identity | `GET https://radius.pi.dev/v1/context` |
+| Radius | `GET https://radius.pi.dev/v1/organizations/{organizationId}/billing/membership` |
 
 Contract evidence comes from CodexBar's provider fetchers, plugins, and fixtures; OpenAI's Codex backend client; Pi's provider/auth implementation; and the native OpenAI documentation. Tests use synthetic fixtures, not copied account responses.
 
