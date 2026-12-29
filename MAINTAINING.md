@@ -10,6 +10,8 @@ Run `npm ci`, `npm run validate` and `npm run test:host` in sequence. Check affe
 
 ## Releases
 
+Before releasing `pi-processes`, verify the release revision on a Mac with Node 22.19.0 and 24. Run [macOS process tests](.github/workflows/macos-processes.yml) from Actions on the release branch and verify its commit SHA, or use a clean Mac checkout at that SHA. For **each** Node version, run `npm ci` to reinstall native bindings, `npm run -w packages/pi-processes check` and `npm test -w packages/pi-processes`. Record the revision, versions and results. A missing PTY binding or unassigned runner is not a pass.
+
 1. Verify the intended repository, branch, remote, npm account and package ownership. Keep the root package private. Packages use `pi-<name>` or an agreed `@scope/pi-<name>` in `packages/pi-<name>`. Preserve author and license attribution. Do not reuse a published name without explicit approval.
 2. Verify checks on the release revision, review the changelog and run the workspace `pack:dry-run`. Inspect files for credentials, personal data and build paths. Build native assets in a clean environment with path remapping and inspect the resulting binaries and metadata, not just filenames.
 3. Use `<package>@<version>` including any scope. The optional Pi command `/release-package <package> <version>` requires a clean `main` checkout with `origin` pointing upstream and the correct `gh` target. It operates directly, without calling a model. Review the commands before confirming. **Esc** during validation stops after the current check and restores unchanged prepared version files. Successful validation automatically starts the non-cancellable commit, push, tag and GitHub release steps.

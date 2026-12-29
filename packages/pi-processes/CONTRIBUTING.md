@@ -1,6 +1,6 @@
 # Contributing
 
-Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-processes`. Use native PTY bindings on a supported platform. CI covers Linux and macOS.
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-processes`. Use native PTY bindings on a supported platform. Linux CI is required. Maintainers can run the [manual macOS workflow](../../.github/workflows/macos-processes.yml) and must verify macOS before release.
 
 ## Optional live test
 

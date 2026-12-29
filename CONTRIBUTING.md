@@ -17,7 +17,7 @@ Inspect the packed file list. Run relevant root tests separately with `node --im
 
 Review `git diff --stat` and `git diff --check`. Docs-only changes normally need no build or tests. Run `npm run validate:packages` for index changes, and `npm run validate` for shared scripts, workflows, security-sensitive changes and migrations. After staging, run `node scripts/check-privacy.mjs`; pass `--list` locally to locate flagged files.
 
-**CI.** CI runs the equivalent of `npm run validate`, plus Linux and macOS process tests and `npm run test:host` against an isolated installation. You do not need both operating systems. To reproduce both suites on one host, run them sequentially; their OAuth fixtures share port 1455.
+**CI.** Required checks run on Linux, including `npm run validate`, process tests and the isolated `npm run test:host`. Run these suites sequentially on one host; their OAuth fixtures share port 1455. For macOS-specific changes, request the manual **macOS process tests** workflow in your PR. You do not need a Mac.
 
 **Optional acceptance.** Use disposable profiles and synthetic inputs. Physical terminals, devices, live providers and paid services are not contribution prerequisites. Get explicit permission and agree on a request budget before consuming quota. Report what you could not verify; a maintainer can coordinate additional testing.
 

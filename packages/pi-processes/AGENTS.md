@@ -22,4 +22,4 @@
 
 ## Validation
 
-CI runs pipe and native PTY tests on Linux and macOS. Missing PTY bindings must fail, not silently skip. Test the real Pi session/codemode/DCG path. See README for the optional interactive/RPC smoke test.
+Linux CI covers pipes and native PTYs. Before release, verify both on macOS per `MAINTAINING.md` (manual workflow or a real Mac). Missing PTY bindings must fail, not silently skip. Test the real Pi session/codemode/DCG path. See README for the optional interactive/RPC smoke test.
