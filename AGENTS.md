@@ -45,11 +45,16 @@ Do not publish tests, plans, agent files, generated builds, secrets, settings, o
 - Required scripts: `check`, `typecheck`, `test`, `pack:dry-run`.
 - Required keywords: `pi-package`; extension packages also use `pi-extension` and `pi`.
 - Keep Pi imports in peer dependencies at `*` and pinned dev dependencies. Synchronize shared dev dependency versions.
-- Target Pi 1.12.0 only for development and contract tests; do not add older-host CI lanes.
 - Use root `package-lock.json`; never package-local lockfiles.
 - Keep `files` explicit. Base list: `index.ts`, `extensions`, `src`, README, LICENSE, CHANGELOG, SECURITY, CONTRIBUTING, CODE_OF_CONDUCT. Add only runtime assets.
 
 Run `npm run validate:packages` after manifest, package structure, telemetry, root index, or shared dependency changes.
+
+### Pi development baseline
+
+- At the start of each development task, run `pi --version` on the user's host and compare it with the repository's pinned Pi version. The user's installed stable release, not npm `latest` or a worker's CLI, drives upgrades.
+- If the installed release is newer and stable, verify the exact release on npm and adopt it before new development without asking for confirmation. In one focused commit, synchronize all workspace Pi dev pins, the root lockfile, host runner, contract tests, CI and current guidance. Run `npm run validate` and `npm run test:host`.
+- Use only that baseline for development and tests. Keep runtime Pi peers at `*`. Do not add older-host lanes, downgrade the baseline or adopt prereleases. If the installed version is unavailable or unverified, keep the existing pins and report the gap.
 
 ### Runtime invariants
 
