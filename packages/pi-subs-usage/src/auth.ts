@@ -12,7 +12,6 @@ export const ENDPOINTS = {
   "zai-coding-cn": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
   "opencode-go": "https://opencode.ai/zen/go/v1/usage",
   mistral: "https://api.mistral.ai/v1/billing/budget",
-  // Caller identity. It also names the organization for the membership read.
   radius: "https://radius.pi.dev/v1/context",
 } as const;
 
@@ -132,7 +131,6 @@ export async function resolveUsageRequest(
   }
   await assertBackgroundAuthSafe(registry, model, signal);
   if (provider === "radius") {
-    // Pi can retain public model URLs in its catalog after the user switches gateways.
     const gateway = registry.getProvider(provider)?.baseUrl;
     if (gateway !== undefined) validateOrigin(provider, gateway);
   }
