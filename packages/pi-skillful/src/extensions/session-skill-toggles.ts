@@ -2,8 +2,8 @@ import {
   CustomEditor,
   type AppKeybinding,
   type ExtensionAPI,
+  type ExtensionUIContext,
   type KeybindingsManager,
-  type Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteProvider, EditorComponent, EditorTheme, Focusable, KeyId, TUI } from "@earendil-works/pi-tui";
 import { isFocusable, isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -38,8 +38,7 @@ interface SessionToggleState {
   installedEditor: boolean;
   previousEditorFactory: SkillfulEditorFactory | undefined;
   activeTui: TUI | undefined;
-  theme: (() => Theme) | undefined;
-  notify: (message: string, type?: "info" | "warning" | "error") => void;
+  ui: WeakRef<ExtensionUIContext> | undefined;
 }
 
 interface SessionToggleStore {
@@ -63,6 +62,7 @@ export default function sessionSkillToggles(pi: ExtensionAPI) {
         : undefined;
     store.preservedNewSessionActiveBySkill = undefined;
 
+    const ui = ctx.mode === "tui" ? ctx.ui : undefined;
     state = {
       cwd: ctx.cwd,
       modifier: settings.toggleModifier,
@@ -77,11 +77,10 @@ export default function sessionSkillToggles(pi: ExtensionAPI) {
       installedEditor: false,
       previousEditorFactory: undefined,
       activeTui: undefined,
-      theme: () => ctx.ui.theme,
-      notify: ctx.ui.notify.bind(ctx.ui),
+      ui: ui && new WeakRef(ui),
     };
 
-    if (ctx.mode === "tui" && slots.length > 0) installEditor(ctx.ui);
+    if (ui && slots.length > 0) installEditor(ui);
     refreshUi();
   });
 
@@ -115,8 +114,7 @@ function createEmptyState(): SessionToggleState {
     installedEditor: false,
     previousEditorFactory: undefined,
     activeTui: undefined,
-    theme: undefined,
-    notify: () => undefined,
+    ui: undefined,
   };
 }
 
@@ -180,7 +178,7 @@ function handleToggleShortcut(data: string): boolean {
 
   const next = !isSkillActive(entry.skillName);
   state.activeBySkill.set(entry.skillName, next);
-  state.notify(`${entry.skillName} ${next ? "active" : "inactive"} for this session.`, "info");
+  state.ui?.deref()?.notify(`${entry.skillName} ${next ? "active" : "inactive"} for this session.`, "info");
   refreshUi();
   return true;
 }
@@ -395,5 +393,5 @@ function renderToggleSegments(availableWidth: number): string {
 }
 
 function stateThemeFg(color: "accent" | "muted", text: string): string {
-  return state.theme?.().fg(color, text) ?? text;
+  return state.ui?.deref()?.theme.fg(color, text) ?? text;
 }

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { createExtensionRuntime, ExtensionRunner } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, visibleWidth } from "@earendil-works/pi-tui";
 
 const home = await mkdtemp(join(tmpdir(), "pi-skillful-toggles-test-"));
@@ -280,6 +281,19 @@ test("prompt toggles change only owned structured visibility and never clear an 
   } finally {
     await shutdown(harness, ctx);
   }
+});
+
+test("the toggle border can redraw after its runner is invalidated", async () => {
+  await writeGlobal({ toggleSlots: { 1: "one" } });
+  const harness = createHarness({ commands: [skillCommand("one")], previousEditor: createEditor() });
+  const runner = new ExtensionRunner([], createExtensionRuntime(), home, {}, {});
+  runner.setUIContext(harness.ui, "tui");
+  await harness.handlers.get("session_start")({ reason: "startup" }, runner.createContext());
+  const editor = harness.createInstalledEditor();
+  const before = editor.render(80)[0];
+  assert.match(before, /1 one/);
+  runner.invalidate();
+  assert.equal(editor.render(80)[0], before);
 });
 
 test("existing toggle border reads the current theme and fits tiny/wide resize widths", async () => {

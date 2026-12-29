@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
-import { formatSkillsForPrompt, initTheme, InteractiveMode } from "@earendil-works/pi-coding-agent";
+import {
+  createExtensionRuntime, ExtensionRunner, formatSkillsForPrompt, initTheme, InteractiveMode,
+} from "@earendil-works/pi-coding-agent";
 import { Container, getKeybindings, TuiAltScreen, TuiMainScreen, visibleWidth } from "@earendil-works/pi-tui";
 
 const home = await mkdtemp(join(tmpdir(), "pi-skillful-visibility-test-"));
 process.env.HOME = home;
+process.env.PI_TELEMETRY = "0";
 // Resolve the default agent directory under the temporary HOME.
 delete process.env.PI_CODING_AGENT_DIR;
 initTheme("dark");
@@ -398,7 +401,7 @@ test("startup patch retains support for the legacy resource component", async ()
   };
   await handlers.get("session_start")(
     { reason: "startup" },
-    { cwd, isProjectTrusted: () => false, ui: { theme } },
+    { cwd, mode: "tui", isProjectTrusted: () => false, ui: { theme } },
   );
 
   const prototype = {
@@ -435,26 +438,7 @@ test("startup patch retains support for the legacy resource component", async ()
   assert.equal(rendered.getCollapsedText(), rendered.text);
 });
 
-test("real Pi startup renderer preserves colors through themes, expansion, and reload", async () => {
-  const cwd = await mkdtemp(join(home, "real-startup-"));
-  await writeSettings(globalSettingsPath, { skillful: { hiddenSkills: ["hidden"] } });
-  let { handlers } = registerVisibility();
-  let palette = "first";
-  let actualTheme;
-  const ctx = {
-    cwd,
-    mode: "tui",
-    isProjectTrusted: () => false,
-    ui: {
-      get theme() {
-        if (actualTheme) return actualTheme;
-        const name = palette;
-        return { fg: (color, text) => `<${name}:${color}>${text}</${name}:${color}>` };
-      },
-    },
-  };
-  await handlers.get("session_start")({ reason: "startup" }, ctx);
-
+function startupRenderer(cwd) {
   const skills = [skill("visible"), skill("hidden")];
   const getSkills = () => ({ skills, diagnostics: [] });
   let expanded = false;
@@ -495,6 +479,88 @@ test("real Pi startup renderer preserves colors through themes, expansion, and r
   const skillsSection = () => instance.loadedResourcesContainer.children.find(
     (child) => stripVTControlCharacters(child.render(200).join("\n")).includes("[Skills]"),
   );
+  return { instance, showResources, render, skillsSection, setExpanded: (value) => { expanded = value; } };
+}
+
+test("startup redraw survives disposed background runners and TUI replacement", async () => {
+  const { default: skillful } = await import("../.test-dist/extensions/index.js");
+  const cwd = await mkdtemp(join(home, "startup-disposal-"));
+  await writeSettings(globalSettingsPath, { skillful: { hiddenSkills: ["hidden"] } });
+  const { instance, showResources, render } = startupRenderer(cwd);
+  const start = async (mode, theme, reason = "startup") => {
+    const handlers = new Map();
+    skillful({
+      on(name, handler) {
+        if (!handlers.has(name)) handlers.set(name, []);
+        handlers.get(name).push(handler);
+      },
+      getCommands: () => [],
+      registerCommand() {},
+    });
+    const runner = new ExtensionRunner([{ handlers }], createExtensionRuntime(), cwd, instance.sessionManager, {});
+    runner.setUIContext({ theme, notify() {} }, mode);
+    const errors = [];
+    runner.onError((error) => errors.push(error));
+    await runner.emit({ type: "session_start", reason });
+    assert.deepEqual(errors, []);
+    return runner;
+  };
+  const { theme } = await import(new URL("./modes/interactive/theme/theme.js",
+    import.meta.resolve("@earendil-works/pi-coding-agent")));
+  initTheme("dark", false);
+  const main = await start("tui", theme);
+  showResources();
+  const redraw = () => {
+    instance.loadedResourcesContainer.invalidate();
+    const text = render();
+    assert.ok(text.includes(theme.fg("error", "hidden")));
+    assert.ok(text.includes(theme.fg("dim", "visible")));
+  };
+  redraw();
+  // A background session can read different settings in the same directory.
+  // Its prompt must use those settings without recoloring the existing TUI.
+  await writeSettings(globalSettingsPath, { skillful: { hiddenSkills: ["visible"] } });
+  for (const mode of ["print", "rpc", "json"]) {
+    const child = await start(mode, identityTheme);
+    const { systemPromptOptions } = await child.emitBeforeAgentStart({ prompt: "test" }, {
+      skills: [skill("visible"), skill("hidden")],
+    });
+    assert.equal(systemPromptOptions.skills[0].disableModelInvocation, true);
+    assert.equal(systemPromptOptions.skills[1].disableModelInvocation, undefined);
+    child.invalidate();
+    redraw();
+  }
+  initTheme("light", false);
+  redraw();
+  main.invalidate();
+  redraw();
+  await writeSettings(globalSettingsPath, { skillful: { hiddenSkills: ["hidden"] } });
+  const replacement = await start("tui", theme, "reload");
+  showResources();
+  redraw();
+  replacement.invalidate();
+});
+
+test("real Pi startup renderer preserves colors through themes, expansion, and reload", async () => {
+  const cwd = await mkdtemp(join(home, "real-startup-"));
+  await writeSettings(globalSettingsPath, { skillful: { hiddenSkills: ["hidden"] } });
+  let { handlers } = registerVisibility();
+  let palette = "first";
+  let actualTheme;
+  const ctx = {
+    cwd,
+    mode: "tui",
+    isProjectTrusted: () => false,
+    ui: {
+      get theme() {
+        if (actualTheme) return actualTheme;
+        const name = palette;
+        return { fg: (color, text) => `<${name}:${color}>${text}</${name}:${color}>` };
+      },
+    },
+  };
+  await handlers.get("session_start")({ reason: "startup" }, ctx);
+  const { instance, showResources, render, skillsSection, setExpanded } = startupRenderer(cwd);
 
   showResources();
   assert.ok(render().includes("<first:error>hidden</first:error>"));
@@ -527,7 +593,7 @@ test("real Pi startup renderer preserves colors through themes, expansion, and r
   assert.ok(render().includes("<second:error>visible</second:error>"));
   assert.ok(render().includes("<second:dim>hidden</second:dim>"));
 
-  expanded = true;
+  setExpanded(true);
   showResources();
   assert.ok(render().includes("native expanded skill paths"));
   assert.ok(!render().includes("<second:error>"));
@@ -555,7 +621,7 @@ test("real Pi startup renderer preserves colors through themes, expansion, and r
         for (let reload = 0; reload < 2; reload++) {
           ({ handlers } = registerVisibility());
           await handlers.get("session_start")({ reason: "reload" }, ctx);
-          expanded = false;
+          setExpanded(false);
           showResources();
           for (const width of [24, 80, 120, 40]) {
             terminal.columns = width;
