@@ -49,6 +49,28 @@ export default function piGoal(pi: ExtensionAPI) {
   const scheduler = new GoalContinuationScheduler(pi, { getGoal: () => goal, beforeContinue: accountAndEnforceBudget });
   const persistence = registerPersistence(pi, () => goal);
   const clock = registerClock(pi, () => goal, accountAndEnforceBudget, persistence.expired);
+  let unsubscribeWake: (() => void) | undefined;
+  let backgroundPending: (() => boolean) | undefined;
+
+  function observeBackground(ctx: ExtensionContext) {
+    unsubscribeWake?.();
+    backgroundPending = undefined;
+    unsubscribeWake = pi.events?.on("pi-processes:background-armed:v1", value => {
+      if (!value || typeof value !== "object" || goal?.status !== "active") return;
+      const { sessionId, pending, guard } = value as Record<string, unknown>;
+      if (sessionId !== ctx.sessionManager.getSessionId() || typeof guard !== "function" || typeof pending !== "function") return;
+      const id = goal.goalId;
+      // A completion can arrive before our turn_end handler, or long after
+      // settlement. Check finalized branch usage in either registration order.
+      guard(() => sessionId === ctx.sessionManager.getSessionId() && !ctx.signal?.aborted
+        && goal?.goalId === id && goal.status === "active" && interruptedGoal !== id
+        && !automaticCompactionFailed && !expired(goal) && !persistence.expired(ctx)
+        && (goal.tokenBudget == null || !isBudgetExceeded(accountUsageFromBranch(goal, ctx.sessionManager.getBranch() as any[]).goal)));
+      backgroundPending = () => {
+        try { return goal?.goalId === id && pending() === true; } catch { return false; }
+      };
+    });
+  }
   let idleAccountingTimer: ReturnType<typeof setInterval> | undefined;
 
   function stopIdleAccounting(): void {
@@ -276,6 +298,7 @@ export default function piGoal(pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    observeBackground(ctx);
     persistence.reset();
     clock.interrupt();
     scheduler.clear();
@@ -294,6 +317,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("session_tree", async (_event, ctx) => {
+    backgroundPending = undefined;
     persistence.reset();
     clock.interrupt();
     scheduler.clear();
@@ -387,6 +411,12 @@ export default function piGoal(pi: ExtensionAPI) {
     lastAttemptError = undefined;
     lastResponse = undefined;
     if (automaticCompactionFailed) return;
+    // Don't propose a speculative turn when a task-scoped wake is armed.
+    // Leave other extensions' drafts and Pi's own pending work untouched.
+    if (event.outcome === "completed" && goal?.deadline && goal.status === "active" && backgroundPending?.()) {
+      scheduler.clear();
+      return;
+    }
     const result = scheduler.beforeSettle(event, ctx);
     // A failed run cannot continue inside settlement. Retry it after a delay,
     // once Pi is idle; a new run, pause, or session change cancels the retry.
@@ -417,7 +447,8 @@ export default function piGoal(pi: ExtensionAPI) {
       // or letting an old deadline survive a renewal.
       const index = messages.findIndex(m => m.role === "custom" && m.customType === GOAL_CONTEXT_TYPE);
       const timestamp = Math.floor(Date.now() / 60_000) * 60_000;
-      const reminder = `UTC minute: ${new Date(timestamp).toISOString()}. Wall deadline: ${goal.deadline}. New user directions take precedence over goal continuation.`;
+      const reminder = `UTC minute: ${new Date(timestamp).toISOString()}. Wall deadline: ${goal.deadline}. New user directions take precedence over goal continuation.`
+        + (pi.getActiveTools?.().includes("process_wait") ? " Prefer process_wait over goal_sleep for managed processes." : "");
       if (index >= 0 && !String(messages[index].content).includes(`<wall_deadline>${goal.deadline}</wall_deadline>`)) {
         messages[index] = { ...messages[index], content: buildGoalContextMessage(goal, "continue") };
       }
@@ -443,6 +474,8 @@ export default function piGoal(pi: ExtensionAPI) {
     scheduler.clear();
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    unsubscribeWake?.();
+    backgroundPending = undefined;
     persistence.shutdown();
     clock.interrupt();
     stopIdleAccounting();

@@ -27,6 +27,8 @@ Only a user command starts or renews a timed goal. The branch stores the absolut
 
 Timed Astra goals can change reasoning settings and increase usage on the selected account. Selection reads Pi's authentication metadata, never credential values. Companion extensions can query persistence intent using session and model identifiers; the reply contains only the backend name.
 
+For `pi-processes:background-armed:v1`, the goal checks the session and registers a synchronous yes/no check on automatic delivery. It discloses no objective, budget value or provider information. This does not stop jobs or prevent another extension or the user from starting a request.
+
 `pi-goal-openai-window` branch entries record the goal ID, wall deadline, window lifecycle, and ordered timing and item references (up to 512 batches and 1 MiB of reference data per window). These include UTC timestamps, deadline reasons, item types and identifiers, not copies of messages, reasoning content, tool arguments or results. Pi's normal transcript storage still applies. Recovery validates the references against the selected branch and uses Pi's current provider input for content. Missing results, ambiguous history or an update sent without confirmation cannot authorize fresh hosted reasoning.
 
 `pi-goal` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.

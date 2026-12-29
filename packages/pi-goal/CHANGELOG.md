@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Select OpenAI persistent reasoning or Codex-style persistence for eligible GPT-6.3 Astra timed goals. This can increase usage. Report the backend and keep client-side limits and fallback without switching credentials.
 - Recover OpenAI deadlines across reload, pause, interruption and compaction from branch-local timing and tool references. Enforce earlier hosted cutoffs during waits and after reload. Never retry an unconfirmed deadline update.
 - Keep cancelled runs and failed automatic compactions stopped across reload and tree navigation until new input or `/goal resume`.
+- Let compatible `pi-processes` jobs wake timed goals without redundant turns. Suppress automatic job delivery after goal stops or limits, and suggest `process_wait` only when available.
 
 ### Changed
 
