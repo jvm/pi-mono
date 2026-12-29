@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PI_TELEMETRY: "0"
+
 jobs:
   validate:
     name: check (${{ matrix.node }})
@@ -29,6 +32,9 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: package-lock.json
+
+      - name: Check tracked files for local paths and captures
+        run: node scripts/check-privacy.mjs
 
       - name: Install dependencies
         run: npm ci

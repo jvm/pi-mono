@@ -46,6 +46,9 @@ test("the isolated host lane pins every workspace and skips a leftover package d
       devDependencies: { "@earendil-works/pi-coding-agent": "1.0.0", typescript: "5.0.0" },
     }));
     await mkdir(join(source, "node_modules", "dep"), { recursive: true });
+    await mkdir(join(source, ".lavish"));
+    await writeFile(join(source, ".env.local"), "fixture");
+    await writeFile(join(source, "session.jsonl"), "fixture");
     await addLeftoverPackage(join(source, "packages"));
 
     await prepareHostWorkspace(source, target, "9.9.9");
@@ -57,7 +60,9 @@ test("the isolated host lane pins every workspace and skips a leftover package d
     const manifest = JSON.parse(await readFile(join(target, "packages", "pi-live", "package.json"), "utf8"));
     assert.deepEqual(manifest.devDependencies, { "@earendil-works/pi-coding-agent": "9.9.9", typescript: "5.0.0" });
     assert.deepEqual(await readdir(join(target, "packages", "pi-retired")), ["THIRD-PARTY-NOTICES", "skills"]);
-    await assert.rejects(stat(join(target, "node_modules")), { code: "ENOENT" });
+    for (const name of ["node_modules", ".lavish", ".env.local", "session.jsonl"]) {
+      await assert.rejects(stat(join(target, name)), { code: "ENOENT" });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -71,11 +76,23 @@ test("package validation passes with a leftover package directory in the workspa
       await cp(join(repo, path), join(dir, path), { recursive: true, filter: (from) => basename(from) !== "node_modules" });
     }
     await addLeftoverPackage(join(dir, "packages"));
+    const path = join(dir, "packages", "pi-goal", "package.json");
+    const manifest = JSON.parse(await readFile(path, "utf8"));
+    manifest.name = "@example/pi-goal";
+    manifest.author = { name: "Example Contributors" };
+    await writeFile(path, JSON.stringify(manifest));
     const result = spawnSync(process.execPath, [join(dir, "scripts", "validate-packages.mjs")], { encoding: "utf8", timeout: 30_000 });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     const count = (await listWorkspacePackages(join(repo, "packages"))).length;
     assert.equal(result.stdout.trim(), `Validated ${count} packages.`);
+    manifest.author = " ";
+    manifest.name = "@example/pi-wrong";
+    await writeFile(path, JSON.stringify(manifest));
+    const invalid = spawnSync(process.execPath, [join(dir, "scripts", "validate-packages.mjs")], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /pi-goal: missing author name/);
+    assert.match(invalid.stderr, /pi-goal: invalid package name/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

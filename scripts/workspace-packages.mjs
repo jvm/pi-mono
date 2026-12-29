@@ -24,7 +24,7 @@ export async function listWorkspacePackages(packagesDir) {
   return names.sort();
 }
 
-const copyExcludes = ["node_modules", ".git", ".pi", ".test-dist"];
+const copyExcludes = ["node_modules", ".git", ".pi", ".test-dist", ".lavish", ".agents", ".claude"];
 const piHostPackages = ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
 
 /**
@@ -33,7 +33,10 @@ const piHostPackages = ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agen
  * `version`. Isolated host lanes install from the result.
  */
 export async function prepareHostWorkspace(source, dir, version) {
-  await cp(source, dir, { recursive: true, filter: path => !copyExcludes.includes(basename(path)) });
+  await cp(source, dir, { recursive: true, filter: path => {
+    const name = basename(path);
+    return !copyExcludes.includes(name) && !/^\.env(?:\.|$)|\.(?:jsonl|har|cast|log)$/.test(name);
+  } });
   const rootPath = join(dir, "package.json");
   const rootManifest = JSON.parse(await readFile(rootPath, "utf8"));
   rootManifest.devDependencies = Object.fromEntries(piHostPackages.map(name => [name, version]));

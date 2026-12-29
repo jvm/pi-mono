@@ -3,24 +3,20 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { listWorkspacePackages } from "../scripts/workspace-packages.mjs";
 
-const packageNames = [
-  "pi-agentsmd",
-  "pi-codex-compaction",
-  "pi-codex-image-gen",
-  "pi-codex-sound",
-  "pi-codex-tools",
-  "pi-dcg",
-  "pi-fast",
-  "pi-goal",
-  "pi-insomnia",
-  "pi-openai-media",
-  "pi-processes",
-  "pi-scout",
-  "pi-skillful",
-  "pi-subs-usage",
-  "pi-web-kit",
-];
+const packageNames = await listWorkspacePackages(new URL("../packages/", import.meta.url));
+
+test("Pi offline mode, CI and extension opt-out take precedence across workspaces", async () => {
+  for (const name of packageNames) {
+    const { isInstallTelemetryEnabled } = await import(`../packages/${name}/src/install-telemetry.ts`);
+    const path = join(import.meta.dirname, "nonexistent-settings.json");
+    for (const env of [{ PI_OFFLINE: "1", PI_TELEMETRY: "1" }, { CI: "true" }, { PI_TELEMETRY: "0" }]) {
+      assert.equal(isInstallTelemetryEnabled(env, path), false, name);
+    }
+    assert.equal(isInstallTelemetryEnabled({}, path), true, name);
+  }
+});
 
 const policyEnvironmentVariables = [
   "CI",
