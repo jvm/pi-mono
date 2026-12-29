@@ -50,6 +50,45 @@ function makeCtx(branch = []) {
   };
 }
 
+test("native window is branch-local and never restarted by pause, reload or compaction", async () => {
+  const pi = makePi();
+  piGoal(pi);
+  const ctx = makeCtx(pi.entries);
+  ctx.model = { id: "gpt-6.3-astra", provider: "openai", api: "openai-responses", baseUrl: "https://api.openai.com/v1" };
+  ctx.modelRegistry = { getProviderAuthStatus: () => ({ configured: true, source: "stored" }), isUsingOAuth: () => false };
+  const command = args => pi.commands.get("goal").handler(args, ctx);
+  const emit = (event, data = {}) => pi.handlers.get(event)[0](data, ctx);
+  const request = async () => {
+    await emit("turn_start");
+    return emit("before_provider_request", { payload: { model: ctx.model.id, input: [] } });
+  };
+  await command("--persistent --time 15m test");
+  assert.ok((await request()).reasoning.experimental);
+  assert.match(ctx.ui.widgets.get("pi-goal").join(" "), /OpenAI/);
+  const stream = data => emit("provider_stream_event", { ...ctx.model, model: ctx.model.id, data });
+  await stream({ type: "response.completed", response: { status: "completed", output: [
+    { type: "reasoning_deadline", deadline: new Date(Date.now() + 86400000).toISOString() },
+    { type: "reasoning", id: "rs_1", encrypted_content: "private-fixture" },
+    { type: "function_call", call_id: "call_1" },
+  ] } });
+  assert.doesNotMatch(JSON.stringify(pi.entries), /private-fixture/);
+  await command("pause");
+  await command("resume");
+  for (const boundary of ["session_start", "session_tree", "session_compact"]) {
+    await emit(boundary);
+    assert.equal(await request(), undefined);
+  }
+  await command("status");
+  assert.match(pi.messages.at(-1).message.content, /Client .*window/);
+  await command("renew 10m");
+  assert.ok((await request()).reasoning.experimental);
+  await stream({ type: "response.incomplete", response: { incomplete_details: { reason: "reasoning_deadline_exceeded" } } });
+  await emit("turn_end");
+  await command("status");
+  assert.equal(pi.messages.at(-1).message.details.goal.status, "paused");
+  await emit("session_shutdown");
+});
+
 test("extension registers command, tools, renderers, and lifecycle handlers", () => {
   const pi = makePi();
   piGoal(pi);

@@ -23,7 +23,9 @@ The maintainer will acknowledge your report as soon as possible. When a fix or w
 
 ## Security model
 
-Only a user command starts or renews a timed goal. The branch stores the absolute UTC deadline in creation/replacement or renewal metadata. Time checks use the local wall clock, not a provider-enforced limit. Changing the system clock can affect deadlines. `goal_sleep` waits in the current Pi process; it cannot start commands, create an independent wake-up or grant approvals. Goals do not waive tool permissions. Use a token budget as an additional limit.
+Only a user command starts or renews a timed goal. The branch stores the absolute UTC deadline in creation/replacement or renewal metadata. Changing the system clock can affect local deadline checks. `goal_sleep` waits in the current Pi process; it cannot start commands, create an independent wake-up or grant approvals. Goals do not waive tool permissions. Use a token budget as an additional limit.
+
+Timed Astra goals can change reasoning settings and increase usage on the selected account. Selection reads Pi's authentication metadata, never credential values. The OpenAI backend retains up to 4 MiB of completed provider output (including encrypted reasoning, timing and tool items) in memory for ordered replay on the same route. It adds only a goal ID and wall deadline marker to the branch to prevent implicit reactivation. Pi's normal transcript storage still applies. Companion extensions can query persistence intent using session and model identifiers; the reply contains only the backend name.
 
 `pi-goal` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.
 

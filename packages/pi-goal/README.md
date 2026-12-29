@@ -63,7 +63,15 @@ When the deadline passes, Pi pauses the goal at the next lifecycle check. To con
 
 The token budget still applies.
 
-This is client-managed, not OpenAI's persistent reasoning API. It works with your selected provider and reasoning level. Pi does not renew automatically, run a daemon, or restart cancelled work. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work. Long-running tasks can use substantial quota.
+`--persistent` selects a backend using Pi's current model, endpoint and authentication metadata. Check `/goal status` or the widget. **Provider persistence can increase API costs or subscription usage.** The extension never switches credentials, changes your saved thinking level or probes a provider.
+
+- **OpenAI:** GPT-6.3 Astra on the official Responses endpoint with a stored or environment API key uses [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning). OpenAI's hosted clock uses a 24-hour window even for a shorter `--time`. Pi enforces the earlier limit at lifecycle checks.
+- **Codex:** GPT-6.3 Astra with stored ChatGPT OAuth on `openai` or `openai-codex` uses Codex-style reasoning (`disabled` effort on the wire), scoped instructions, Pi time reminders and `goal_sleep`. This is not the hosted clock protocol.
+- **Client:** Other models, custom endpoints, uncertain credentials and incompatible requests keep ordinary provider reasoning. The goal, budget, wait tool and wall deadline still work.
+
+OpenAI timing history is held in memory during the tool loop. After a final answer, reload, compaction, interrupted loop or unsafe replay, the same goal continues in Client mode rather than starting another 24-hour window. `/goal renew` explicitly permits a new window. Pi does not renew automatically, run a daemon, or restart cancelled work. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work.
+
+No companion packages are required. Compatible versions of `pi-fast` and `pi-codex-compaction` skip their request changes for OpenAI and Codex persistence. They can ask `pi-goal:persistence-query:v1` on Pi's event bus with `{sessionId, provider, model, reply}`. The synchronous callback receives `openai` or `codex` during an eligible turn; no reply means no reservation.
 
 ## Model tools
 

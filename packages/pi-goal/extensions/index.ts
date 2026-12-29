@@ -14,6 +14,7 @@ import { classifyAssistantError } from "../src/provider-limits.js";
 import type { ProviderLimitClassification, ProviderLimitKind } from "../src/provider-limits.js";
 import { clearGoalUi, updateGoalUi } from "../src/ui.js";
 import { expired, registerClock } from "../src/persistence.js";
+import { registerPersistence } from "../src/persistence/lifecycle.js";
 import { buildGoalContextMessage } from "../src/prompts.js";
 
 /** Only these classifications are evidence that a provider limit stopped the goal. */
@@ -45,6 +46,7 @@ export default function piGoal(pi: ExtensionAPI) {
   let automaticCompactionFailed = false;
   const scheduler = new GoalContinuationScheduler(pi, { getGoal: () => goal, beforeContinue: accountAndEnforceBudget });
   const clock = registerClock(pi, () => goal, accountAndEnforceBudget);
+  const persistence = registerPersistence(pi, () => goal);
   let idleAccountingTimer: ReturnType<typeof setInterval> | undefined;
 
   function stopIdleAccounting(): void {
@@ -85,7 +87,7 @@ export default function piGoal(pi: ExtensionAPI) {
     clock.interrupt();
     clock.sync();
     if (event) errorStreak = { count: 0 };
-    updateGoalUi(ctx, goal);
+    updateGoalUi(ctx, goal, persistence.status(ctx));
     if (event) {
       ctx.ui.notify(event, "info");
       pi.sendMessage({ customType: GOAL_EVENT_TYPE, content: event, display: true, details: { goal, piGoalVersion: PI_GOAL_VERSION } });
@@ -193,7 +195,11 @@ export default function piGoal(pi: ExtensionAPI) {
   }
 
   function accountAndEnforceBudget(ctx: ExtensionContext): void {
-    if (!goal) return clock.sync();
+    if (!goal) {
+      clock.sync();
+      updateGoalUi(ctx, goal);
+      return;
+    }
     const result = accountUsageFromBranch(goal, ctx.sessionManager.getBranch() as any[]);
     if (result.mutation) appendGoalMutation(pi, result.mutation);
     goal = result.goal;
@@ -215,7 +221,7 @@ export default function piGoal(pi: ExtensionAPI) {
         },
       );
     }
-    if (goal?.status === "active" && expired(goal)) {
+    if (goal?.status === "active" && (expired(goal) || persistence.expired())) {
       const time = realizedTimeUsed(goal);
       const pause = statusMutation(goal, "paused", time, undefined, transitionMeta("deadline", goal, time, nowIso()));
       appendGoalMutation(pi, pause);
@@ -226,7 +232,7 @@ export default function piGoal(pi: ExtensionAPI) {
       notifyAgentOfTerminalTransition(notice, { kind: "deadline", goalId: pause.goalId });
     }
     clock.sync();
-    updateGoalUi(ctx, goal);
+    updateGoalUi(ctx, goal, persistence.status(ctx));
   }
 
   registerGoalRenderers(pi);
@@ -244,6 +250,8 @@ export default function piGoal(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       accountAndEnforceBudget(ctx);
       await handleGoalCommand(pi, args, ctx, {
+        persistence: persistence.status(ctx),
+        renewProvider: persistence.renew,
         getGoal: () => goal,
         setGoal,
         afterGoalChanged,
@@ -253,6 +261,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    persistence.reset();
     clock.interrupt();
     scheduler.clear();
     automaticCompactionFailed = false;
@@ -267,27 +276,30 @@ export default function piGoal(pi: ExtensionAPI) {
     }
     if (diagnostics.length) ctx.ui.notify(`pi-goal: ${diagnostics[0]}`, "warning");
     accountAndEnforceBudget(ctx);
-    updateGoalUi(ctx, goal);
     startIdleAccounting(ctx);
     if (goal?.status === "active" && ctx.isIdle() && !ctx.hasPendingMessages()) scheduler.schedule(ctx, "continue");
   });
 
   pi.on("session_tree", async (_event, ctx) => {
+    persistence.reset();
     clock.interrupt();
     scheduler.clear();
     automaticCompactionFailed = false;
     clearProviderErrorState();
     goal = reconstructGoalState(ctx.sessionManager.getBranch() as any[]);
     accountAndEnforceBudget(ctx);
-    updateGoalUi(ctx, goal);
     startIdleAccounting(ctx);
     if (goal?.status === "active" && !ctx.hasPendingMessages()) scheduler.schedule(ctx, "continue", { afterTree: true });
   });
 
   pi.on("session_compact", async (_event, ctx) => {
+    persistence.reset();
     goal = reconstructGoalState(ctx.sessionManager.getBranch() as any[]);
     accountAndEnforceBudget(ctx);
-    updateGoalUi(ctx, goal);
+  });
+
+  pi.on("model_select", (_event, ctx) => {
+    if (goal?.deadline) updateGoalUi(ctx, goal, persistence.status(ctx));
   });
 
   pi.on("session_compact_failed", (event) => {
@@ -316,6 +328,7 @@ export default function piGoal(pi: ExtensionAPI) {
     const message = event.message;
     if (message?.role !== "assistant") return;
     if (message.stopReason === "error" || message.errorMessage) {
+      persistence.failure(ctx, lastResponse?.status, `${message.rawStopReason ?? ""} ${message.errorMessage ?? ""}`);
       // Pi emits message_end for every failed attempt and decides about its
       // auto-retry only afterwards. Record the evidence; act at settlement.
       // Classify the attempt's response status and error text together: a known
@@ -334,12 +347,14 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("turn_end", async (_event, ctx) => {
+    persistence.endTurn();
     // Unlike message_end, this boundary sees persisted assistant/tool entries.
     accountAndEnforceBudget(ctx);
   });
 
   pi.on("agent_end", async (_event, ctx) => {
     accountAndEnforceBudget(ctx);
+    persistence.endRun();
   });
 
   pi.on("agent_before_settle", (event, ctx) => {
@@ -375,7 +390,7 @@ export default function piGoal(pi: ExtensionAPI) {
   });
 
   pi.on("context", async (event, ctx) => {
-    if (goal?.status === "active" && expired(goal)) accountAndEnforceBudget(ctx);
+    if (goal?.status === "active" && (expired(goal) || persistence.expired())) accountAndEnforceBudget(ctx);
     const messages = filterGoalContextMessages(event.messages, goal);
     if (goal?.status === "active" && goal.deadline && goal.objective.length <= MAX_OBJECTIVE_CHARS && !ctx.hasPendingMessages()) {
       // Rebuild missing instructions after compaction, without persisting reminders
@@ -408,6 +423,7 @@ export default function piGoal(pi: ExtensionAPI) {
     scheduler.clear();
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    persistence.shutdown();
     clock.interrupt();
     stopIdleAccounting();
     accountAndEnforceBudget(ctx);

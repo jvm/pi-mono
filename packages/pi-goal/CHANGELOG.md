@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+- Select OpenAI persistent reasoning or Codex-style persistence for eligible GPT-6.3 Astra timed goals. This can increase usage. Report the backend and keep client-side limits and fallback without switching credentials.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

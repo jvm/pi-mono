@@ -778,14 +778,15 @@ test("Astra's offline window comparison matches the real default threshold", asy
   } finally { await h.close(); }
 });
 
-test("local timed goals retain their original deadline across an automatic Astra checkpoint", async t => {
+test("client timed goals retain their original deadline across an automatic Astra checkpoint", async t => {
   const requests = mockResponses(t, [[checkpoint(), text("msg_1", "first")], [text("msg_2", "second")]]);
-  const h = await harness({ modelId: "gpt-6.3-astra", factories: [piGoal] });
+  const h = await harness({ modelId: "gpt-6-astra", factories: [piGoal] });
   try {
     await h.session.prompt("/goal --persistent --time 1h --budget 2000 check fixture");
     const initial = reconstructGoalState(h.manager.getBranch());
     await h.session.prompt("Proceed.");
     assert.equal(requests.length, 2);
+    assert.equal(requests[0].reasoning?.experimental, undefined);
     assert.ok(requests[1].input.some(i => i.type === "compaction"));
     assert.ok(JSON.stringify(requests[1].input).includes(initial.deadline));
     const final = reconstructGoalState(h.manager.getBranch());
