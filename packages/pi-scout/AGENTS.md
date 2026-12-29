@@ -12,13 +12,7 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-scout check
-npm test -w packages/pi-scout
-npm run -w packages/pi-scout pack:dry-run
-```
-
-Smoke test: `pi -e packages/pi-scout --print "list your tools"`.
+For prompt changes, run `tests/structured-prompts.test.mjs` at the root with its disposable profile and synthetic references.
 
 ## Architecture
 

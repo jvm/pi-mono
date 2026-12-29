@@ -22,10 +22,4 @@
 
 ## Validation
 
-```bash
-npm run -w packages/pi-processes check
-npm test -w packages/pi-processes
-npm run -w packages/pi-processes pack:dry-run
-```
-
-Run pipe and native PTY tests on Linux and macOS. A missing PTY binding must fail the PTY test, not silently skip it. Also test the real Pi session/codemode/DCG path. See README for the manual interactive/RPC smoke test.
+CI runs pipe and native PTY tests on Linux and macOS. Missing PTY bindings must fail, not silently skip. Test the real Pi session/codemode/DCG path. See README for the optional interactive/RPC smoke test.

@@ -15,7 +15,7 @@
 | D2: typed web extraction | **Defer indefinitely; remove it from the active implementation backlog.** | A credible specialist model exists, but an additional inference/data-flow path has not demonstrated enough incremental value over existing fetch/find/script workflows for this repository. |
 | D3: image ledger normalization | **Defer indefinitely; retain informational counters.** | The subscription backend does not provide a verified mapping to image quota or charges, and Pi's usage shape cannot express unknown cost without inventing numeric values. |
 
-D4 is outside this investigation at the user's request. “Indefinite” means no
+D4 is outside the scope of this investigation. “Indefinite” means no
 scheduled implementation, not a claim that the feature can never become useful.
 Reopening conditions are listed below.
 

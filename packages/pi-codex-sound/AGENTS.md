@@ -13,13 +13,7 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-codex-sound check
-npm test -w packages/pi-codex-sound
-npm run -w packages/pi-codex-sound pack:dry-run
-```
-
-Tests use synthetic replies. Live smoke test: load the package with `pi -e`, then call `codex_sound_list`. Generating a clip uses plan limits and needs approval.
+Use synthetic replies. For an optional live check use a test account with shareable history and `codex_sound_list`. Generating a clip uses plan limits and needs approval.
 
 ## Architecture
 

@@ -171,7 +171,7 @@ Native OpenAI research on 2026-10-10 confirmed that a valid Pi SIWC token succee
 From the repository root:
 
 ```bash
-npm install
+npm ci
 npm run -w packages/pi-subs-usage check
 npm test -w packages/pi-subs-usage
 npm run -w packages/pi-subs-usage smoke

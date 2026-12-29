@@ -14,13 +14,7 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-web-kit check
-npm test -w packages/pi-web-kit
-npm run -w packages/pi-web-kit pack:dry-run
-```
-
-Smoke test affected provider with smallest non-secret configuration.
+Exercise the affected provider with synthetic responses. Live checks are optional and require permission.
 
 ## Development
 

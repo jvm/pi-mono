@@ -41,3 +41,5 @@ npm run validate
 ```
 
 Never commit API keys, tokens, auth headers, local Pi settings, provider configuration containing secrets, or machine-specific paths.
+
+CI checks the Git index for common home paths, encoded session directories and local captures, including paths embedded in binary files. It does not inspect history, compressed content, commit identities or screenshots. Review those separately. Report accidental disclosures privately without reposting sensitive content.

@@ -13,21 +13,7 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-codex-image-gen check
-npm test -w packages/pi-codex-image-gen
-npm run -w packages/pi-codex-image-gen pack:dry-run
-```
-
-Smoke test extension loading and Python helpers after relevant changes; use `uv` for Python dependencies.
-
-## Development
-
-There is no build step. Dry-run the CLI fallback without an API key:
-
-```bash
-python skills/imagegen/scripts/image_gen.py generate --prompt "Test" --out /tmp/test.png --dry-run
-```
+Check extension loading with synthetic credentials. Use the Python 3 dry runs in `CONTRIBUTING.md` for CLI changes; live image tests require explicit quota approval.
 
 ## Architecture
 

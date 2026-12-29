@@ -2,17 +2,15 @@
 
 ## Decisions
 
-The user approved these outcomes before implementation:
+Initial implementation scope:
 
 - D1: Defer package-level deferred exposure. Keep direct defaults and test native discovery.
 - D2: Defer typed extraction. Add no inference backend or data destination.
 - D3: Defer image ledger normalization. Backend counters remain informational, not verified costs or quota.
 - D4: Characterize host defects and track upstream. Do not add private host patches.
-- Physical-terminal and macOS manual smoke: explicitly deferred by the user to
-  release testing. Automated real-selector, SDK, TUI/RPC fixture and native PTY
+- Physical-terminal and macOS manual checks were deferred to release testing.
+  Automated real-selector, SDK, TUI/RPC fixture and native PTY
   checks are not described as a human-operated terminal run.
-
-This work does not authorize publishing, pushing, image generation, or inference spend.
 
 These decisions describe the initial implementation batch. D1 was subsequently
 approved and implemented in `pi-web-kit`, then refined to automatic behavior:
@@ -133,8 +131,8 @@ their image OAuth fixtures use the same loopback callback port, 1455.
 
 ## Release testing decision (2026-10-30)
 
-For these releases, the user approved publication after automated checks and
-waived the deferred human physical-terminal/macOS smoke test. It was not run.
+These releases relied on automated checks. The deferred physical-terminal
+and macOS manual checks were not run.
 Linux/macOS CI, native PTY tests and Pi 1.4.0 SDK/TUI fixtures remain the release
 evidence; they do not certify terminal pixels, IME or emulator image placement.
 
