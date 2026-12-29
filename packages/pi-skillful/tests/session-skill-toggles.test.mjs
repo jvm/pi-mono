@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { createExtensionRuntime, ExtensionRunner } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, visibleWidth } from "@earendil-works/pi-tui";
 
 const home = await mkdtemp(join(tmpdir(), "pi-skillful-toggles-test-"));
@@ -280,6 +281,70 @@ test("prompt toggles change only owned structured visibility and never clear an 
   } finally {
     await shutdown(harness, ctx);
   }
+});
+
+test("a background runner sharing the module cannot reset the parent editor or prompt", async () => {
+  await writeGlobal({ toggleSlots: { 1: "one" } });
+  const commands = [skillCommand("one")];
+  const parent = createHarness({ commands, previousEditor: createEditor() });
+  parent.ui.theme = { fg: (color, text) => `\x1b[${color === "accent" ? 32 : 31}m${text}\x1b[0m` };
+  const ctx = await start(parent, home, false);
+  const editor = parent.createInstalledEditor();
+  const disabled = (harness) => {
+    const skills = [{ name: "one", sourceInfo: commands[0].sourceInfo }];
+    const event = { systemPromptOptions: { skills } };
+    harness.handlers.get("before_agent_start")(event);
+    return !!event.systemPromptOptions.skills[0].disableModelInvocation;
+  };
+  try {
+    editor.handleInput("\x1b1");
+    const child = createHarness({ commands });
+    const childCtx = { ...ctx, mode: "print", ui: child.ui };
+    await child.handlers.get("session_start")({ reason: "startup" }, childCtx);
+    assert.equal(disabled(child), false);
+    assert.equal(disabled(parent), true);
+    assert.match(editor.render(80)[0], /\x1b\[31m1 one/);
+    await shutdown(child, childCtx);
+    assert.equal(disabled(parent), true);
+    editor.handleInput("\x1b1");
+    assert.match(editor.render(80)[0], /\x1b\[32m1 one/);
+    assert.match(parent.notifications.at(-1).message, /one active for this session/);
+    assert.equal(child.notifications.length, 0);
+  } finally { await shutdown(parent, ctx); }
+});
+
+test("background cleanup does not consume toggles preserved across /new", async () => {
+  await writeGlobal({ toggleSlots: { 1: "one" } });
+  const commands = [skillCommand("one")];
+  const main = createHarness({ commands, previousEditor: createEditor() });
+  const ctx = await start(main, home, false);
+  main.createInstalledEditor().handleInput("\x1b1");
+  await main.handlers.get("session_shutdown")({ reason: "new" }, ctx);
+  const child = createHarness({ commands });
+  const childCtx = { ...ctx, mode: "print", ui: child.ui };
+  await child.handlers.get("session_start")({ reason: "startup" }, childCtx);
+  await shutdown(child, childCtx);
+  const next = createHarness({ commands, previousEditor: createEditor() });
+  const nextCtx = { ...ctx, ui: next.ui };
+  await next.handlers.get("session_start")({ reason: "new" }, nextCtx);
+  try {
+    next.createInstalledEditor().handleInput("\x1b1");
+    assert.match(next.notifications.at(-1).message, /one active for this session/);
+  } finally { await shutdown(next, nextCtx); }
+});
+
+test("the toggle border can redraw after its runner is invalidated", async () => {
+  await writeGlobal({ toggleSlots: { 1: "one" } });
+  const harness = createHarness({ commands: [skillCommand("one")], previousEditor: createEditor() });
+  harness.ui.theme = { fg: (_color, text) => `\x1b[32m${text}\x1b[0m` };
+  const runner = new ExtensionRunner([], createExtensionRuntime(), home, {}, {});
+  runner.setUIContext(harness.ui, "tui");
+  await harness.handlers.get("session_start")({ reason: "startup" }, runner.createContext());
+  const editor = harness.createInstalledEditor();
+  const before = editor.render(80)[0];
+  assert.match(before, /\x1b\[32m1 one/);
+  runner.invalidate();
+  assert.equal(editor.render(80)[0], before);
 });
 
 test("existing toggle border reads the current theme and fits tiny/wide resize widths", async () => {

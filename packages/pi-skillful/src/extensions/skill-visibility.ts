@@ -82,7 +82,7 @@ function canonicalKeyId(key: string, legacyControls = false): string {
 interface SkillVisibilityStore {
   hiddenSkillsByCwd: Map<string, Set<string>>;
   theme: Theme | null;
-  getTheme?: () => Theme;
+  getTheme?: () => Theme | undefined;
 }
 
 interface ExpandableTextLike {
@@ -140,19 +140,29 @@ interface SettingsListSelectionView {
   submenuComponent?: unknown;
 }
 
+function setStartupTheme(ui: { readonly theme: Theme }): void {
+  // Pi's theme proxy stays live across theme changes. For UIs that replace
+  // the theme object, follow the getter without keeping the UI or runner alive.
+  const source = new WeakRef(ui);
+  store.theme = ui.theme;
+  store.getTheme = () => source.deref()?.theme;
+}
+
 export default function skillVisibility(pi: ExtensionAPI) {
   installStartupSkillListPatch();
 
   pi.on("session_start", async (_event, ctx) => {
-    store.theme = ctx.ui.theme;
-    store.getTheme = () => ctx.ui.theme;
+    if (ctx.mode !== "tui") return;
+    setStartupTheme(ctx.ui);
     await refreshHiddenSkillCache(ctx.cwd, ctx.isProjectTrusted());
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    if (hasActiveSessionSkillToggles()) return;
+    if (hasActiveSessionSkillToggles(pi)) return;
 
-    const hidden = await refreshHiddenSkillCache(ctx.cwd, ctx.isProjectTrusted());
+    const hidden = ctx.mode === "tui"
+      ? await refreshHiddenSkillCache(ctx.cwd, ctx.isProjectTrusted())
+      : await readEffectiveHiddenSkills(ctx.cwd, ctx.isProjectTrusted());
     if (hidden.size === 0 || !event.systemPromptOptions.skills?.length) return;
 
     event.systemPromptOptions.skills = event.systemPromptOptions.skills.map((skill) =>
@@ -687,7 +697,7 @@ class SkillfulVisibilityMenu implements Component {
       .then(async () => {
         if (scope === "project") await this.writeProjectOverrideOrInheritance();
         else await writeHiddenSkills(scope, this.cwd, hiddenSnapshot);
-        await refreshHiddenSkillCache(this.cwd, this.projectTrusted);
+        if (this.mode === "tui") await refreshHiddenSkillCache(this.cwd, this.projectTrusted);
       })
       .catch((error) => {
         this.notify(`Failed to save ${scope} skill visibility: ${error instanceof Error ? error.message : String(error)}`, "error");
