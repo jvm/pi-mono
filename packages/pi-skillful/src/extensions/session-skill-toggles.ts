@@ -8,7 +8,6 @@ import {
 import type { AutocompleteProvider, EditorComponent, EditorTheme, Focusable, KeyId, TUI } from "@earendil-works/pi-tui";
 import { isFocusable, isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
-  DEFAULT_TOGGLE_MODIFIER,
   normalizeSkillName,
   readEffectiveSkillfulSettings,
   SKILL_TOGGLE_SLOTS,
@@ -49,21 +48,22 @@ const store = (((globalThis as Record<PropertyKey, unknown>)[STORE_KEY] as Sessi
   preservedNewSessionActiveBySkill: undefined,
 }) as SessionToggleStore;
 
-let state: SessionToggleState = createEmptyState();
+// Pi can reuse this module for multiple runners, each with its own API.
+const sessions = new WeakMap<ExtensionAPI, SessionToggleState>();
 
 export default function sessionSkillToggles(pi: ExtensionAPI) {
   pi.on("session_start", async (event, ctx) => {
     const settings = await readEffectiveSkillfulSettings(ctx.cwd, ctx.isProjectTrusted());
     const slots = configuredToggleSlots(pi, settings.toggleSlots);
 
+    const ui = ctx.mode === "tui" ? ctx.ui : undefined;
     const preservedActiveBySkill =
-      event.reason === "new" && store.preservedNewSessionActiveBySkill?.cwd === ctx.cwd
+      ui && event.reason === "new" && store.preservedNewSessionActiveBySkill?.cwd === ctx.cwd
         ? store.preservedNewSessionActiveBySkill.activeBySkill
         : undefined;
-    store.preservedNewSessionActiveBySkill = undefined;
+    if (ui) store.preservedNewSessionActiveBySkill = undefined;
 
-    const ui = ctx.mode === "tui" ? ctx.ui : undefined;
-    state = {
+    const state: SessionToggleState = {
       cwd: ctx.cwd,
       modifier: settings.toggleModifier,
       hiddenSkills: settings.hiddenSkillSet,
@@ -80,46 +80,36 @@ export default function sessionSkillToggles(pi: ExtensionAPI) {
       ui: ui && new WeakRef(ui),
     };
 
-    if (ui && slots.length > 0) installEditor(ui);
-    refreshUi();
+    sessions.set(pi, state);
+    if (ui && slots.length > 0) installEditor(state, ui);
+    refreshUi(state);
   });
 
   pi.on("before_agent_start", (event) => {
-    if (state.slots.length === 0 || !event.systemPromptOptions.skills?.length) return;
+    const state = sessions.get(pi);
+    if (!state?.slots.length || !event.systemPromptOptions.skills?.length) return;
 
     // Active slots lift only Skillful's own restriction, never frontmatter or
     // restrictions already applied by another prompt handler.
     event.systemPromptOptions.skills = event.systemPromptOptions.skills.map((skill) =>
-      isTopLevelSkill(skill) && !isSkillActive(normalizeSkillName(skill.name))
+      isTopLevelSkill(skill) && !isSkillActive(state, normalizeSkillName(skill.name))
         ? { ...skill, disableModelInvocation: true }
         : skill,
     );
   });
 
   pi.on("session_shutdown", (event, ctx) => {
+    const state = sessions.get(pi);
+    sessions.delete(pi);
+    if (!state || ctx.mode !== "tui") return;
     if (state.installedEditor) ctx.ui.setEditorComponent(state.previousEditorFactory);
     store.preservedNewSessionActiveBySkill =
       event.reason === "new" ? { cwd: state.cwd, activeBySkill: new Map(state.activeBySkill) } : undefined;
-    state = createEmptyState();
   });
 }
 
-function createEmptyState(): SessionToggleState {
-  return {
-    cwd: "",
-    modifier: DEFAULT_TOGGLE_MODIFIER,
-    hiddenSkills: new Set<string>(),
-    slots: [],
-    activeBySkill: new Map<string, boolean>(),
-    installedEditor: false,
-    previousEditorFactory: undefined,
-    activeTui: undefined,
-    ui: undefined,
-  };
-}
-
-export function hasActiveSessionSkillToggles(): boolean {
-  return state.slots.length > 0;
+export function hasActiveSessionSkillToggles(pi: ExtensionAPI): boolean {
+  return !!sessions.get(pi)?.slots.length;
 }
 
 export async function refreshSessionSkillToggles(
@@ -128,7 +118,10 @@ export async function refreshSessionSkillToggles(
   projectTrusted: boolean,
   ui: SkillfulUi | undefined,
 ): Promise<void> {
+  const state = sessions.get(pi);
+  if (!state) return;
   const settings = await readEffectiveSkillfulSettings(cwd, projectTrusted);
+  if (sessions.get(pi) !== state) return;
   const slots = configuredToggleSlots(pi, settings.toggleSlots);
 
   const previousActiveBySkill = state.activeBySkill;
@@ -141,14 +134,14 @@ export async function refreshSessionSkillToggles(
 
   if (!ui) return;
   if (slots.length > 0 && !state.installedEditor) {
-    installEditor(ui);
+    installEditor(state, ui);
   } else if (slots.length === 0 && state.installedEditor) {
     ui.setEditorComponent(state.previousEditorFactory);
     state.installedEditor = false;
     state.previousEditorFactory = undefined;
   }
 
-  refreshUi();
+  refreshUi(state);
 }
 
 function configuredToggleSlots(
@@ -167,19 +160,19 @@ function configuredToggleSlots(
   });
 }
 
-function isSkillActive(skillName: string): boolean {
+function isSkillActive(state: SessionToggleState, skillName: string): boolean {
   return state.activeBySkill.get(skillName) ?? !state.hiddenSkills.has(skillName);
 }
 
-function handleToggleShortcut(data: string): boolean {
+function handleToggleShortcut(state: SessionToggleState, data: string): boolean {
   const entry = state.slots.find(({ slot }) => matchesKey(data, `${state.modifier}+${slot}` as KeyId));
   if (!entry) return false;
   if (isKeyRelease(data) || isKeyRepeat(data)) return true;
 
-  const next = !isSkillActive(entry.skillName);
+  const next = !isSkillActive(state, entry.skillName);
   state.activeBySkill.set(entry.skillName, next);
   state.ui?.deref()?.notify(`${entry.skillName} ${next ? "active" : "inactive"} for this session.`, "info");
-  refreshUi();
+  refreshUi(state);
   return true;
 }
 
@@ -190,31 +183,35 @@ type SkillfulUi = {
   setEditorComponent: (factory: SkillfulEditorFactory | undefined) => void;
 };
 
-function installEditor(ui: SkillfulUi): void {
+function installEditor(state: SessionToggleState, ui: SkillfulUi): void {
   state.previousEditorFactory = ui.getEditorComponent();
   const previous = state.previousEditorFactory;
   ui.setEditorComponent((tui, theme, keybindings) => {
     state.activeTui = tui;
-    if (previous) return new SkillToggleEditorWrapper(previous(tui, theme, keybindings));
-    return new SkillToggleEditor(tui, theme, keybindings);
+    if (previous) return new SkillToggleEditorWrapper(state, previous(tui, theme, keybindings));
+    return new SkillToggleEditor(state, tui, theme, keybindings);
   });
   state.installedEditor = true;
 }
 
-function refreshUi(): void {
+function refreshUi(state: SessionToggleState): void {
   state.activeTui?.requestRender();
 }
 
 class SkillToggleEditor extends CustomEditor {
+  constructor(private readonly toggles: SessionToggleState, tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) {
+    super(tui, theme, keybindings);
+  }
+
   handleInput(data: string): void {
-    if (handleToggleShortcut(data)) return;
+    if (handleToggleShortcut(this.toggles, data)) return;
     super.handleInput(data);
   }
 
   render(width: number): string[] {
     const lines = [...super.render(width)];
     if (lines.length === 0) return lines;
-    lines[0] = renderToggleBorder(width, (text) => this.borderColor(text));
+    lines[0] = renderToggleBorder(this.toggles, width, (text) => this.borderColor(text));
     return lines;
   }
 }
@@ -234,7 +231,7 @@ function hasCustomEditorHooks(editor: EditorComponent): editor is EditorComponen
 class SkillToggleEditorWrapper implements EditorComponent, Focusable {
   private _focused = false;
 
-  constructor(private readonly inner: EditorComponent) {}
+  constructor(private readonly toggles: SessionToggleState, private readonly inner: EditorComponent) {}
 
   get borderColor(): ((str: string) => string) | undefined {
     return this.inner.borderColor?.bind(this.inner);
@@ -312,7 +309,7 @@ class SkillToggleEditorWrapper implements EditorComponent, Focusable {
   render(width: number): string[] {
     const lines = [...this.inner.render(width)];
     if (lines.length === 0) return lines;
-    lines[0] = renderToggleBorder(width, this.borderColor ?? ((text) => text));
+    lines[0] = renderToggleBorder(this.toggles, width, this.borderColor ?? ((text) => text));
     return lines;
   }
 
@@ -329,7 +326,7 @@ class SkillToggleEditorWrapper implements EditorComponent, Focusable {
   }
 
   handleInput(data: string): void {
-    if (handleToggleShortcut(data)) return;
+    if (handleToggleShortcut(this.toggles, data)) return;
     this.inner.handleInput(data);
   }
 
@@ -362,18 +359,19 @@ class SkillToggleEditorWrapper implements EditorComponent, Focusable {
   }
 }
 
-function renderToggleBorder(width: number, borderColor: (text: string) => string): string {
+function renderToggleBorder(state: SessionToggleState, width: number, borderColor: (text: string) => string): string {
   if (width <= 0) return "";
   if (state.slots.length === 0) return borderColor("─".repeat(width));
 
   const available = Math.max(0, width - BORDER_PREFIX_WIDTH - BORDER_SUFFIX_WIDTH);
-  const fittedContent = truncateToWidth(renderToggleSegments(available), available, "");
+  const fittedContent = truncateToWidth(renderToggleSegments(state, available), available, "");
   const used = BORDER_PREFIX_WIDTH + visibleWidth(fittedContent) + BORDER_SUFFIX_WIDTH;
   const fill = borderColor("─".repeat(Math.max(0, width - used)));
   return truncateToWidth(`${borderColor(BORDER_PREFIX)}${fittedContent}${BORDER_SUFFIX}${fill}`, width, "");
 }
 
-function renderToggleSegments(availableWidth: number): string {
+function renderToggleSegments(state: SessionToggleState, availableWidth: number): string {
+  const theme = state.ui?.deref()?.theme;
   const separatorWidth = Math.max(0, state.slots.length - 1) * 2;
   const slotLabelWidth = state.slots.length * 2;
   const fullNameWidth = state.slots.reduce((total, slot) => total + visibleWidth(slot.skillName), 0);
@@ -387,11 +385,7 @@ function renderToggleSegments(availableWidth: number): string {
     .map(({ slot, skillName }) => {
       const name = truncate ? truncateToWidth(skillName, maxNameWidth, "…") : skillName;
       const text = `${slot} ${name}`;
-      return stateThemeFg(isSkillActive(skillName) ? "accent" : "muted", text);
+      return theme?.fg(isSkillActive(state, skillName) ? "accent" : "muted", text) ?? text;
     })
     .join("  ");
-}
-
-function stateThemeFg(color: "accent" | "muted", text: string): string {
-  return state.ui?.deref()?.theme.fg(color, text) ?? text;
 }

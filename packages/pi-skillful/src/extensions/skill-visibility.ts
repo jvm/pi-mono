@@ -158,7 +158,7 @@ export default function skillVisibility(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    if (hasActiveSessionSkillToggles()) return;
+    if (hasActiveSessionSkillToggles(pi)) return;
 
     const hidden = ctx.mode === "tui"
       ? await refreshHiddenSkillCache(ctx.cwd, ctx.isProjectTrusted())

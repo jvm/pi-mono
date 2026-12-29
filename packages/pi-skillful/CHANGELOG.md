@@ -10,7 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
-- Prevent a disposed subagent or replaced Pi session from crashing a redraw of the startup `[Skills]` list or skill toggle border. Background sessions no longer overwrite startup colors. (#272)
+- Prevent a disposed subagent or replaced Pi session from crashing a redraw of the startup `[Skills]` list or skill toggle border. Background sessions no longer overwrite startup colors or reset the parent session’s toggles. (#272)
 
 ## [0.6.0] - 2026-12-22
 
