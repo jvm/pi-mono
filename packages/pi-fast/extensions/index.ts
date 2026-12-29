@@ -28,10 +28,8 @@ export default function piFast(pi: ExtensionAPI): void {
     if (ctx.mode !== "tui") return;
 
     const supported = supportsFastMode(ctx.model);
-    const icon = !supported ? STATUS_ICONS.unavailable : enabled ? STATUS_ICONS.on : STATUS_ICONS.off;
-    // Pi stores status strings, not render callbacks. Avoid retaining ANSI from
-    // a previous theme; the icon shape carries the state in every palette.
-    ctx.ui.setStatus(STATUS_KEY, icon);
+    const state = !supported ? "unavailable" : enabled ? "on" : "off";
+    ctx.ui.setStatus(STATUS_KEY, process.env.PI_MONO_FOOTER === "text" ? `Fast: ${state}` : STATUS_ICONS[state]);
   }
 
   function notify(ctx: ExtensionContext, message: string, type: "info" | "warning"): void {

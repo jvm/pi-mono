@@ -109,16 +109,14 @@ function setStatus(
 ): void {
   if (ctx.mode !== "tui") return;
   try {
-    if (health === "active") {
-      ctx.ui.setStatus(STATUS_KEY, HEALTH_ICONS.active);
-      return;
-    }
+    const text = process.env.PI_MONO_FOOTER === "text";
     if (health === "degraded") {
       const behavior = config.onError === "block" ? "blocking" : "fail-open";
-      ctx.ui.setStatus(STATUS_KEY, `${HEALTH_ICONS.degraded} ${behavior}`);
+      ctx.ui.setStatus(STATUS_KEY, `${text ? "DCG: unavailable" : HEALTH_ICONS.degraded} ${behavior}`);
       return;
     }
-    ctx.ui.setStatus(STATUS_KEY, HEALTH_ICONS.unknown);
+    const label = health === "active" ? "DCG: active" : "DCG: checking";
+    ctx.ui.setStatus(STATUS_KEY, text ? label : HEALTH_ICONS[health]);
   } catch {
     // Status rendering is advisory and must never alter a dcg decision.
   }

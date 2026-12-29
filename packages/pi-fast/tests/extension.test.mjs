@@ -12,6 +12,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { codexHarness, requestBody, testToken, textResponse } from "../../../tests/codex-harness.mjs";
 
 process.env.CI = "1";
+delete process.env.PI_MONO_FOOTER;
 const agentDir = await mkdtemp(join(tmpdir(), "pi-fast-extension-test-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
@@ -132,7 +133,9 @@ test("footer state never retains theme ANSI across a palette switch", async () =
   assert.equal(ctx.statuses.at(-1).value, FAST_ON);
 });
 
-test("Nerd Font states reach Pi's real footer through session and command events", async () => {
+for (const text of [false, true]) test(`${text ? "Text" : "Icon"} states reach Pi's real footer through session and command events`, async t => {
+  if (text) process.env.PI_MONO_FOOTER = "text";
+  t.after(() => { delete process.env.PI_MONO_FOOTER; });
   const statuses = new Map();
   const notifications = [];
   const h = await codexHarness([piFast], {
@@ -152,40 +155,40 @@ test("Nerd Font states reach Pi's real footer through session and command events
       getExtensionStatuses: () => statuses,
       getAvailableProviderCount: () => 1,
     });
-    function checkIcon(expected) {
+    function checkStatus(icon, label) {
+      const expected = text ? `Fast: ${label}` : icon;
       assert.equal(statuses.get("pi-fast"), expected);
-      assert.equal(Array.from(expected).length, 1);
-      assert.equal(visibleWidth(expected), 1);
+      assert.equal(visibleWidth(expected), text ? expected.length : 1);
       for (const theme of ["dark", "light"]) {
         initTheme(theme, false);
         for (const width of [1, 2, 8, 28, 100]) {
           const lines = footer.render(width);
           assert.equal(lines.length, 3);
-          assert.equal(stripVTControlCharacters(lines[2]), expected);
-          assert.equal(lines[2], expected); // No stored ANSI or text fallback.
+          if (width >= visibleWidth(expected)) assert.equal(lines[2], expected);
           assert.ok(visibleWidth(lines[2]) <= width);
         }
       }
       statuses.set("z-other", "other status");
-      assert.equal(stripVTControlCharacters(footer.render(28)[2]), `${expected} other status`);
+      assert.equal(stripVTControlCharacters(footer.render(40)[2]), `${expected} other status`);
+      assert.ok(visibleWidth(footer.render(28)[2]) <= 28);
       statuses.delete("z-other");
     }
 
-    checkIcon(FAST_OFF);
+    checkStatus(FAST_OFF, "off");
     await h.session.prompt("/fast on");
-    checkIcon(FAST_ON);
+    checkStatus(FAST_ON, "on");
     assert.equal(notifications.at(-1).type, "warning");
     assert.match(notifications.at(-1).message, /increase API charges or subscription usage/);
 
     await h.session.setModel({ ...h.model, id: "gpt-5.4-mini" });
-    checkIcon(FAST_UNAVAILABLE);
+    checkStatus(FAST_UNAVAILABLE, "unavailable");
     await h.session.prompt("/fast on");
-    checkIcon(FAST_UNAVAILABLE);
+    checkStatus(FAST_UNAVAILABLE, "unavailable");
     assert.match(notifications.at(-1).message, /unavailable/);
     await h.session.setModel(h.model);
-    checkIcon(FAST_ON);
+    checkStatus(FAST_ON, "on");
     await h.session.prompt("/fast off");
-    checkIcon(FAST_OFF);
+    checkStatus(FAST_OFF, "off");
     assert.equal(notifications.at(-1).message, "Fast mode disabled.");
     assert.deepEqual(h.errors, []);
   } finally {

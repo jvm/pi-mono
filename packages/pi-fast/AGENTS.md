@@ -11,13 +11,9 @@ Root `AGENTS.md` applies.
 - Support legacy `openai-codex` and `openai` on `openai-responses` with API keys or ChatGPT OAuth.
 - Fast requests can increase API charges or subscription usage; an enabled toggle does not guarantee the server delivers Fast processing.
 - The status indicator must reflect the current model: on, off, or unavailable.
-- Render footer state only as palette-neutral Nerd Font icons; distinguish all three states by shape, not color.
+- Distinguish all three states without color in both default icon and text footers.
 - The extension must not read, log, or persist prompts, credentials, or provider response data.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-fast check
-npm test -w packages/pi-fast
-npm run -w packages/pi-fast pack:dry-run
-```
+For footer changes, check both display modes through Pi's footer renderer, including narrow widths and model switches.

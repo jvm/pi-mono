@@ -3,6 +3,7 @@ import test from "node:test";
 import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
 
 process.env.CI = "1";
+delete process.env.PI_MONO_FOOTER;
 
 const { default: piDcg } = await import("../extensions/index.ts");
 const { DcgProcessError } = await import("../src/dcg-client.ts");
@@ -429,6 +430,19 @@ test("fails open visibly by default and can fail closed", async () => {
   assert.equal(closed.block, true);
   assert.match(closed.reason, /PI_DCG_ON_ERROR=block/);
   assert.equal(closedContext.statuses.at(-1).value, "\u{f099e} blocking");
+});
+
+test("text health always explains the failure policy", async t => {
+  process.env.PI_MONO_FOOTER = "text";
+  t.after(() => { delete process.env.PI_MONO_FOOTER; });
+  for (const [onError, label] of [["allow", "fail-open"], ["block", "blocking"]]) {
+    const pi = makePi();
+    const ctx = makeContext({ hasUI: true });
+    piDcg(pi, { client: makeClient({ error: new Error("offline") }), config: makeConfig({ onError }) });
+    const result = await pi.handlers.get("tool_call")[0](bashEvent(), ctx);
+    assert.equal(!!result?.block, onError === "block");
+    assert.equal(ctx.statuses.at(-1).value, `DCG: unavailable ${label}`);
+  }
 });
 
 test("a cancelled check blocks even in fail-open mode", async () => {

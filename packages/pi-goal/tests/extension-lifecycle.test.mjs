@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.CI = "1";
+delete process.env.PI_MONO_FOOTER;
 
 const { default: piGoal } = await import("../extensions/index.ts");
 

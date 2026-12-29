@@ -210,6 +210,12 @@ for (const factories of [stack, stack.toReversed()]) {
   });
 
   test(`TUI subscription display is advisory; HTTP 429 stops persistence, ${order} first`, { timeout: 10000 }, async t => {
+    const previous = process.env.PI_MONO_FOOTER;
+    process.env.PI_MONO_FOOTER = "text";
+    t.after(() => {
+      if (previous === undefined) delete process.env.PI_MONO_FOOTER;
+      else process.env.PI_MONO_FOOTER = previous;
+    });
     const statuses = new Map();
     const widgets = new Map();
     const bindings = { mode: "tui", uiContext: {
@@ -226,7 +232,7 @@ for (const factories of [stack, stack.toReversed()]) {
         } } });
       }
       if (init.method !== "POST") return new Response(null, { status: 404 });
-      calls.push({ payload: requestBody(init), awake: !!statuses.get("pi-insomnia") });
+      calls.push({ payload: requestBody(init), awake: statuses.get("pi-insomnia") });
       return Response.json({ error: { type: "rate_limit_exceeded", message: "Rate limit reached" } }, { status: 429 });
     });
     const h = await setup(t, "codex", factories, { bindings });
@@ -236,16 +242,19 @@ for (const factories of [stack, stack.toReversed()]) {
       await h.session.prompt("/subs-usage refresh");
     } finally { process.env = env; }
     assert.match(statuses.get("pi-subs-usage") ?? "", /100%/);
+    assert.equal(statuses.get("pi-fast"), "Fast: on");
+    assert.equal(statuses.get("pi-dcg"), "DCG: active");
     await h.session.prompt("/goal --persistent quota fixture");
-    assert.ok(statuses.get("pi-goal") && widgets.get("pi-goal"));
+    assert.equal(statuses.get("pi-goal"), "Goal: active");
+    assert.ok(widgets.get("pi-goal"));
     assert.equal(stateOf(h).status, "active");
     await h.session.prompt("Proceed.");
     assert.equal(calls.length, 1);
     assert.equal(calls[0].payload.reasoning.effort, "disabled");
-    assert.ok(calls[0].awake);
+    assert.equal(calls[0].awake, "Awake");
     assert.equal(stateOf(h).status, "usage_limited");
     assert.equal(statuses.get("pi-insomnia"), undefined);
-    assert.ok(statuses.get("pi-goal"));
+    assert.equal(statuses.get("pi-goal"), "Goal: usage limited");
   });
 
   for (const decision of ["deny", "ask", "allow"]) {

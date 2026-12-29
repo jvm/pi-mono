@@ -246,7 +246,10 @@ export function formatGoalFooter(goal: GoalState | null): string | undefined {
   if (!goal) return undefined;
   const summary = goalToSummary(goal);
   const budget = summary.tokenBudget ? ` ${summary.tokensUsed >= 1000 ? Math.round(summary.tokensUsed / 1000) + "k" : summary.tokensUsed}/${summary.tokenBudget >= 1000 ? Math.round(summary.tokenBudget / 1000) + "k" : summary.tokenBudget}` : "";
-  return `${GOAL_ICON} ${GOAL_STATUS_ICONS[summary.status]}${budget}`;
+  const label = process.env.PI_MONO_FOOTER === "text"
+    ? `Goal: ${summary.status.replace("_", " ")}`
+    : `${GOAL_ICON} ${GOAL_STATUS_ICONS[summary.status]}`;
+  return label + budget;
 }
 
 export function formatWidget(goal: GoalState | null): string[] | undefined {

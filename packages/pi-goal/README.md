@@ -192,17 +192,15 @@ The footer starts with **󰣉** (`nf-md-bullseye_arrow`, `U+F08C9`), followed by
 
 For example, `󰣉 󰐊 12k/50k` is an active goal with about 12,000 tokens used
 against a 50,000-token budget. Budget counts remain visible in every retained
-state, including paused and limited states. Without a budget, only the icons
-appear. Clearing the goal clears the footer.
+state, including paused and limited states. Clearing the goal clears the footer.
 
 The footer omits repeated labels and resume instructions; use `/goal status`
 for details and `/goal resume` to resume. Notifications and the active-goal
 widget remain in text. Icons use the terminal's default text color and carry
 state by shape, not stored ANSI colors.
 
-Configure the terminal to use **Nerd Font 3 or later**, preferably its **Mono**
-variant. There is no text footer option or missing-glyph detection; unsupported
-fonts may display boxes. Goal storage, accounting, and continuation are unchanged.
+Start Pi with `PI_MONO_FOOTER=text pi` for plain text, such as `Goal: active 12k/50k`.
+The default icons need **Nerd Font 3 or later**. Pi does not detect missing glyphs.
 
 Provider failure handling waits until Pi's own auto-retry has finished, so a failed attempt that Pi retries successfully never stops the goal. When a run still ends in error:
 
@@ -330,7 +328,7 @@ Environment flags:
 From the monorepo root:
 
 ```bash
-npm install
+npm ci
 npm run check --workspace packages/pi-goal
 npm test --workspace packages/pi-goal
 npm run pack:dry-run --workspace packages/pi-goal

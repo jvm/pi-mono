@@ -10,12 +10,8 @@ Root `AGENTS.md` applies.
 - Inhibit only during active agent work; release on settle, reload, shutdown, and quit.
 - Platforms other than macOS and Linux remain a silent no-op.
 - Tests inject the spawner; they must not require macOS or systemd.
-- Show one palette-neutral Nerd Font coffee-cup icon only while inhibition is active; do not create an animation timer.
+- Show one static icon or text label only while inhibition is active; do not create an animation timer.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-insomnia check
-npm test -w packages/pi-insomnia
-npm run -w packages/pi-insomnia pack:dry-run
-```
+Exercise acquisition, failure and release with injected inhibitors. Live OS checks are optional.
