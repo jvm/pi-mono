@@ -48,9 +48,9 @@ test("inactive non-interactive trust ignores project config", async (t) => {
 });
 
 test("custom paths expand home and preserve relative and absolute paths", () => {
-  assert.equal(resolveUnderCwd("/workspace", "~", "/home/tester"), "/home/tester");
-  assert.equal(resolveUnderCwd("/workspace", "~/Pictures/generated", "/home/tester"), "/home/tester/Pictures/generated");
-  assert.equal(resolveUnderCwd("/workspace", "output/images", "/home/tester"), "/workspace/output/images");
-  assert.equal(resolveUnderCwd("/workspace", "/var/images", "/home/tester"), "/var/images");
-  assert.equal(resolveUnderCwd("/workspace", "~other/images", "/home/tester"), "/workspace/~other/images");
+  assert.equal(resolveUnderCwd("/workspace", "~", "/fixture-home"), "/fixture-home");
+  assert.equal(resolveUnderCwd("/workspace", "~/Pictures/generated", "/fixture-home"), "/fixture-home/Pictures/generated");
+  assert.equal(resolveUnderCwd("/workspace", "output/images", "/fixture-home"), "/workspace/output/images");
+  assert.equal(resolveUnderCwd("/workspace", "/var/images", "/fixture-home"), "/var/images");
+  assert.equal(resolveUnderCwd("/workspace", "~other/images", "/fixture-home"), "/workspace/~other/images");
 });

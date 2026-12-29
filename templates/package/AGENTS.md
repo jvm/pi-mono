@@ -10,10 +10,4 @@ Describe only package architecture, invariants, smoke tests, and exceptions to r
 
 ## Validation
 
-```bash
-npm run -w packages/<slug> check
-npm test -w packages/<slug>
-npm run -w packages/<slug> pack:dry-run
-```
-
-Add package-specific smoke tests only when needed.
+List only checks beyond the root matrix. For each, give the trigger, command or steps, and expected result.

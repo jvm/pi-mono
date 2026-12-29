@@ -10,10 +10,4 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-agentsmd check
-npm test -w packages/pi-agentsmd
-npm run -w packages/pi-agentsmd pack:dry-run
-```
-
-Smoke test: `pi -e packages/pi-agentsmd --print "list your commands"`.
+Check `/init` registration and overwrite protection in a disposable project. Live prompt generation is optional.

@@ -18,14 +18,15 @@ function headersUseCommand(headers: unknown): boolean {
   return Object.values(object(headers)).some(command);
 }
 
-function modelHeaders(config: Record<string, unknown>, id: string): Record<string, unknown> {
-  const definition = Array.isArray(config.models)
-    ? config.models.find(value => object(value).id === id && (object(value).type ?? "chat") === "chat")
-    : undefined;
-  return {
-    ...object(object(object(config.modelOverrides)[id]).headers),
-    ...object(object(definition).headers),
-  };
+function modelUsesCommand(config: Record<string, unknown>, id: string): boolean {
+  // Pi 1.12 uses the last matching definition and applies overrides last.
+  // Precedence has changed within Pi 1.x. Never let a safe-looking layer
+  // mask a command in another definition or override of this chat model.
+  if (headersUseCommand(object(object(config.modelOverrides)[id]).headers)) return true;
+  return Array.isArray(config.models) && config.models.some(value => {
+    const model = object(value);
+    return model.id === id && (model.type ?? "chat") === "chat" && headersUseCommand(model.headers);
+  });
 }
 
 function checkConfiguration(runtime: Record<string, unknown>, registry: BackgroundAuthRegistry, target: Model<Api> | string): void {
@@ -35,13 +36,11 @@ function checkConfiguration(runtime: Record<string, unknown>, registry: Backgrou
   const configured = object(config.getProvider(provider));
   const extension = object(registry.getRegisteredProviderConfig(provider));
   const providerHeaders = { ...object(configured.headers), ...object(extension.headers) };
-  const perModelHeaders = typeof target === "string" ? {} : {
-    ...modelHeaders(configured, target.id), ...modelHeaders(extension, target.id),
-  };
   // Check provider and model layers separately: Pi resolves provider headers
   // even if a later model header overrides their result.
   if (command(extension.apiKey ?? configured.apiKey)
-    || headersUseCommand(providerHeaders) || headersUseCommand(perModelHeaders)) {
+    || headersUseCommand(providerHeaders)
+    || (typeof target !== "string" && (modelUsesCommand(configured, target.id) || modelUsesCommand(extension, target.id)))) {
     throw new UsageError("command auth unsupported");
   }
 }

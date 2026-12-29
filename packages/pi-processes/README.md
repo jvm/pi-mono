@@ -88,6 +88,8 @@ Do not edit a command's inputs while validation reads them. Re-run validation af
 
 Background mode authorizes additional provider usage. Results are batched into the next safe continuation, or one idle continuation when ready. They are labeled as untrusted command data, stored in the normal session transcript with `display:false`, and not printed as process bookkeeping. Direct final-result observations can consume delivery. A new user prompt, queued direction change, or abort disarms older task subscriptions without stopping the jobs. Use `process_output` or `process_wait` if you still need their results. Status listing alone does not acknowledge output.
 
+When a background job starts under an active goal, compatible versions of `pi-goal` can suppress automatic delivery if the goal stops or reaches a limit. A timed goal can also defer its next turn to the job. Neither package requires the other. Without a listener, delivery is unchanged.
+
 If no independent work remains, use one event-driven wait or end the response and allow completion to resume the task. Do not repeatedly poll, sleep, or read logs just to check status. Service startup is not readiness: inspect useful output or perform an explicit readiness check.
 
 ### `bash`

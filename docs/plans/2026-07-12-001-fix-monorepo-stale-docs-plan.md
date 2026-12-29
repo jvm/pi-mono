@@ -10,6 +10,8 @@ execution: code
 
 # Fix stale monorepo documentation
 
+> Historical plan. Its authorship and naming rules are not current contribution requirements. See [Contributing](../../CONTRIBUTING.md) and [Maintaining](../../MAINTAINING.md).
+
 ## Goal Capsule
 
 - **Objective:** Correct documentation drift across the pi-mono monorepo so contributor-facing docs match the actual state of the repo.

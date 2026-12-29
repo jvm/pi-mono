@@ -22,8 +22,4 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-codex-compaction check
-npm test -w packages/pi-codex-compaction
-npm run -w packages/pi-codex-compaction pack:dry-run
-```
+Use mocked streams for automatic checkpoint adoption and recovery. The isolated host suite exercises inline tools and replay strategies. Live benchmarks require explicit quota approval.

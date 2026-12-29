@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { prepareHostWorkspace } from "./workspace-packages.mjs";
 
-const version = "1.10.0";
+const version = "1.12.0";
 if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== version)) {
   throw new Error(`Expected Pi ${version}; older hosts and floating versions are not test targets.`);
 }
@@ -24,6 +24,7 @@ try {
   const laneEnv = { PI_TEST_HOST_VERSION: version, PI_TEST_HOST_ROOT: resolve(dir) };
   run(process.execPath, ["--import", "tsx", "--test",
     "tests/pi-baseline.test.mjs",
+    "tests/persistent-goal.test.mjs",
     "tests/structured-tools.test.mjs", "tests/structured-prompts.test.mjs", "tests/virtual-models.test.mjs",
     "packages/pi-processes/tests/session.test.mjs",
     "packages/pi-dcg/tests/session-contract.test.mjs",

@@ -1,0 +1,42 @@
+name: macOS process tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  processes:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      PI_TELEMETRY: "0"
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node 22.19.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19.0"
+          package-manager-cache: false
+      - name: Check and test pi-processes on Node 22.19.0
+        run: &test-processes |
+          npm ci
+          npm run -w packages/pi-processes check
+          npm test -w packages/pi-processes
+
+      # Use one Mac, reinstall native bindings, and report both failures if needed.
+      - name: Set up Node 24
+        id: setup_second
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check and test pi-processes on Node 24
+        if: ${{ !cancelled() && steps.setup_second.outcome == 'success' }}
+        run: *test-processes

@@ -5,6 +5,7 @@ interface Record {
   result?: ProcessResult;
   observers: Set<string>;
   reserved: boolean;
+  guards?: Array<() => boolean>;
 }
 
 /** Model delivery is separate from process exit and from user-facing progress. */
@@ -36,6 +37,11 @@ export class CompletionCoordinator {
   get taskId(): number { return this.task; }
   get armed(): number { return this.records.size; }
   isArmed(id: string): boolean { return this.records.has(id); }
+
+  guard(id: string, check: () => boolean): void {
+    const record = this.records.get(id);
+    if (record) (record.guards ??= []).push(check);
+  }
 
   complete(result: ProcessResult): void {
     const record = this.records.get(result.session_id);
@@ -82,6 +88,15 @@ export class CompletionCoordinator {
     let budget = 64_000;
     for (const [id, record] of this.records) {
       if (!record.result || record.observers.size || record.reserved || record.task !== this.task) continue;
+      // Recheck at delivery, not just at launch: an owning task may have
+      // exhausted its budget in the meantime. Never discard the runtime log.
+      if (record.guards?.some(check => {
+        try { return check() !== true; } catch { return true; }
+      })) {
+        this.records.delete(id);
+        this.changed();
+        continue;
+      }
       const bytes = Buffer.byteLength(record.result.output);
       if (results.length && bytes > budget) break;
       results.push(record.result);

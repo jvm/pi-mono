@@ -6,6 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- Set `PI_MONO_FOOTER=text` for plain-text goal status with the same budget counts.
+- Select OpenAI persistent reasoning or Codex-style persistence for eligible GPT-6.3 Astra timed goals. This can increase usage. Report the backend and keep client-side limits and fallback without switching credentials.
+- Recover OpenAI deadlines across reload, pause, interruption and compaction from branch-local timing and tool references. Enforce earlier hosted cutoffs during waits and after reload. Never retry an unconfirmed deadline update.
+- Keep cancelled runs and failed automatic compactions stopped across reload and tree navigation until new input or `/goal resume`.
+- Let compatible `pi-processes` jobs wake timed goals without redundant turns. Suppress automatic job delivery after goal stops or limits, and suggest `process_wait` only when available.
+
+### Fixed
+
+- Preserve OpenAI persistence across tool calls when the stream delivers completed items but the final output array is empty.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

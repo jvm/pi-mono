@@ -1,5 +1,7 @@
 # Pi 1.6.0 extension compatibility audit
 
+> Historical migration record, not a development target. See the [current baseline policy](../../MAINTAINING.md#pi-baseline-upgrades).
+
 **2026-11-24 · `jvm/pi-mono` at `a916305` · 14 published extensions**
 
 Move the development baseline to **1.6.0**, but not as a dependency-only change. Fix `pi-skillful`'s editor rendering, transfer ownership of Codex effort updates to Pi, and classify the new Fast models. Eleven package suites already pass unchanged. The red shared prompt tests do **not** show that Scout or Skillful overrides the user's prompt.

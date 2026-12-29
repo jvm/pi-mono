@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 process.env.CI = "1";
+delete process.env.PI_MONO_FOOTER;
 
 const { default: piInsomnia } = await import("../extensions/index.ts");
 const { MacSleepInhibitor, createSleepInhibitor } = await import("../src/sleep-inhibitor.ts");

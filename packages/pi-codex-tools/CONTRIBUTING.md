@@ -1,25 +1,6 @@
 # Contributing
 
-## Development setup
-
-Run these commands from the repository root:
-
-```bash
-npm install
-npm run -w packages/pi-codex-tools check
-```
-
-Pi loads the TypeScript files directly. You do not need a build step.
-
-## Pull request checklist
-
-- Run `npm run -w packages/pi-codex-tools check`.
-- Run `npm test -w packages/pi-codex-tools`.
-- Run `npm audit --omit=dev`.
-- Run `npm run -w packages/pi-codex-tools pack:dry-run` and check the file list.
-- Update `README.md` if user-visible behavior changes.
-- Update `CHANGELOG.md` for notable changes.
-- Keep examples and paths generic; do not commit API keys, tokens, auth headers, local settings, or provider configuration containing secrets.
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-codex-tools`.
 
 ## Coding guidelines
 

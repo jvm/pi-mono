@@ -1,26 +1,7 @@
 # Contributing
 
-## Development setup
-
-Run these commands from the repository root:
-
-```bash
-npm install
-npm run -w packages/pi-codex-compaction check
-npm test -w packages/pi-codex-compaction
-npm run -w packages/pi-codex-compaction pack:dry-run
-```
-
-The package is source-distributed. Pi loads TypeScript directly; there is no
-runtime build step.
-
-## Pull request checklist
-
-- Run package checks and tests.
-- Run `npm run validate` for security-sensitive or cross-package changes.
-- Inspect packed contents; never publish tests, session fixtures, or local settings.
-- Update README, CHANGELOG, and SECURITY when their documented behavior changes.
-- Never commit credentials, auth headers, private history, or opaque checkpoints.
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-codex-compaction`.
+Never commit private history or opaque checkpoints.
 
 ## Coding guidelines
 

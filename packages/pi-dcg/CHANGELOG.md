@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- Set `PI_MONO_FOOTER=text` for plain-text guard health and failure policy.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

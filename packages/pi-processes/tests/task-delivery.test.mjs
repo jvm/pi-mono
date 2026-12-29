@@ -365,6 +365,25 @@ test("coordinator protects failed observations, early exits and task generations
   assert.equal(c.arm("stale", old), false);
 });
 
+test("delivery guards are per job, compose, and are rechecked on retry", () => {
+  const c = new CompletionCoordinator();
+  for (const id of ["allowed", "expired", "broken", "ordinary"]) {
+    c.arm(id);
+    c.complete({ session_id: id, status: "exited", output: id });
+  }
+  let allowed = true;
+  c.guard("allowed", () => allowed);
+  c.guard("expired", () => true);
+  c.guard("expired", () => false);
+  c.guard("broken", () => { throw Error("disposed"); });
+  assert.deepEqual(c.take().map(p => p.session_id), ["allowed", "ordinary"]);
+  assert.equal(c.armed, 2);
+  allowed = false;
+  c.retryUncommitted();
+  assert.deepEqual(c.take().map(p => p.session_id), ["ordinary"]);
+  assert.equal(c.armed, 1);
+});
+
 test("monitor changes follow delivery ownership and isolate display failures", () => {
   const counts = [];
   const c = new CompletionCoordinator(() => counts.push(c.armed));

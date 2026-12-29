@@ -39,9 +39,12 @@ for (const slug of slugs) {
   const extensionEntries = manifest.pi?.extensions ?? [];
   const isExtension = extensionEntries.length > 0;
 
-  if (!(manifest.name?.startsWith("pi-") || manifest.name === "@mocito/pi-goal")) errors.push(`${slug}: invalid package name`);
+  // The publish workflow resolves the workspace from the unscoped name.
+  if (!/^pi-[a-z0-9][a-z0-9-]*$/.test(slug) || typeof manifest.name !== "string" ||
+      manifest.name.replace(/^@[a-z0-9][a-z0-9-]*\//, "") !== slug) errors.push(`${slug}: invalid package name`);
   if (manifest.type !== "module") errors.push(`${slug}: type must be module`);
-  if (manifest.author !== "Jose Mocito") errors.push(`${slug}: author must be Jose Mocito`);
+  const author = typeof manifest.author === "string" ? manifest.author : manifest.author?.name;
+  if (typeof author !== "string" || !author.trim()) errors.push(`${slug}: missing author name`);
   if (manifest.engines?.node !== ">=22.19.0") errors.push(`${slug}: engines.node must be >=22.19.0`);
   if (manifest.publishConfig?.access !== "public") errors.push(`${slug}: publishConfig.access must be public`);
   if (manifest.repository?.directory !== `packages/${slug}`) errors.push(`${slug}: repository.directory mismatch`);

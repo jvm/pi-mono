@@ -1,19 +1,10 @@
 # Contributing
 
-## Development setup
-
-Run these commands from the repository root:
-
-```bash
-npm ci
-npm run -w packages/pi-codex-sound check
-npm test -w packages/pi-codex-sound
-npm run -w packages/pi-codex-sound pack:dry-run
-```
-
-Pi loads the TypeScript files directly. You do not need a build step.
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-codex-sound`.
 
 ## Local testing
+
+The following live checks are optional.
 
 To test the extension for one session without changing your settings, replace `/path/to/pi-mono` with your path. Then run:
 
@@ -27,10 +18,6 @@ Only with explicit approval, ask Pi to generate one two-second sound effect. Che
 
 ## Pull request checklist
 
-- Run the commands in [Development setup](#development-setup) and check the packed file list.
-- Update `README.md` if user-facing behavior changes.
-- Update `SECURITY.md` if data flow, credentials, or network access changes.
-- Update `CHANGELOG.md` for notable changes.
 - Use synthetic replies in tests. Do not commit tokens, account IDs, real task IDs, signed links, or generated clips.
 
 ## Coding guidelines

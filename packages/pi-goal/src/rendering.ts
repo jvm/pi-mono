@@ -8,6 +8,7 @@ export function registerGoalRenderers(pi: ExtensionAPI): void {
     const goal = message.details?.goal;
     let text = goal ? `${theme.fg("accent", theme.bold("Goal"))} ${theme.fg("muted", goal.status)}\n${displayText(goal.objective)}` : theme.fg("muted", displayText(String(message.content ?? "")));
     if (goal?.deadline) text += `\nWall deadline: ${goal.deadline}`;
+    if (goal?.deadline && typeof message.details.persistence === "string") text += `\nPersistence: ${displayText(message.details.persistence)}`;
     if (goal && options.expanded) text += `\n${displayText(JSON.stringify(goal, null, 2))}`;
     return new Text(text, 0, 0);
   });

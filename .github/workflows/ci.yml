@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PI_TELEMETRY: "0"
+
 jobs:
   validate:
     name: check (${{ matrix.node }})
@@ -30,6 +33,9 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - name: Check tracked files for local paths and captures
+        run: node scripts/check-privacy.mjs
+
       - name: Install dependencies
         run: npm ci
 
@@ -49,23 +55,14 @@ jobs:
         run: npm run pack:dry-run
 
   processes:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            node: "22.19.0"
-          - os: ubuntu-latest
-            node: "24"
-          # Allocate one macOS runner. Reinstall native PTY bindings for each Node version.
-          - os: macos-latest
-            node: "22.19.0"
-            second_node: "24"
+        node: ["22.19.0", "24"]
     steps:
       - name: Checkout
-        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -76,25 +73,13 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Check and test pi-processes on Node ${{ matrix.node }}
-        run: &test-processes |
+        run: |
           npm ci
           npm run -w packages/pi-processes check
           npm test -w packages/pi-processes
 
-      # Run both versions even if the first fails. Either failure still fails the job.
-      - name: Set up the second Node version on macOS
-        id: setup_second
-        if: ${{ !cancelled() && matrix.second_node && steps.checkout.outcome == 'success' }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.second_node }}
-          package-manager-cache: false
-      - name: Check and test pi-processes on Node ${{ matrix.second_node }}
-        if: ${{ !cancelled() && steps.setup_second.outcome == 'success' }}
-        run: *test-processes
-
   codemode:
-    name: codemode (Pi 1.10.0)
+    name: codemode (Pi 1.12.0)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

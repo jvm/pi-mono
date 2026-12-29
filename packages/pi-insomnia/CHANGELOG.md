@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- Set `PI_MONO_FOOTER=text` to show `Awake` instead of the coffee icon.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

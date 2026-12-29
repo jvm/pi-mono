@@ -43,15 +43,13 @@ from this terminal-only status.
 | 󰦞 fail-open | DCG is unavailable; bridge failures allow commands | `nf-md-shield_off` (`U+F099E`) |
 | 󰦞 blocking | DCG is unavailable; bridge failures block commands | `nf-md-shield_off` (`U+F099E`) |
 
-Icons are the only display for healthy/checking states; the version remains
-available through `/dcg`. Degraded states always retain the failure policy in
+The version remains available through `/dcg`. Degraded states always retain the failure policy in
 text, rather than relying on shape or color alone. Health is not a guarantee
 that a specific command is safe or that dcg provides a sandbox.
 
-Configure the terminal to use **Nerd Font 3 or later**, preferably its **Mono**
-variant. There is no text fallback for icons and Pi cannot detect missing glyphs;
-an unsupported font may display boxes. Guard decisions do not depend on the
-terminal font.
+Start Pi with `PI_MONO_FOOTER=text pi` for `DCG: checking`, `DCG: active` or
+`DCG: unavailable` followed by the failure policy. The default icons need
+**Nerd Font 3 or later**. Font choice never affects guard decisions.
 
 ## Requirements
 
@@ -229,7 +227,7 @@ Use a container, VM, sandbox, restricted credentials, backups, and review contro
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run -w packages/pi-dcg check
 npm run -w packages/pi-dcg test
 npm run -w packages/pi-dcg pack:dry-run

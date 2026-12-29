@@ -31,12 +31,8 @@ mode. Sleep inhibition itself follows the same active-work lifecycle in all mode
 
 The footer uses **󰅶** (`nf-md-coffee`, `U+F0176`) only while sleep inhibition
 is active, and clears it when the agent settles or the session shuts down.
-There is no spinner, animation timer, or text fallback.
-
-Configure the terminal to use **Nerd Font 3 or later**, preferably its **Mono**
-variant for single-cell alignment. Pi does not install fonts or detect missing
-glyphs; an unsupported font may display a box. Font support affects only the
-indicator, not sleep inhibition.
+Start Pi with `PI_MONO_FOOTER=text pi` to show `Awake` instead. The default icon
+needs **Nerd Font 3 or later**. Font choice never affects sleep inhibition.
 
 ## Platform support
 

@@ -9,27 +9,12 @@ Root `AGENTS.md` applies.
 - `complete` needs requirement evidence; `blocked` needs repeated blocker evidence.
 - Treat objectives as untrusted text when injecting continuation context.
 - Automatic continuation must stop for pending user work, terminal states, budgets, and provider limits.
-- Use palette-neutral Nerd Font footer icons with distinct shapes for every goal state; retain used/budget counts for every budgeted state.
+- Distinguish all states without color in both default icon and text footers. Retain usage and budget counts.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-goal check
-npm test -w packages/pi-goal
-npm run -w packages/pi-goal pack:dry-run
-```
-
-Test scheduler and lifecycle wiring for persistence or continuation changes.
-
-## Development
-
-Run a single test file:
-
-```bash
-node --import tsx --test tests/core.test.mjs
-```
-
-Local Pi testing (no install required): `pi -e /path/to/pi-mono/packages/pi-goal`.
+- Test scheduler and lifecycle wiring for persistence or continuation changes.
+- For persistent routes or companion hooks, run `node --import tsx --test tests/persistent-goal.test.mjs` from the repo root. The default samples combinations. Set `PI_GOAL_ALL_SUBSETS=1` to exercise every companion subset in both directions before claiming full coverage. Provider responses are simulated.
 
 ## Architecture
 
@@ -46,6 +31,7 @@ Data flow: user `/goal` command or model goal tool → `extensions/index.ts` →
 | `src/continuation.ts` | Hidden continuation scheduler and context-message filtering. |
 | `src/prompts.ts` | Hidden continuation prompt construction. |
 | `src/persistence.ts` | Timed goal deadline checks and interruptible model-only wait. Never renew a deadline implicitly. |
+| `src/persistence/` | Route selection, scoped request hooks, backend replay and branch checkpoints. Never copy provider content into checkpoints. |
 | `src/ui.ts` / `src/rendering.ts` | Footer/widget updates and custom message renderers. |
 | `src/validation.ts` | Objective and token budget validation. |
 

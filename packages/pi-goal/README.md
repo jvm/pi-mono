@@ -63,7 +63,21 @@ When the deadline passes, Pi pauses the goal at the next lifecycle check. To con
 
 The token budget still applies.
 
-This is client-managed, not OpenAI's persistent reasoning API. It works with your selected provider and reasoning level. Pi does not renew automatically, run a daemon, or restart cancelled work. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work. Long-running tasks can use substantial quota.
+`--persistent` selects a backend using Pi's current model, endpoint and authentication metadata. Check `/goal status` or the widget. **Provider persistence can increase API costs or subscription usage.** The extension never switches credentials, changes your saved thinking level or probes a provider.
+
+- **OpenAI:** GPT-6.3 Astra on the official Responses endpoint with a stored or environment API key uses [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning). OpenAI's hosted clock uses a 24-hour window even for a shorter `--time`. Pi enforces the earlier limit at lifecycle checks.
+- **Codex:** GPT-6.3 Astra with stored ChatGPT OAuth on `openai` or `openai-codex` uses Codex-style reasoning (`disabled` effort on the wire), scoped instructions, Pi time reminders and `goal_sleep`. This is not the hosted clock protocol.
+- **Client:** Other models, custom endpoints, uncertain credentials and incompatible requests keep ordinary provider reasoning. The goal, budget, wait tool and wall deadline still work.
+
+**Recovery.** Reloading, navigating the session tree and compacting keep the selected branch's wall deadline and budget. Pi checks the current provider again. For OpenAI, Pi restores the original hosted deadline from completed tool exchanges. If compaction removed an entire exchange, Pi keeps the deadline without repeating the tool. A missing result, a partial exchange, an unconfirmed renewal already sent to OpenAI, or a final answer ends hosted replay. Further goal turns use Client mode instead of silently starting another 24-hour window.
+
+Only `/goal renew` authorizes an extension or a new window. Pi does not run a daemon. Deadline checks stop goal-driven continuation, not a request already in flight, a pending tool result or unrelated work.
+
+No companion packages are required. Compatible versions of `pi-fast` and `pi-codex-compaction` skip their request changes for OpenAI and Codex persistence. They can ask `pi-goal:persistence-query:v1` on Pi's event bus with `{sessionId, provider, model, reply}`. The synchronous callback receives `openai` or `codex` during an eligible turn; no reply means no reservation.
+
+With a compatible `pi-processes`, a timed goal lets an armed background job wake Pi instead of spending turns waiting for it. A direct, final `process_wait` result restores ordinary continuation. Jobs started under an active goal cannot automatically restart it after a stop, limit or deadline. The job still runs and its retained output remains available. Keep the host running for idle delivery; in a one-shot client, wait for required results before exiting. Without the handshake, each extension schedules its own turns.
+
+Pi still controls tool availability and approvals. `pi-codex-tools` can change the editing tools shown to the model, `pi-dcg` can check shell launches, and `pi-insomnia` follows active runs, not idle waits. `pi-subs-usage` displays estimates; only a provider response, not a footer reading, can trigger the goal's provider-limit pause.
 
 ## Model tools
 
@@ -147,8 +161,10 @@ navigation retain a separate activation path because there may be no running
 boundary. Tree activation waits for navigation to finish. Each activation
 rechecks goal/session/branch identity, saved usage, idle state, and pending work.
 A real run or a goal/session/branch transition invalidates an obsolete activation.
-Resuming or reloading a session with an active goal can therefore restart it,
-including after an earlier cancellation.
+After cancellation or failed automatic compaction, the goal stays active but
+reload and tree navigation do not restart that branch. Send new input or run
+`/goal resume` to continue. Check uncertain external actions before retrying.
+The wall deadline still runs while interrupted or paused.
 
 Boundary proposals preserve other extensions' entries and continuation requests.
 The incoming `context.canContinue` describes the preview before the goal message:
@@ -176,17 +192,15 @@ The footer starts with **󰣉** (`nf-md-bullseye_arrow`, `U+F08C9`), followed by
 
 For example, `󰣉 󰐊 12k/50k` is an active goal with about 12,000 tokens used
 against a 50,000-token budget. Budget counts remain visible in every retained
-state, including paused and limited states. Without a budget, only the icons
-appear. Clearing the goal clears the footer.
+state, including paused and limited states. Clearing the goal clears the footer.
 
 The footer omits repeated labels and resume instructions; use `/goal status`
 for details and `/goal resume` to resume. Notifications and the active-goal
 widget remain in text. Icons use the terminal's default text color and carry
 state by shape, not stored ANSI colors.
 
-Configure the terminal to use **Nerd Font 3 or later**, preferably its **Mono**
-variant. There is no text footer option or missing-glyph detection; unsupported
-fonts may display boxes. Goal storage, accounting, and continuation are unchanged.
+Start Pi with `PI_MONO_FOOTER=text pi` for plain text, such as `Goal: active 12k/50k`.
+The default icons need **Nerd Font 3 or later**. Pi does not detect missing glyphs.
 
 Provider failure handling waits until Pi's own auto-retry has finished, so a failed attempt that Pi retries successfully never stops the goal. When a run still ends in error:
 
@@ -314,10 +328,11 @@ Environment flags:
 From the monorepo root:
 
 ```bash
-npm install
+npm ci
 npm run check --workspace packages/pi-goal
 npm test --workspace packages/pi-goal
 npm run pack:dry-run --workspace packages/pi-goal
+PI_GOAL_ALL_SUBSETS=1 node --import tsx --test tests/persistent-goal.test.mjs
 npm audit --omit=dev
 ```
 
@@ -326,6 +341,8 @@ serialization, and session trees with synthetic goals and mocked provider
 traffic. It checks direct and nested calls, codemode discovery, termination,
 reloads, model changes, and branch reconstruction without live credentials or
 provider requests.
+
+The optional subset sweep runs the seven companions above in every subset, in forward and reverse order, with and without `pi-goal`. It uses synthetic HTTP responses, policy decisions and sleep inhibition, and real managed shell processes.
 
 Accounting regressions also cover multi-level metered codemode calls, failed
 results, mocked cache warming and remote compaction, branch summaries, context
@@ -346,6 +363,7 @@ Run the focused lifecycle smoke test from the monorepo root:
 
 ```bash
 node --import tsx --test packages/pi-goal/tests/settlement-contract.test.mjs
+node --import tsx --test tests/persistent-goal.test.mjs
 ```
 
 Footer smoke test with a Nerd Font Mono: create a budgeted goal, pause it, and

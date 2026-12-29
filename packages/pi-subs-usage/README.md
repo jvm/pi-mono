@@ -116,7 +116,7 @@ The footer puts exhausted windows first. Crowded readings drop bars, then reset 
 
 Resolving `!command` API keys or headers can run a command synchronously and freeze the editor. The extension skips affected models and shows `[command auth unsupported]`. This applies to startup, automatic polls, and manual refreshes; `/subs-usage` does not override it.
 
-The check covers configured provider keys and headers, hidden model-specific headers and overrides, extension-registered configuration, and stored API-key commands. A command header on one model does not disable other models with safe auth. Provider-level commands disable monitoring for that provider's models, conservatively including a configured key command that another credential could supersede. The native OpenAI fallback checks the Codex quota source, not unused native credentials.
+The check covers configured provider keys and headers, hidden model-specific headers and overrides, extension-registered configuration, and stored API-key commands. A command in any matching chat model definition or override disables monitoring for that model, even if another header takes precedence. Other models with safe auth remain eligible. Provider-level commands disable monitoring for that provider's models, conservatively including a configured key command that another credential could supersede. The native OpenAI fallback checks the Codex quota source, not unused native credentials.
 
 Use Pi `/login`, an environment variable, or a literal key in Pi's normal private credential store for usage monitoring. Remove command-backed header overrides too. The extension does not change inference configuration, run commands to warm a cache, or reuse a different model's credentials. Pi's own inference and startup authentication can still execute commands outside this extension.
 
@@ -171,7 +171,7 @@ Native OpenAI research on 2026-10-10 confirmed that a valid Pi SIWC token succee
 From the repository root:
 
 ```bash
-npm install
+npm ci
 npm run -w packages/pi-subs-usage check
 npm test -w packages/pi-subs-usage
 npm run -w packages/pi-subs-usage smoke

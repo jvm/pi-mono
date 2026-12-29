@@ -1,18 +1,8 @@
 # Contributing
 
-## Development setup
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-dcg`.
 
-Run these commands from the repository root:
-
-```bash
-npm install
-npm run -w packages/pi-dcg check
-npm run -w packages/pi-dcg test
-```
-
-Pi loads the TypeScript files directly. You do not need a build step.
-
-## Local testing
+## Optional local installation
 
 Install the checkout into a temporary Pi project:
 
@@ -25,7 +15,7 @@ pi
 
 Run `/dcg` to verify binary discovery. Exercise safe and destructive fixtures only through `dcg test` or a disposable sandbox; do not run genuinely destructive commands to test the bridge.
 
-### Automated session and TUI smoke tests
+## Automated session and TUI smoke tests
 
 From the repository root:
 
@@ -52,10 +42,6 @@ An upstream fix must preserve input identity from the start of dispatch. Do not 
 
 ## Pull request checklist
 
-- Run `npm run -w packages/pi-dcg check`.
-- Run `npm run -w packages/pi-dcg test`.
-- Run `npm audit --omit=dev`.
-- Run `npm run -w packages/pi-dcg pack:dry-run` and inspect included files.
 - Update README and SECURITY for behavior, environment, process, or data-flow changes.
 - Update CHANGELOG for notable changes.
 - Keep examples free of credentials, command secrets, machine-specific paths, and local policy content.

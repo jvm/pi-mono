@@ -1,17 +1,9 @@
 # Contributing
 
-## Development setup
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-codex-image-gen`.
+Python 3 is required for CLI tests. No account or image quota is needed.
 
-Run these commands from `packages/pi-codex-image-gen`:
-
-```bash
-npm install
-npm run check
-```
-
-The package is source-distributed: Pi loads the TypeScript extension file directly. There is no build step for runtime use.
-
-## Local testing
+## Optional live testing
 
 To test a local installation, replace `<test-project>` and `/path/to/pi-mono` with your paths. Then run:
 
@@ -22,7 +14,7 @@ pi install -l /path/to/pi-mono/packages/pi-codex-image-gen
 pi
 ```
 
-Run `/login codex-images`, complete the ChatGPT browser login, and ask Pi to generate an image. Chat can stay on `openai` OAuth. Neither the Codex app nor Pi's legacy OAuth helpers are required.
+Only with approval to consume image quota, run `/login codex-images`, complete the ChatGPT browser login and follow one of the checks below. Chat can stay on `openai` OAuth.
 
 ### Image delivery smoke test
 
@@ -74,12 +66,12 @@ To test the extension for one session without changing your settings, run:
 pi -e /path/to/pi-mono/packages/pi-codex-image-gen
 ```
 
-To validate the Python CLI fallback without an API key:
+To validate the Python CLI fallback without an API key, run from `packages/pi-codex-image-gen`:
 
 ```bash
-uv run --no-project python3 skills/imagegen/scripts/image_gen.py generate --prompt "Test" --model gpt-image-2.5-flare --quality max --dry-run
-uv run --no-project python3 skills/imagegen/scripts/image_gen.py generate --prompt "Test" --background transparent --output-format png --dry-run
-uv run --no-project python3 skills/imagegen/scripts/remove_chroma_key.py --help
+python3 skills/imagegen/scripts/image_gen.py generate --prompt "Test" --model gpt-image-2.5-flare --quality max --dry-run
+python3 skills/imagegen/scripts/image_gen.py generate --prompt "Test" --background transparent --output-format png --dry-run
+python3 skills/imagegen/scripts/remove_chroma_key.py --help
 ```
 
 `npm test` requires Python 3 on PATH. CLI regression tests use only its standard library and make dry-run requests. Extension tests mock the backend; neither test path consumes image quota.
@@ -91,8 +83,6 @@ Optional live smoke test (requires explicit approval to use image quota): load t
 For auth compatibility, run the smoke test with `/login codex-images` while chat uses `openai` OAuth. Verify the provider appears in `/login`, not `/model`, and that Pi persists the image credential under its own ID. Check `details.provider: "codex-images"` and `details.transport: "codex-responses"`. If legacy Pi `openai-codex` is available, test it separately without owned image credentials; it should report `openai-codex` / `codex-responses`. With both logins, owned image OAuth wins. A selected auth failure must not switch accounts. With only chat OAuth or an API key, the tool must ask for `/login codex-images` before any image request.
 
 Test `/logout codex-images` without changing the chat login. On a remote/headless machine, test the full-redirect-URL fallback and callback-port conflicts. Never paste a callback into chat. Automated tests exercise actual provider registration, Pi login/storage/logout, PKCE/state, loopback/manual callbacks, cancellation, concurrent refresh, and image tool wiring using mocked token/image responses. They do not prove that a fresh live browser grant or a particular account supports the image endpoint.
-
-On October 2, 2026, the maintainer reported that the package-owned flow worked in a live smoke test. This is a user-confirmed result, not automated verification of every account or of the served image model.
 
 On October 2, 2026, live diagnostics with new `openai` plan-sharing OAuth rejected Responses image tools with `subscription_sharing_unsupported_capability`, and direct Images calls with `hardened_oauth_rule_missing`. OpenAI's [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) list image generation as unsupported. The same chat grant could call a local image function; separate image-capable Codex OAuth produced verified PNGs through both native Images and Codex Responses endpoints. These probes established the grant distinction, not a live test of this package-owned browser login.
 
@@ -117,14 +107,6 @@ Source references:
 - [Codex client headers](https://github.com/openai/codex/blob/4dcce4f0c47e0183e4b05ffcbb38b4fffb8b8042/codex-rs/login/src/auth/default_client.rs)
 
 Future probes should use a known-working control, one changed setting at a time, an invalid-model control for selection claims, and decoded output checks. Obtain a generation budget first, bound time/response sizes, disable automatic retries, and record only sanitized metadata. Do not repeat an ambiguous failed generation automatically.
-
-## Pull request checklist
-
-- Run `npm run check`.
-- Run `npm run pack:dry-run` and check the file list.
-- Update `README.md` if user-facing behavior changes.
-- Update `CHANGELOG.md` for notable changes.
-- Keep examples and paths generic; do not commit machine-specific paths or credentials.
 
 ## Coding guidelines
 

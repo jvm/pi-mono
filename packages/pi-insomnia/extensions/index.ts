@@ -30,7 +30,7 @@ export default function piInsomnia(
 
   pi.on("agent_start", async (_event, ctx) => {
     lastContext = ctx;
-    if (inhibitor.acquire()) setStatus(ctx, AWAKE_ICON);
+    if (inhibitor.acquire()) setStatus(ctx, process.env.PI_MONO_FOOTER === "text" ? "Awake" : AWAKE_ICON);
   });
 
   pi.on("agent_settled", async (_event, ctx) => {

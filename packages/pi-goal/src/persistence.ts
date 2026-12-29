@@ -10,13 +10,14 @@ export function expired(goal: GoalState | null): boolean {
 }
 
 /** Sleep inside the current tool turn. Never enqueue a second wake-up request. */
-export function registerClock(pi: ExtensionAPI, current: () => GoalState | null, refresh: (ctx: ExtensionContext) => void) {
+export function registerClock(pi: ExtensionAPI, current: () => GoalState | null, refresh: (ctx: ExtensionContext) => void,
+  providerExpired: (ctx: ExtensionContext) => boolean = () => false) {
   let wake: (() => void) | undefined;
   const interrupt = () => wake?.();
   pi.registerTool({
     name: SLEEP, label: "Wait for timed goal", exposure: "model-only", defaultActive: false,
     executionMode: "sequential",
-    description: "Wait for a known external event during a timed Pi goal. Interrupted by pending input, cancellation or deadline. Use process_wait for managed processes.",
+    description: "Wait for a known external event during a timed Pi goal. Interrupted by pending input, cancellation or deadline.",
     parameters: Type.Object({ duration_ms: Type.Integer({ minimum: 1, maximum: MAX_SLEEP_MS }) }, { additionalProperties: false }),
     async execute(_id, { duration_ms }, signal, _update, ctx) {
       refresh(ctx);
@@ -37,7 +38,7 @@ export function registerClock(pi: ExtensionAPI, current: () => GoalState | null,
             const active = current();
             if (signal?.aborted || active?.goalId !== goal?.goalId || active?.status !== "active" ||
               ctx.sessionManager.getSessionId() !== session || ctx.hasPendingMessages()) return finish("interrupted");
-            if (expired(active)) return finish("deadline");
+            if (expired(active) || providerExpired(ctx)) return finish("deadline");
             if (Date.now() - start >= duration_ms) finish("elapsed");
           } catch { finish("interrupted"); }
         }

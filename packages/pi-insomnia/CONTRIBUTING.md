@@ -1,17 +1,8 @@
 # Contributing
 
-## Development setup
+Follow the [workspace checks](../../CONTRIBUTING.md#development) for `pi-insomnia`. Tests inject the sleep inhibitor; neither macOS nor systemd is required.
 
-Run these commands from `packages/pi-insomnia`:
-
-```bash
-npm install
-npm run check
-```
-
-Pi loads the TypeScript files directly. You do not need a build step.
-
-## Local testing
+## Optional live test
 
 To test a local installation, replace `<test-project>` and `/path/to/pi-mono` with your paths. Then run:
 
@@ -27,15 +18,6 @@ To test the extension for one session without changing your settings, run:
 ```bash
 pi -e /path/to/pi-mono/packages/pi-insomnia --print "list loaded extensions"
 ```
-
-## Pull request checklist
-
-- Run `npm run check`.
-- Run `npm audit --omit=dev`.
-- Run `npm run pack:dry-run` and check the file list.
-- Update `README.md` if user-facing behavior changes.
-- Update `CHANGELOG.md` for notable changes.
-- Keep examples and paths generic; do not commit machine-specific paths, API keys, tokens, or provider config containing secrets.
 
 ## Coding guidelines
 

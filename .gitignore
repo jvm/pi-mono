@@ -34,3 +34,7 @@ coverage/
 .agents/
 .claude/
 .kata.local.toml
+.lavish/
+*.jsonl
+*.har
+*.cast

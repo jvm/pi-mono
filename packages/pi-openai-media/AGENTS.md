@@ -9,4 +9,4 @@
 
 ## Validation
 
-Run package check, tests and pack:dry-run. Exercise generated fixtures with FFmpeg. Use mocked Responses and Files endpoints; live calls require separate approval.
+Exercise generated fixtures with FFmpeg. Use mocked Responses and Files endpoints; live calls require separate approval.

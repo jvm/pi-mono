@@ -41,7 +41,9 @@ This contract is covered by real-host regression and render/smoke tests.
 Configured `!command` provider keys, provider/model headers, and stored API keys
 are skipped with `[command auth unsupported]`, even on manual refresh. Provider
 key commands are conservatively rejected even if another credential could override
-them. A model-specific command does not disable safe models of that provider.
+them. The check inspects all matching chat model definitions and overrides
+separately because header precedence varies across Pi releases. A model-specific
+command does not disable safe models of that provider.
 No command result is warmed, cached, or borrowed from another model. Checks use
 the live runtime/store rather than independently discovering credential files.
 Third-party stores must honor Pi's raw credential-read contract; arbitrary blocking

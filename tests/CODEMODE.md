@@ -2,17 +2,15 @@
 
 ## Decisions
 
-The user approved these outcomes before implementation:
+Initial implementation scope:
 
 - D1: Defer package-level deferred exposure. Keep direct defaults and test native discovery.
 - D2: Defer typed extraction. Add no inference backend or data destination.
 - D3: Defer image ledger normalization. Backend counters remain informational, not verified costs or quota.
 - D4: Characterize host defects and track upstream. Do not add private host patches.
-- Physical-terminal and macOS manual smoke: explicitly deferred by the user to
-  release testing. Automated real-selector, SDK, TUI/RPC fixture and native PTY
+- Physical-terminal and macOS manual checks were deferred to release testing.
+  Automated real-selector, SDK, TUI/RPC fixture and native PTY
   checks are not described as a human-operated terminal run.
-
-This work does not authorize publishing, pushing, image generation, or inference spend.
 
 These decisions describe the initial implementation batch. D1 was subsequently
 approved and implemented in `pi-web-kit`, then refined to automatic behavior:
@@ -24,11 +22,11 @@ remains subscription-only.
 
 ## Validation
 
-Pi 1.10.0 is now the only development and contract-test target. Older-host results
+Pi 1.12.0 is now the only development and contract-test target. Older-host results
 below are historical evidence, not an active support matrix.
 
 `npm run test:host` uses a disposable repository copy and installs synchronized
-Pi 1.10.0 dependencies there. Tests assert the resolved host version and path.
+Pi 1.12.0 dependencies there. Tests assert the resolved host version and path.
 The runner rejects older or floating targets. No dependency inputs in the
 working repository are changed by the runner.
 
@@ -47,13 +45,13 @@ measurements. These measurements do not predict latency, cost, or prompt-cache h
 | E | Real nested cached finder beyond inline content; cache-miss error without network; existing range, cache expiry, redaction and output-budget tests. |
 | F | Registered typed Scout listing, revision invalidation and public-field tests; compact/fallback prompt tests plus shared reload/tree/fork/skill composition contracts. |
 | G | Fixture-image direct/nested admission, failed-script typed recovery, missing files, cancelled queues/reload and quota-failed siblings; existing branch/manifest/fork and save tests. No live image calls. |
-| H | Existing exactly-once goal ledger/session tests run on Pi 1.10.0; actual image backend counters remain informational in a cross-package regression. No guessed charge or quota mapping. |
-| I | The Pi 1.10.0 host runs DCG/process exact-argument and UI contracts, goal accounting, codex native-edit contracts, and automatic compaction discovery/activation/reload/checkpoint tests. Shared prompt tests retain skill visibility controls. |
+| H | Existing exactly-once goal ledger/session tests run on Pi 1.12.0; actual image backend counters remain informational in a cross-package regression. No guessed charge or quota mapping. |
+| I | The Pi 1.12.0 host runs DCG/process exact-argument and UI contracts, goal accounting and persistence, codex native-edit contracts, and automatic compaction discovery/activation/reload/checkpoint tests. Shared prompt tests retain skill visibility controls. |
 | K | User-deferred under D2: no inference provider, extraction options or inference spend. |
 
 ### Host ownership
 
-The earlier-hook input-object replacement defect is reproduced in Pi 1.10.0
+The earlier-hook input-object replacement defect is reproduced in Pi 1.12.0
 by `pi-dcg/tests/session-contract.test.mjs`. Its owner is Pi tool dispatch:
 the checked `event.input` and executed arguments must have the same identity.
 Keep this characterization when proposing an upstream fix; do not remove it
@@ -93,7 +91,7 @@ responses that extend an already-waiting request's cooldown.
 Use `PI_OFFLINE=1 PI_TELEMETRY=0 npm run validate` for reproducible local
 acceptance without best-effort install telemetry entering fetch-count fixtures.
 These controls disable telemetry, not research providers. Run the isolated
-Pi 1.10.0 checks with `npm run test:host`.
+Pi 1.12.0 checks with `npm run test:host`.
 Run root validation and the isolated host checks sequentially on a shared host:
 their image OAuth fixtures use the same loopback callback port, 1455.
 
@@ -133,8 +131,8 @@ their image OAuth fixtures use the same loopback callback port, 1455.
 
 ## Release testing decision (2026-10-30)
 
-For these releases, the user approved publication after automated checks and
-waived the deferred human physical-terminal/macOS smoke test. It was not run.
+These releases relied on automated checks. The deferred physical-terminal
+and macOS manual checks were not run.
 Linux/macOS CI, native PTY tests and Pi 1.4.0 SDK/TUI fixtures remain the release
 evidence; they do not certify terminal pixels, IME or emulator image placement.
 

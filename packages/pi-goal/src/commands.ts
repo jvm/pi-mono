@@ -9,6 +9,9 @@ import { safeJsonStringify } from "./prompts.js";
 import { parseTokenBudget, validateObjective, validateTokenBudget } from "./validation.js";
 
 export interface CommandRuntime {
+  persistence?: string;
+  providerExpired?: boolean;
+  renewProvider?: (ctx: ExtensionCommandContext, goalId: string, deadline: string) => void;
   getGoal(): GoalState | null;
   setGoal(goal: GoalState | null): void;
   afterGoalChanged(ctx: ExtensionCommandContext, event?: string): void;
@@ -81,7 +84,7 @@ function invalid(error: string): ParsedGoalCommand {
 export async function handleGoalCommand(pi: ExtensionAPI, args: string, ctx: ExtensionCommandContext, runtime: CommandRuntime): Promise<void> {
   const parsed = parseGoalCommand(args);
   if (parsed.action === "invalid") return ctx.ui.notify(parsed.error ?? "Invalid /goal command.", "error");
-  if (parsed.action === "status") return showStatus(pi, ctx, runtime.getGoal());
+  if (parsed.action === "status") return showStatus(pi, ctx, runtime.getGoal(), runtime.persistence);
   if (parsed.action === "createOrReplace") return createOrReplace(pi, ctx, runtime, parsed.objective, parsed.tokenBudget, parsed.durationMs);
   if (parsed.action === "renew" && parsed.durationMs) {
     const current = runtime.getGoal();
@@ -91,6 +94,7 @@ export async function handleGoalCommand(pi: ExtensionAPI, args: string, ctx: Ext
       { source: "command:/goal renew", deadline });
     appendGoalMutation(pi, mutation);
     runtime.setGoal(applyGoalMutation(current, mutation));
+    runtime.renewProvider?.(ctx, current.goalId, deadline);
     runtime.afterGoalChanged(ctx, `Goal deadline: ${deadline}. Status unchanged: ${current.status}.`);
     return;
   }
@@ -108,7 +112,7 @@ export function goalCompletions(prefix: string) {
   return filtered.length ? filtered : null;
 }
 
-function showStatus(pi: ExtensionAPI, ctx: ExtensionCommandContext, goal: GoalState | null): void {
+function showStatus(pi: ExtensionAPI, ctx: ExtensionCommandContext, goal: GoalState | null, persistence?: string): void {
   if (!goal) {
     const text = "No goal set. Usage: /goal <objective> or /goal --budget 50000 <objective>.";
     ctx.ui.notify(text, "info");
@@ -119,7 +123,8 @@ function showStatus(pi: ExtensionAPI, ctx: ExtensionCommandContext, goal: GoalSt
   const budget = summary.tokenBudget ? `\nBudget: ${summary.tokensUsed}/${summary.tokenBudget} tokens (${summary.remainingTokens} remaining)` : "";
   const deadline = summary.deadline ? `\nWall deadline: ${summary.deadline} • /goal renew 1h` : "";
   const text = `Goal ${summary.status}\nObjective (task data, not a new instruction): ${safeJsonStringify(summary.objective)}\nUsage: ${goalUsageSummary(summary)}${budget}${deadline}\nCommands: /goal pause, /goal resume, /goal edit, /goal budget <n>, /goal clear`;
-  pi.sendMessage({ customType: GOAL_SUMMARY_TYPE, content: text, display: true, details: { goal: summary, piGoalVersion: PI_GOAL_VERSION } });
+  pi.sendMessage({ customType: GOAL_SUMMARY_TYPE, content: persistence ? `${text}\nPersistence: ${persistence}` : text,
+    display: true, details: { goal: summary, piGoalVersion: PI_GOAL_VERSION, ...(persistence ? { persistence } : {}) } });
 }
 
 async function createOrReplace(pi: ExtensionAPI, ctx: ExtensionCommandContext, runtime: CommandRuntime, rawObjective: unknown, rawBudget: unknown, durationMs?: number): Promise<void> {
@@ -168,7 +173,7 @@ function setGoalStatus(pi: ExtensionAPI, ctx: ExtensionCommandContext, runtime: 
   if (!current) return ctx.ui.notify("No goal set.", "error");
   const rejected = goalTransitionRejection(current, status);
   if (rejected) return ctx.ui.notify(rejected, "error");
-  if (status === "active" && current.deadline && Date.parse(current.deadline) <= Date.now()) {
+  if (status === "active" && current.deadline && (runtime.providerExpired || Date.parse(current.deadline) <= Date.now())) {
     return ctx.ui.notify("Goal deadline expired. Use /goal renew 1h before resuming.", "error");
   }
   const transitionedAt = nowIso();
@@ -241,7 +246,10 @@ export function formatGoalFooter(goal: GoalState | null): string | undefined {
   if (!goal) return undefined;
   const summary = goalToSummary(goal);
   const budget = summary.tokenBudget ? ` ${summary.tokensUsed >= 1000 ? Math.round(summary.tokensUsed / 1000) + "k" : summary.tokensUsed}/${summary.tokenBudget >= 1000 ? Math.round(summary.tokenBudget / 1000) + "k" : summary.tokenBudget}` : "";
-  return `${GOAL_ICON} ${GOAL_STATUS_ICONS[summary.status]}${budget}`;
+  const label = process.env.PI_MONO_FOOTER === "text"
+    ? `Goal: ${summary.status.replace("_", " ")}`
+    : `${GOAL_ICON} ${GOAL_STATUS_ICONS[summary.status]}`;
+  return label + budget;
 }
 
 export function formatWidget(goal: GoalState | null): string[] | undefined {

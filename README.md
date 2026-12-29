@@ -6,6 +6,10 @@ A collection of extensions for the [Pi](https://pi.dev) coding agent. Each exten
 
 Use Node.js 22.19.0 or later. Extensions run with your permissions. Before you install an extension, review its source and security notes.
 
+For plain-text terminal indicators instead of the default icons in Goal, Fast, DCG and Insomnia, start Pi with `PI_MONO_FOOTER=text pi`. Each extension supports this independently.
+
+At startup, extensions report their name, version and runtime information to the project maintainer at `mocito.dev` once per version. Pi's `--offline` mode disables this. To opt out without going offline, set `PI_TELEMETRY=0` or `"enableInstallTelemetry": false` in global Pi settings.
+
 Choose a package from the [index](#find-a-package). For example, to give Pi a goal that lasts across turns, install `@mocito/pi-goal`:
 
 ```bash
@@ -72,32 +76,7 @@ Use the exact package name in the install command. Select a package below for se
 
 ## Development
 
-This repo uses npm workspaces. Run commands from the repository root unless package-specific docs say otherwise.
-
-Pi supplies the runtime. The [development baseline](./CONTRIBUTING.md#development) explains which host the workspace tests cover.
-
-```bash
-npm ci
-npm run validate
-npm run test:host
-```
-
-`npm run validate` checks package structure and types. It also runs tests, checks production dependencies for vulnerabilities, and previews the npm packages.
-
-To work on one extension, use its workspace path. This also applies to scoped packages:
-
-```bash
-npm run -w packages/pi-goal check
-npm test -w packages/pi-goal
-npm run -w packages/pi-goal pack:dry-run
-pi -e ./packages/pi-goal
-```
-
-See [Contributing](./CONTRIBUTING.md) and each package's development notes for additional checks.
-
-Wait for `npm run validate` to finish before you run `npm run test:host`.
-Both test suites use the same local port for image OAuth callbacks.
-The host test uses a temporary installation of the pinned Pi version.
+See [Contributing](./CONTRIBUTING.md#development) for workspace setup, focused checks and CI. To try a checkout in Pi without installing it, run `pi -e ./packages/pi-goal` from the repository root, substituting the desired workspace.
 
 ## Security
 
@@ -107,25 +86,7 @@ Never commit API keys, tokens, auth headers, local Pi settings, provider configu
 
 ## Publishing
 
-Maintainers publish each workspace independently. The root npm package is private. Before release, check the package's version, changelog, and `pack:dry-run` output. GitHub release tags use `<package>@<version>`, including the npm scope when present.
-
-The publish workflow reads `packages/<package-slug>/package.json`. It checks that the tag version matches the package version. It then runs `npm publish --workspace packages/<package-slug> --provenance --access public`.
-
-For a new npm package, sign in to npm as a maintainer. Publish the first version before you configure GitHub trusted publishing. This first release has no CI provenance.
-
-The workflow checks npm before each release. It skips an existing version only if the local and published tarballs have the same SHA-512 hash. A different hash or a registry error stops the release.
-
-To release a package from Pi, use the project command:
-
-```text
-/release-package <package> <version>
-```
-
-The command finds publishable workspaces in `packages/*/package.json`. It does not call the agent.
-
-1. Review the validation and release commands before you confirm.
-2. During validation, press **Esc** if you need to stop after the current check. Pi will not stage, commit, tag, or push. It restores only the version files that have not changed since preparation.
-3. If validation succeeds, Pi starts the release automatically. It creates the tag, pushes it, and creates the GitHub release. You cannot cancel this step.
+Maintainers release workspaces independently. See [Maintaining](./MAINTAINING.md) for Pi upgrades, release checks and publishing.
 
 ## License
 

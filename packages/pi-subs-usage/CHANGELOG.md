@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+
+### Fixed
+
+- Prevent background and manual quota checks from running credential commands in conflicting model headers, including Pi 1.12 overrides and duplicate model definitions.
+
 ### Changed
 
 - Improved the clarity and consistency of user and contributor documentation.

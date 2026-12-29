@@ -15,8 +15,4 @@ Root `AGENTS.md` applies.
 
 ## Validation
 
-```bash
-npm run -w packages/pi-codex-tools check
-npm test -w packages/pi-codex-tools
-npm run -w packages/pi-codex-tools pack:dry-run
-```
+Run `tests/tui-contracts.test.mjs` at the root for renderer changes. Check both native and grammar tool visibility when switching models.

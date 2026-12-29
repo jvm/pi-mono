@@ -28,12 +28,7 @@
 
 ## Validation
 
-```bash
-npm run -w packages/pi-subs-usage check
-npm test -w packages/pi-subs-usage
-npm run -w packages/pi-subs-usage smoke
-npm run -w packages/pi-subs-usage pack:dry-run
-```
+For provider changes run `npm run -w packages/pi-subs-usage smoke`.
 
 `smoke` uses Pi's actual loader, auth resolver, TUI event bindings, and command dispatcher with synthetic credentials and mocked HTTP. The entrypoint tests cover all supported services, background preloading, query-free provider/model switching, per-model auth isolation, command rejection without subprocess execution, private metadata compatibility, logout/auth changes, cancellation, timing, non-TUI modes, and Hyper exclusion.
 
