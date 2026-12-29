@@ -91,6 +91,19 @@ export default function piProcesses(pi: ExtensionAPI): void {
   let panel: ProcessManager | undefined;
   let lifetime = new AbortController();
   const completion = new CompletionCoordinator(() => panel?.schedule());
+  function announceWake(ctx: ExtensionContext, id: string, task: number) {
+    // Optional synchronous handshake. No command, output or process handle
+    // crosses the bus. Only this task can claim a future wake.
+    let registering = true;
+    pi.events?.emit("pi-processes:background-armed:v1", {
+      sessionId: ctx.sessionManager.getSessionId(),
+      pending: () => completion.taskId === task && completion.armed > 0,
+      guard: (check: unknown) => {
+        if (registering && typeof check === "function") completion.guard(id, () => check() === true);
+      },
+    });
+    registering = false;
+  }
   const cards = new LiveProcessCards();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   let lastUserEntry: string | undefined;
@@ -341,6 +354,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
       } finally { clearInterval(progress); attachment.dispose(); }
       const armed = mode === "background" && rt.canArm(data.session_id) && completion.arm(data.session_id, task);
       if (armed) {
+        announceWake(ctx, data.session_id, task);
         completion.observe(_id, [data.session_id]);
         scheduleWake(ctx);
       }
