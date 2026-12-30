@@ -1,16 +1,27 @@
 # Contributing
 
-Follow the [workspace checks](../../CONTRIBUTING.md#development) and
-[Code of Conduct](./CODE_OF_CONDUCT.md). From the repository root:
+Follow the [workspace checks](https://github.com/jvm/pi-mono/blob/main/CONTRIBUTING.md#development)
+for `pi-codex-transport`. The package tests use synthetic credentials and
+make no live provider calls.
 
-```sh
-npm ci
+## Development
+
+Run these commands from the repository root, not from an installed npm package:
+
+```bash
 export PI_TELEMETRY=0
+npm ci
 npm run -w packages/pi-codex-transport check
 npm test -w packages/pi-codex-transport
 npm run -w packages/pi-codex-transport pack:dry-run
 npm run test:host
 ```
+
+For documentation and packaging changes, run `npm run validate:packages`.
+Check that `banner.png` renders in the README and is included in the tarball.
+Keep the banner at 1100 × 550 pixels and omit private image metadata.
+
+## Regression tests
 
 Use synthetic accounts and in-memory peers. The entry tests use Pi's actual
 loader, provider and `ws` framing with an in-memory HTTPS upgrade. Session
@@ -23,10 +34,22 @@ host, verify signal ownership, queue selection, request projection, retries,
 abort, reload and disposal with the installed host. Never reimplement tool
 execution or automatically replay a steer after a missing acknowledgement.
 
-Live checks are optional and billable. Obtain explicit permission and a
+## Optional live checks
+
+Live checks can consume API credit or subscription quota. Obtain explicit permission and a
 response limit first. Use an empty disposable workspace, a fixed synthetic
 system prompt and a separate session for each authentication route. Count
-automatic successors, tools and retries. Steer during reasoning, check one
-user entry per prompt, separate usage and an empty queue, then verify the
-original reference on the next turn. Repeat with cancellation and Fast only
-if approved. Never print raw frames, headers, provider errors or signatures.
+automatic successors, tool continuations and retries against the limit.
+Never print raw frames, headers, provider errors or signatures.
+
+1. Give the model a synthetic reference word. Steer during reasoning and
+   check for one user entry per prompt, separate usage and an empty queue.
+2. Ask for the reference word on the next turn to check history replay.
+3. If approved, steer as a harmless fixture tool starts. For a pending steer,
+   verify one tool execution and a continuation containing only its result.
+4. Test cancellation, compaction and Fast only if approved. Distinguish the
+   requested service tier from the tier the provider reports.
+
+## Code of conduct
+
+Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

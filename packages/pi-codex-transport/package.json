@@ -17,10 +17,22 @@
   "keywords": [
     "pi-package", "pi-extension", "pi", "openai", "codex", "websocket", "steering"
   ],
-  "pi": { "extensions": ["./index.ts"] },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
   "files": [
-    "index.ts", "extensions", "src", "README.md", "LICENSE", "CHANGELOG.md",
-    "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md"
+    "index.ts",
+    "extensions",
+    "src",
+    "banner.png",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md"
   ],
   "scripts": {
     "check": "tsc --noEmit",

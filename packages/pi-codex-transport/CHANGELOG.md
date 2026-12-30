@@ -6,4 +6,8 @@
 
 ### Added
 
-- WebSocket streaming and native mid-response steering for supported OpenAI and Codex sessions, with Pi's ordinary queue as fallback.
+- Steer a running GPT-6 response in Pi with Codex, Sign in with ChatGPT or an OpenAI API key. Keep Pi's normal queue when live steering is unavailable.
+- Stream supported GPT-5 and GPT-6 requests over WebSockets and send only new items when the conversation and settings match.
+- Keep separate usage for each response and continue after tool calls without sending an accepted correction twice.
+- Coordinate steering with server compaction, Fast mode and goal limits. Preserve encrypted reasoning and checkpoint replay through Pi's session history.
+- Inspect the last transport event with `/codex-transport` and select `auto`, `socket` or `off` at startup. Stop on uncertain delivery instead of silently resending a request.
