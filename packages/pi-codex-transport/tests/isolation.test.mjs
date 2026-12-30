@@ -1,0 +1,315 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate as tick } from "node:timers/promises";
+import { AgentSession } from "@earendil-works/pi-coding-agent";
+import { requestBody } from "../../../tests/codex-harness.mjs";
+import fast from "../../pi-fast/extensions/index.ts";
+import goal from "../../pi-goal/extensions/index.ts";
+import { reconstructGoalState } from "../../pi-goal/src/state.ts";
+import { activeSession, observeProvider, observeSteering } from "../src/host.ts";
+import { automatic, closeReasoning, created, fixture, FixtureSocket, openReasoning, reasoning,
+  sse, steerOn, terminal, text } from "./fixture.mjs";
+
+const options = { timeout: 8000 };
+const reply = (ws, id, parent, value = id) => ws.receive(created(id, parent), ...terminal(id, [text(value, `msg_${id}`)]));
+const http = () => sse(created("resp_http"), ...terminal("resp_http", [text("http")]));
+const contents = h => h.history().filter(m => m.role === "assistant").map(m => m.content.at(-1)?.text);
+const users = b => b.input.filter(i => i.role === "user").map(i => i.content[0].text);
+
+for (const route of ["key", "signin", "codex"]) {
+  for (const transport of ["websocket-cached", "websocket", "auto", "sse"]) {
+    test(`${route}: ${transport} honors the host preference and uses the latest eligible prefix only`, options, async t => {
+      let n = 0;
+      const h = await fixture(t, { route, settings: { transport }, http, send(body, ws) {
+        reply(ws, `resp_${++n}`, body.previous_response_id);
+      } });
+      for (const prompt of ["one", "two", "three"]) await h.session.prompt(prompt);
+      if (transport === "sse") {
+        assert.deepEqual(contents(h), ["http", "http", "http"]);
+        assert.equal(h.sent.length, 0);
+        assert.equal(h.requests.length, 3);
+        return;
+      }
+      assert.deepEqual(contents(h), ["resp_1", "resp_2", "resp_3"]);
+      assert.deepEqual(h.requests, []);
+      assert.equal(h.sockets.length, 1);
+      assert.deepEqual(h.sent.map(b => b.previous_response_id), transport === "websocket"
+        ? [undefined, undefined, undefined] : [undefined, "resp_1", "resp_2"]);
+      assert.deepEqual(users(h.sent[2]), transport === "websocket" ? ["one", "two", "three"] : ["three"]);
+    });
+  }
+
+  test(`${route}: connect failure falls back before send with original headers and payload`, options, async t => {
+    let dials = 0;
+    const h = await fixture(t, { route, dial(url, opts) {
+      dials++;
+      const ws = new FixtureSocket(url, opts, undefined, false);
+      queueMicrotask(() => ws.emit("error", Error("private proxy diagnostics")));
+      return ws;
+    }, first: [pi => {
+      pi.on("before_provider_headers", ({ headers }) => { headers["x-test"] = "fixture"; });
+      pi.on("before_provider_request", ({ payload }) => ({ ...payload, metadata: { origin: "test" } }));
+    }], http });
+    await h.session.prompt("one");
+    assert.equal(dials, 1);
+    assert.equal(h.transport.available, false);
+    assert.equal(h.transport.status, "HTTP fallback");
+    assert.equal(h.requests.length, 1);
+    const { init } = h.requests[0];
+    assert.equal(init.redirect, "error");
+    assert.equal(new Headers(init.headers).get("x-test"), "fixture");
+    assert.deepEqual(requestBody(init).metadata, { origin: "test" });
+    assert.deepEqual(users(requestBody(init)), ["one"]);
+    assert.deepEqual(contents(h), ["http"]);
+    assert.doesNotMatch(JSON.stringify(h.history()), /private proxy/);
+  });
+
+  test(`${route}: previous_response_not_found retries once with full input, never a partial steer`, options, async t => {
+    let n = 0;
+    const h = await fixture(t, { route, send(body, ws) {
+      if (++n === 2) ws.receive({ type: "error", error: { code: "previous_response_not_found" } });
+      else reply(ws, `resp_${n}`, body.previous_response_id);
+    } });
+    await h.session.prompt("one");
+    await h.session.prompt("two");
+    assert.deepEqual(h.sent.map(b => b.previous_response_id), [undefined, "resp_1", undefined]);
+    assert.deepEqual(users(h.sent[2]), ["one", "two"]);
+    assert.deepEqual(contents(h), ["resp_1", "resp_3"]);
+    assert.deepEqual(h.requests, []);
+  });
+
+  test(`${route}: tree navigation drops the abandoned branch and its cached identity`, options, async t => {
+    let n = 0;
+    const h = await fixture(t, { route, send(body, ws) { reply(ws, `resp_${++n}`, body.previous_response_id); } });
+    await h.session.prompt("one");
+    const leaf = h.manager.getLeafId();
+    await h.session.prompt("abandon");
+    assert.equal(h.sent[1].previous_response_id, "resp_1");
+    assert.equal((await h.session.navigateTree(leaf)).cancelled, false);
+    assert.equal(h.sockets[0].readyState, 3);
+    await h.session.prompt("three");
+    assert.equal(h.sent[2].previous_response_id, undefined);
+    assert.deepEqual(users(h.sent[2]), ["one", "three"]);
+    assert.doesNotMatch(JSON.stringify(h.sent[2]), /resp_2|abandon/);
+    assert.equal(h.sockets.length, 2);
+  });
+
+  test(`${route}: terminal-only encrypted reasoning is replayable on the next turn`, options, async t => {
+    const partial = { type: "reasoning", id: reasoning.id, summary: [] };
+    const h = await fixture(t, { route, send(body, ws) {
+      if (body.type === "response.create") ws.receive(created("resp_a"),
+        { type: "response.output_item.added", output_index: 0, item: partial });
+      else ws.receive({ type: "response.steer.accepted", steer: { id: "s", previous_response_id: "resp_a" } },
+        { ...closeReasoning, item: partial }, ...terminal("resp_a", [], "steered", { output: [reasoning] }),
+        created("resp_b", "resp_a"), ...terminal("resp_b", [text("new")]));
+    } });
+    steerOn(h);
+    await h.session.prompt("initial");
+    assert.deepEqual(JSON.parse(h.history()[1].content[0].thinkingSignature), reasoning);
+    assert.equal(h.history().at(-1).content[0]?.text, "new", h.history().at(-1).errorMessage);
+    assert.equal(h.sent.length, 2);
+  });
+
+  test(`${route}: changes to final request headers force a new connection`, options, async t => {
+    let n = 0;
+    const h = await fixture(t, { route, first: [pi => {
+      pi.on("before_provider_headers", ({ headers }) => { headers["x-test-project"] = `project-${n}`; });
+    }], send(body, ws) { reply(ws, `resp_${++n}`, body.previous_response_id); } });
+    await h.session.prompt("one");
+    await h.session.prompt("two");
+    assert.equal(h.sockets.length, 2);
+    assert.equal(h.sockets[0].readyState, 3);
+    assert.deepEqual(h.sockets.map(s => s.options.headers["x-test-project"]), ["project-0", "project-1"]);
+    assert.equal(h.sent[1].previous_response_id, undefined);
+    assert.deepEqual(users(h.sent[1]), ["one", "two"]);
+  });
+
+  test(`${route}: a credential change before enqueue keeps the correction off the old socket`, options, async t => {
+    let n = 0;
+    const h = await fixture(t, { route, send(body, ws) {
+      if (!n++) return openReasoning(ws);
+      if (body.type === "response.steer") return automatic(ws);
+      reply(ws, "resp_b", body.previous_response_id);
+    } });
+    steerOn(h, "thinking_start", async () => {
+      await h.credentials.modify(h.model.provider, async current => current.type === "oauth"
+        ? { ...current, access: `${current.access}2` } : { ...current, key: "sk-fixture-other" });
+      await h.session.steer("new account only");
+      await tick();
+      h.sockets[0].receive(closeReasoning, ...terminal("resp_a"));
+    });
+    await h.session.prompt("initial");
+    assert.deepEqual(h.sent.map(b => b.type), ["response.create", "response.create"]);
+    assert.equal(h.sockets.length, 2);
+    assert.notEqual(h.sockets[0].options.headers.authorization, h.sockets[1].options.headers.authorization);
+    assert.equal(h.sent[1].previous_response_id, undefined);
+    assert.deepEqual(users(h.sent[1]), ["initial", "new account only"]);
+    assert.equal(h.history().at(-1).stopReason, "stop");
+  });
+
+  test(`${route}: a known incomplete reason is not an ambiguous write`, options, async t => {
+    const h = await fixture(t, { route, send(_body, ws) {
+      ws.receive(created("resp_a"), ...terminal("resp_a", [], "content_filter"));
+    } });
+    await h.session.prompt("initial");
+    const message = h.history().at(-1);
+    assert.equal(message.stopReason, "error");
+    assert.equal(message.rawStopReason, "incomplete.content_filter");
+    assert.match(message.errorMessage, /content_filter/);
+    assert.equal(message.usage.totalTokens, 100);
+    assert.equal(h.sent.length, 1);
+    assert.deepEqual(h.requests, []);
+  });
+
+  test(`${route}: a WebSocket protocol status reaches Pi once, without raw diagnostics`, options, async t => {
+    const statuses = [];
+    const h = await fixture(t, { route, first: [goal, pi => {
+      pi.on("after_provider_response", ({ status }) => statuses.push(status));
+    }], send(_body, ws) {
+      ws.receive({ type: "error", status: 429, error: { code: null, message: "private diagnostic contents" } });
+    } });
+    await h.session.prompt("/goal --budget 500 fixture");
+    await h.session.prompt("initial");
+    assert.deepEqual(statuses, [429]);
+    assert.equal(reconstructGoalState(h.manager.getBranch()).status, "usage_limited");
+    assert.doesNotMatch(JSON.stringify([h.history(), h.events]), /private diagnostic contents/);
+    assert.equal(h.sent.length, 1);
+    assert.deepEqual(h.requests, []);
+  });
+
+  for (const [code, status] of [["invalid_api_key", "paused"], ["insufficient_quota", "usage_limited"],
+    ["rate_limit_exceeded", "usage_limited"], ["usage_limit_reached", "usage_limited"],
+    ["subscription_sharing_usage_limit_exceeded", "usage_limited"]]) {
+    test(`${route}: ${code} reaches goal settlement, never the quoted prompt`, options, async t => {
+      const h = await fixture(t, { route, first: [goal], send(_body, ws) {
+        ws.receive({ type: "error", error: { code, message: "private diagnostic contents" } });
+      } });
+      await h.session.prompt("/goal --budget 500 fixture");
+      await h.session.prompt("one");
+      const branch = h.manager.getBranch();
+      assert.doesNotMatch(JSON.stringify([branch, h.events]), /private diagnostic contents/);
+      assert.equal(h.sent.length, 1);
+      assert.equal(h.history().find(m => m.role === "assistant").stopReason, "error");
+      assert.equal(reconstructGoalState(branch).status, status);
+      assert.deepEqual(h.requests, []);
+    });
+  }
+}
+
+test("credential rotation and model changes never attach to an old response", options, async t => {
+  let n = 0;
+  const h = await fixture(t, { send(body, ws) { reply(ws, `resp_${++n}`, body.previous_response_id); } });
+  await h.session.prompt("one");
+  await h.runtime.setRuntimeApiKey("openai", "sk-fixture-rotated");
+  await h.session.prompt("two");
+  assert.notEqual(h.sockets[0].options.headers.authorization, h.sockets[1].options.headers.authorization);
+  await h.session.setModel(h.runtime.getModel("openai", "gpt-6-astra"));
+  await h.session.prompt("three");
+  assert.equal(h.sockets.length, 3);
+  assert.deepEqual(h.sockets.map(s => s.readyState), [3, 3, 1]);
+  assert.deepEqual(h.sent.map(b => b.previous_response_id), [undefined, undefined, undefined]);
+  assert.deepEqual(users(h.sent[2]), ["one", "two", "three"]);
+  assert.equal(h.sent[2].model, "gpt-6-astra");
+  h.session.dispose();
+  assert.equal(h.sockets.at(-1).readyState, 3);
+});
+
+for (const change of ["credential", "effort", "Fast", "model", "context edit"]) {
+  test(`a committed steer is not silently replayed after ${change} drift`, options, async t => {
+    let moved = false;
+    const h = await fixture(t, { first: [fast, pi => pi.on("turn_end", async (event, ctx) => {
+      if (moved) return;
+      moved = true;
+      if (change === "credential") await h.runtime.setRuntimeApiKey("openai", "sk-fixture-rotated");
+      if (change === "effort") h.session.setThinkingLevel("low");
+      if (change === "Fast") await h.session.prompt("/fast on");
+      if (change === "model") await h.session.setModel(h.runtime.getModel("openai", "gpt-6-astra"));
+      if (change === "context edit") {
+        const targetId = ctx.sessionManager.getBranch().find(e => e.message?.role === "user").id;
+        return { entries: [{ type: "context_edit", targetId, replacement: null }] };
+      }
+    })], send(body, ws) {
+      if (moved) return reply(ws, "resp_wrong");
+      if (body.type === "response.create") return openReasoning(ws);
+      automatic(ws);
+    } });
+    steerOn(h);
+    await h.session.prompt("initial");
+    assert.equal(moved, true);
+    assert.deepEqual(h.sent.map(b => b.type), ["response.create", "response.steer"]);
+    assert.equal(h.sockets.length, 1);
+    assert.deepEqual(h.requests, []);
+    assert.equal(h.history().at(-1).stopReason, "aborted");
+    assert.equal(h.sockets[0].readyState, 3);
+  });
+}
+
+for (const change of ["Fast", "effort"]) {
+  test(`${change} toggled before enqueue uses a new request with the new setting`, options, async t => {
+    let n = 0;
+    const h = await fixture(t, { first: [fast], send(body, ws) {
+      if (!n++) return openReasoning(ws);
+      reply(ws, "resp_b", body.previous_response_id);
+    } });
+    steerOn(h, "thinking_start", async () => {
+      if (change === "Fast") await h.session.prompt("/fast on");
+      else h.session.setThinkingLevel("low");
+      await h.session.steer("change");
+      await tick();
+      h.sockets[0].receive(closeReasoning, ...terminal("resp_a"));
+    });
+    await h.session.prompt("initial");
+    assert.deepEqual(h.sent.map(b => b.type), ["response.create", "response.create"]);
+    if (change === "Fast") {
+      assert.equal(h.sent[1].service_tier, "fast");
+      assert.equal(h.sent[1].previous_response_id, undefined);
+    } else assert.equal(h.sent[1].input.at(-1).reasoning.effort, "low");
+    assert.equal(h.history().at(-1).stopReason, "stop");
+  });
+}
+
+test("parallel SDK sessions share a runtime, not a socket, queue, listener or continuation", options, async t => {
+  const started = Promise.withResolvers();
+  let active = 0;
+  const send = async (body, ws) => {
+    if (body.type === "response.steer") return automatic(ws);
+    if (++active === 2) started.resolve();
+    await started.promise;
+    openReasoning(ws);
+  };
+  const a = await fixture(t, { send });
+  const b = await fixture(t, { runtime: a.runtime, send, noMock: true });
+  const provider = a.runtime.getProvider("openai");
+  const before = provider.streamSimple;
+  steerOn(a, "thinking_start", () => a.session.steer("left"));
+  steerOn(b, "thinking_start", () => b.session.steer("right"));
+  await Promise.all([a.session.prompt("A"), b.session.prompt("B")]);
+  assert.deepEqual(a.sent.flatMap(users), ["A", "left"]);
+  assert.deepEqual(b.sent.flatMap(users), ["B", "right"]);
+  assert.equal(provider.streamSimple, before);
+  assert.equal(a.sockets.length, 1);
+  assert.equal(b.sockets.length, 1);
+  assert.equal(a.requests.length, 0);
+  a.session.dispose();
+  assert.equal(a.sockets[0].readyState, 3);
+  assert.equal(b.sockets[0].readyState, 1);
+});
+
+test("host guards leave unrelated providers, queues and prototype descriptors intact", () => {
+  const { signal } = new AbortController();
+  const proto = AgentSession.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, "getActiveToolNames");
+  assert.equal(activeSession({ getActiveTools() { throw Error("not bound"); } }, { signal }), undefined);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(proto, "getActiveToolNames"), descriptor);
+  assert.equal(observeSteering({ signal, steer() {} }, signal, assert.fail), undefined);
+  assert.equal(observeProvider(Object.freeze({ streamSimple: assert.fail }), signal, assert.fail), undefined);
+  const original = () => "ordinary";
+  const provider = { streamSimple: original };
+  const stop = observeProvider(provider, signal, () => "ours");
+  assert.equal(provider.streamSimple({}, {}, { signal }), "ours");
+  assert.equal(provider.streamSimple({}, {}, { signal: new AbortController().signal }), "ordinary");
+  assert.equal(provider.streamSimple({}, {}), "ordinary");
+  const other = provider.streamSimple = () => "other";
+  stop();
+  assert.equal(provider.streamSimple, other);
+});

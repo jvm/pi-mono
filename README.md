@@ -46,6 +46,7 @@ Use the exact package name in the install command. Select a package below for se
 | Need | Package | What it adds |
 | --- | --- | --- |
 | Request faster processing | [pi-fast](./packages/pi-fast) | `/fast` requests Fast mode on supported OpenAI models. Costs or quota use can change. |
+| Change direction mid-response | [pi-codex-transport](./packages/pi-codex-transport) | Send queued steering to a running GPT-6 response over WebSockets with Codex, ChatGPT sign-in or an OpenAI API key. |
 | Check subscription limits | [pi-subs-usage](./packages/pi-subs-usage) | See usage in the footer and compare configured subscriptions with `/subs-usage`. |
 | Apply edits across files | [pi-codex-tools](./packages/pi-codex-tools) | Adds `apply_patch` for OpenAI and Codex models that support grammar tools. |
 | Compact long conversations | [pi-codex-compaction](./packages/pi-codex-compaction) | Supported OpenAI and Codex requests can create a checkpoint without a separate summary call. |
