@@ -87,15 +87,44 @@ export class Preconnect {
   }
 }
 
-/** One connection, one reader. A successor can arrive before Pi has even
- * persisted its parent. Bound both the intervening frames and each frame. */
+export interface Channel {
+  readonly writable: boolean;
+  read(signal: AbortSignal, timeout: number): Promise<Item>;
+  send(text: string): void;
+  close(): void;
+}
+
+class Inbox {
+  frames: { item: Item; size: number }[] = [];
+  wake?: () => void;
+
+  wait(signal: AbortSignal, timeout: number, stop: () => void): Promise<void> {
+    if (this.wake || signal.aborted) throw new SocketError();
+    return new Promise<void>(resolve => {
+      const timer = setTimeout(stop, timeout);
+      this.wake = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", stop);
+        this.wake = undefined;
+        resolve();
+      };
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+}
+
+/** One reader per stream. Keep a single aggregate buffer budget, including
+ * the automatic successor that can arrive before Pi persists its parent. */
 export class Socket {
   private readonly started = Date.now();
   private readonly ws: WebSocket;
   private readonly agent?: HttpsAgent;
-  private frames: Buffer[] = [];
+  private main = new Inbox();
+  private lanes = new Map<string, Inbox | null>();
+  private active = 0;
+  private count = 0;
   private bytes = 0;
-  private wake?: () => void;
+  onLoss?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private ended = false;
   private opened = false;
@@ -122,48 +151,71 @@ export class Socket {
         }
       }
     });
-    this.ws.once("open", () => { this.opened = true; this.wake?.(); });
+    this.ws.once("open", () => { this.opened = true; this.main.wake?.(); });
     this.ws.on("message", (data, binary) => {
       if (this.ended) return;
       if (binary || !Buffer.isBuffer(data) || data.length > MAX_FRAME ||
-          this.bytes + data.length > MAX_BUFFER || this.frames.length >= MAX_EVENTS) return this.close();
-      this.frames.push(data);
+          this.bytes + data.length > MAX_BUFFER || this.count >= MAX_EVENTS) return this.close();
+      let item: unknown;
+      try { item = JSON.parse(data.toString("utf8")); }
+      catch { return this.close(); }
+      if (!record(item) || typeof item.type !== "string") return this.close();
+      const id = item.stream_id;
+      const inbox = id == null ? this.main : typeof id === "string" ? this.lanes.get(id) : undefined;
+      if (inbox === undefined) return this.close();
+      if (!inbox) return; // Detached stream. Never recycle its id.
+      inbox.frames.push({ item, size: data.length });
+      this.count++;
       this.bytes += data.length;
-      if (this.bytes >= MAX_FRAME || this.frames.length >= MAX_EVENTS / 2) this.ws.pause();
-      this.wake?.();
+      if (this.bytes >= MAX_FRAME || this.count >= MAX_EVENTS / 2) this.ws.pause();
+      inbox.wake?.();
     });
     this.ws.on("error", () => this.close());
     this.ws.once("close", () => {
       // A server can close immediately after a complete response. Let the
       // reader drain frames already received, but never send on it again.
-      this.ended = true;
-      this.wake?.();
-      this.agent?.destroy();
+      this.end();
     });
   }
 
   get writable() { return this.opened && !this.ended && this.ws.readyState === WebSocket.OPEN; }
-  get buffered() { return this.frames.length > 0; }
+  get buffered() { return this.main.frames.length > 0; }
   get reusable() { return this.writable && !this.buffered && Date.now() - this.started < MAX_AGE; }
 
   async open(signal: AbortSignal, timeout: number) {
-    if (!this.ended && !this.opened) await this.wait(signal, timeout);
+    if (!this.ended && !this.opened) await this.main.wait(signal, timeout, () => this.close());
     if (!this.writable || signal.aborted) throw new SocketError();
   }
 
-  private wait(signal: AbortSignal, timeout: number): Promise<void> {
-    if (this.wake || signal.aborted) throw new SocketError();
-    return new Promise<void>(resolve => {
-      const stop = () => this.close();
-      const timer = setTimeout(stop, timeout);
-      this.wake = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", stop);
-        this.wake = undefined;
-        resolve();
-      };
-      signal.addEventListener("abort", stop, { once: true });
-    });
+  // OpenAI allows 16 concurrent streams including the default and 32
+  // distinct named streams per connection. Reserve the default for Pi.
+  lane() {
+    if (!this.writable || this.active >= 15 || this.lanes.size >= 32 || Date.now() - this.started >= MAX_AGE) return;
+    const id = `pi_${this.lanes.size + 1}`;
+    const inbox = new Inbox();
+    this.lanes.set(id, inbox);
+    this.active++;
+    const owner = this;
+    const close = () => {
+      if (!this.lanes.get(id)) return;
+      this.lanes.set(id, null);
+      this.active--;
+      for (const frame of inbox.frames) this.release(frame.size);
+      inbox.frames = [];
+      inbox.wake?.();
+    };
+    return {
+      id, close,
+      get writable() { return owner.writable && !!owner.lanes.get(id); },
+      send(text: string) {
+        if (!this.writable) throw new SocketError();
+        owner.send(text);
+      },
+      read: (signal: AbortSignal, timeout: number) => {
+        if (!this.lanes.get(id)) throw new SocketError();
+        return this.receive(inbox, signal, timeout, close);
+      },
+    };
   }
 
   send(text: string) {
@@ -173,37 +225,50 @@ export class Socket {
     this.ws.send(text, error => { if (error) this.close(); });
   }
 
-  async read(signal: AbortSignal, timeout: number): Promise<Item> {
-    if (!this.ended && !this.frames.length) await this.wait(signal, timeout);
-    const frame = this.frames.shift();
+  read(signal: AbortSignal, timeout: number) {
+    return this.receive(this.main, signal, timeout, () => this.close());
+  }
+
+  private async receive(inbox: Inbox, signal: AbortSignal, timeout: number, stop: () => void): Promise<Item> {
+    if (!this.ended && !inbox.frames.length) await inbox.wait(signal, timeout, stop);
+    const frame = inbox.frames.shift();
+    if (frame) this.release(frame.size);
     if (!frame || signal.aborted) throw new SocketError();
-    this.bytes -= frame.length;
-    if (!this.ended && this.ws.isPaused && this.bytes < MAX_FRAME / 2 && this.frames.length < MAX_EVENTS / 4) {
+    return frame.item;
+  }
+
+  private release(size: number) {
+    this.bytes -= size;
+    this.count--;
+    if (!this.ended && this.ws.isPaused && this.bytes < MAX_FRAME / 2 && this.count < MAX_EVENTS / 4) {
       this.ws.resume();
     }
-    try {
-      const data: unknown = JSON.parse(frame.toString("utf8"));
-      if (record(data) && typeof data.type === "string" && data.stream_id == null) return data;
-    } catch { /* Never include provider frames in exceptions. */ }
-    throw new SocketError();
   }
 
   park() {
     this.use();
-    this.timer = setTimeout(() => this.close(), IDLE);
+    this.timer = setTimeout(() => this.active ? this.park() : this.close(), IDLE);
     this.timer.unref();
   }
 
   use() { clearTimeout(this.timer); }
 
-  close() {
-    this.use();
-    this.frames = [];
-    this.bytes = 0;
-    this.wake?.();
+  private end() {
     if (this.ended) return;
+    this.use();
     this.ended = true;
-    this.ws.terminate();
+    this.main.wake?.();
+    for (const inbox of this.lanes.values()) inbox?.wake?.();
     this.agent?.destroy();
+    this.onLoss?.();
+  }
+
+  close() {
+    this.main.frames = [];
+    for (const inbox of this.lanes.values()) if (inbox) inbox.frames = [];
+    this.bytes = this.count = 0;
+    if (this.ended) return;
+    this.end();
+    this.ws.terminate();
   }
 }

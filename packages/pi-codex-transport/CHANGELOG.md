@@ -7,6 +7,8 @@
 - Start TLS automatically while Pi prepares a submitted request. No warmup command or extra model request is needed.
 - Save `codexTransport.mode` and `codexTransport.warmup` in Pi settings. Choose `auto`, `manual` or `off` for warmup, or override it with `--codex-transport-warmup`. Use `/codex-transport warm` for an optional earlier start.
 - Inspect socket reuse, incremental requests, JSON bytes avoided, full replays and HTTP fallback reasons with `/codex-transport`.
+- Prepare a replacement connection during tool execution after a disconnect. Record input usage from `generate: false` separately. Set `codexTransport.serverWarmup` to `off` to skip this request.
+- Multiplex compatible concurrent API-key requests without sharing conversation history. Set `codexTransport.multiplex` to `off` to keep them separate.
 
 ### Changed
 

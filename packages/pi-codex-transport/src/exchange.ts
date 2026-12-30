@@ -4,7 +4,7 @@ import type { Queue } from "./host.js";
 import {
   baseline, MAX_FRAME, record, steerable, steerInput, type Baseline, type Item, type RequestBody,
 } from "./protocol.js";
-import { Socket, SocketError } from "./socket.js";
+import { type Channel, SocketError } from "./socket.js";
 
 type Submission = { messages: AgentMessage[]; input: Item[]; id?: string };
 export interface Successor {
@@ -72,11 +72,12 @@ export class Exchange {
   reason?: string;
   status?: number;
 
-  constructor(private socket: Socket, private body: RequestBody, private controls: Controls) {
+  constructor(private socket: Channel, private body: RequestBody, private controls: Controls) {
     this.disabled = !controls.queue || !steerable(body);
   }
 
   get submitted() { return this.submissions.length > 0; }
+  get hasCalls() { return this.calls; }
 
   async pump() {
     const { queue, signal } = this.controls;

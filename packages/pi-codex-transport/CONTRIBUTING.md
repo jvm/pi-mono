@@ -39,7 +39,8 @@ execution or automatically replay a steer after a missing acknowledgement.
 Live checks can consume API credit or subscription quota. Obtain explicit permission and a
 response limit first. Use an empty disposable workspace, a fixed synthetic
 system prompt and a separate session for each authentication route. Count
-automatic successors, tool continuations and retries against the limit.
+automatic successors, tool continuations, retries, named streams and
+`generate: false` preparations against the limit.
 Never print raw frames, headers, provider errors or signatures.
 
 1. Give the model a synthetic reference word. Steer during reasoning and
@@ -49,6 +50,14 @@ Never print raw frames, headers, provider errors or signatures.
    verify one tool execution and a continuation containing only its result.
 4. Test cancellation, compaction and Fast only if approved. Distinguish the
    requested service tier from the tier the provider reports.
+5. To test server preparation, drop the connection **after** a completed
+   tool request. Keep the synthetic tool busy while Pi prepares the prefix.
+   Verify zero output, a usage entry and a linked continuation. A healthy
+   connection must not send a preparation request.
+6. With an API key, start a second SDK request during the main response.
+   Use the same session, signal, model and provider options, but different
+   synthetic prompts. Check both answers, one socket, distinct streams and
+   no change to the main continuation. Test subscription bypass offline.
 
 ### Comparing transports
 

@@ -1,5 +1,6 @@
 import { lazyStream, type AssistantMessageEvent, type Provider, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { Exchange, errorCode, type Controls, type Successor } from "./exchange.js";
+import { prefix, prepare, type Preparation } from "./prewarm.js";
 import {
   createFrame, delta, digest, eligible, handshake, matchTurn, MAX_FRAME, record, routes,
   type Baseline, type Item, type RequestBody, type Route,
@@ -14,6 +15,8 @@ type Fallback = "request shape" | "upgrade headers" | "frame size" | "proxy poli
 class Counters {
   opened = 0;
   warmed = 0;
+  parallel = 0;
+  prepared = 0;
   reused = 0;
   incremental = 0;
   bytesAvoided = 0;
@@ -113,6 +116,10 @@ export class Transport {
   private saved?: Baseline;
   private successor?: Successor;
   private exchange?: Exchange;
+  private recover?: () => void;
+  private recovery?: AbortController;
+  private tools = 0;
+  private nextRecovery = 0;
   private cooldown = 0;
   private stats = new Counters();
   status = "idle";
@@ -136,6 +143,7 @@ export class Transport {
       this.socket?.reusable ? "ready" : this.prepared?.state ?? "closed";
     return `WebSocket: ${state}. Opened: ${s.opened} (${s.warmed} prewarmed). Reused: ${s.reused}.\n` +
       `Incremental requests: ${s.incremental}. JSON bytes avoided: ${s.bytesAvoided}. Full replays: ${s.replays}.\n` +
+      `Server preparations: ${s.prepared}. Parallel requests: ${s.parallel}.\n` +
       `HTTP fallbacks: ${s.fallbacks}${s.lastFallback ? ` (last: ${s.lastFallback})` : ""}.`;
   }
 
@@ -143,10 +151,12 @@ export class Transport {
     this.close();
     this.stats = new Counters();
     this.cooldown = 0;
+    this.nextRecovery = 0;
     this.status = "idle";
   }
 
   close() {
+    this.endTurn();
     this.prepared?.close();
     this.prepared = undefined;
     this.socket?.close();
@@ -157,11 +167,95 @@ export class Transport {
   }
 
   endRun() {
+    this.endTurn();
     if (this.successor || this.exchange || this.prepared?.automatic) this.close();
   }
 
+  startTool() {
+    this.tools++;
+    if (!this.recover || !this.socket) return;
+    if (!this.socket.writable) this.recover();
+    else this.socket.onLoss = this.recover;
+  }
+
+  endTool() {
+    if (!this.tools || --this.tools) return;
+    // A turn may run several tools sequentially. Keep an unused candidate
+    // for the next one, but never start work in the gap between them.
+    if (this.socket) this.socket.onLoss = undefined;
+    this.recovery?.abort();
+  }
+
+  endTurn() {
+    if (this.socket) this.socket.onLoss = undefined;
+    this.tools = 0;
+    this.recover = undefined;
+    this.recovery?.abort();
+    this.recovery = undefined;
+  }
+
+  // An independent SDK request has its own serializer, response and abort
+  // lifecycle. It never inherits the conversation's previous_response_id.
+  parallel(next: Stream, [model, context, options]: Parameters<Stream>, active: () => boolean) {
+    const socket = this.socket;
+    if (!socket?.writable || this.pending || !options?.signal || !options.sessionId || options.fetch ||
+        options.transport === "sse" || options.cacheRetention === "none" || options.disableContinuation ||
+        !options.apiKey?.startsWith("sk-")) return next(model, context, options);
+    const { signal, sessionId } = options;
+    let exchange: Exchange | undefined;
+    let detach: (() => void) | undefined;
+    let attempted = false;
+    let bypass = false;
+    const send: typeof fetch = async (url, init) => {
+      if (attempted || signal.aborted || init?.signal?.aborted || String(url) !== routes.openai.http ||
+          init?.method !== "POST") return uncertain();
+      const original = () => {
+        bypass = true;
+        return globalThis.fetch(url, { ...init, redirect: "error" });
+      };
+      if (bypass || socket !== this.socket || this.pending || !active() || typeof init.body !== "string" ||
+          Buffer.byteLength(init.body) > MAX_FRAME - 1024) return original();
+      const identity = handshake("openai", model.id, sessionId, init.headers);
+      const proxy = proxySettings({ ...process.env, ...options.env });
+      if (!identity || proxy === false || digest([identity.key, proxy]) !== socket.key ||
+          identity.headers.get("authorization") !== `Bearer ${options.apiKey}`) return original();
+      let body: unknown;
+      try { body = JSON.parse(init.body); } catch { return original(); }
+      if (!eligible(body, model.id)) return original();
+      const lane = socket.lane();
+      if (!lane) return original();
+      detach = lane.close;
+      const scope = init.signal ? AbortSignal.any([signal, init.signal]) : signal;
+      const limit = timeout(options.timeoutMs, 300_000);
+      exchange = new Exchange(lane, body, {
+        signal: scope, timeout: limit, safe: () => false, sameAccount: async () => false,
+        interrupt() {}, status() {},
+      });
+      attempted = true;
+      try {
+        lane.send(createFrame("openai", { ...body, stream_id: lane.id }));
+        this.stats.parallel++;
+        const first = await lane.read(scope, limit);
+        return await streamResponse(exchange.events(first), socket, lane.close);
+      } catch {
+        lane.close();
+        return uncertain();
+      }
+    };
+    const source = next(model, context, {
+      ...options, fetch: send,
+      onResponse: (response, selected) => options.onResponse?.(exchange?.status
+        ? { ...response, status: exchange.status } : response, selected),
+    });
+    // A provider callback can fail before it consumes the response body.
+    // Retire that reader even if the SDK never calls ReadableStream.cancel.
+    const release = () => detach?.();
+    void source.result().then(release, release);
+    return source;
+  }
+
   stream(provider: Route, next: Stream, [model, context, options]: Parameters<Stream>,
-    controls: Omit<Controls, "timeout" | "status">, autoWarmup = false) {
+    controls: Omit<Controls, "timeout" | "status">, autoWarmup = false, preparation?: Preparation) {
     if (!options?.sessionId || !options.signal || options.fetch || options.disableContinuation ||
         options.transport === "sse" || !this.available || this.exchange) return next(model, context, options);
     const request = { ...options, signal: options.signal, sessionId: options.sessionId };
@@ -226,6 +320,7 @@ export class Transport {
       if (signal.aborted || !this.socket) { this.close(); return uncertain(); }
       used = true;
       const socket = this.socket;
+      const body = payload;
       if (reused) stats.reused++;
       socket.use();
       const abort = () => { if (this.socket === socket) this.close(); };
@@ -241,8 +336,30 @@ export class Transport {
         }
         this.saved = exchange.saved;
         this.successor = exchange.successor;
-        if (!this.successor && (request.cacheRetention === "none" || !socket.writable)) this.close();
-        else socket.park();
+        if (preparation && exchange.hasCalls && !this.successor && !exchange.submitted && exchange.saved && !proxy &&
+            request.apiKey && identity.headers.get("authorization") === `Bearer ${request.apiKey}` &&
+            request.transport !== "websocket" && request.cacheRetention !== "none" && Date.now() >= this.nextRecovery) {
+          const stable = prefix(body);
+          if (stable) this.recover = () => {
+            if (!this.tools || this.socket !== socket || this.recovery || request.signal.aborted) return;
+            this.recover = socket.onLoss = undefined;
+            const controller = this.recovery = new AbortController();
+            const scope = AbortSignal.any([controller.signal, request.signal, AbortSignal.timeout(8000)]);
+            // At most one background attempt per minute, including rejections.
+            this.nextRecovery = Date.now() + 60_000;
+            void prepare(provider, model, key, identity.headers, stable, this.dial, scope, preparation).then(result => {
+              if (!result) return;
+              if (scope.aborted || this.socket !== socket || !this.tools) return result.socket.close();
+              this.socket = result.socket;
+              this.saved = result.saved;
+              this.socket.park();
+              stats.opened++;
+              stats.prepared++;
+            }).catch(() => { /* Preparation never owns the next real generation. */ });
+          };
+        }
+        if (!this.successor && (request.cacheRetention === "none" || (!socket.writable && !this.recover))) this.close();
+        else if (socket.writable) socket.park();
       };
       exchange = this.exchange = new Exchange(socket, payload, {
         ...controls, timeout: timeout(request.timeoutMs, 300_000), status: value => { this.status = value; },

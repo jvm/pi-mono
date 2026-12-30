@@ -51,6 +51,28 @@ Set `codexTransport.warmup` to `manual` to disable automatic setup, or `off`
 to disable both forms. Pi supplies global and trusted project settings;
 `--codex-transport-warmup` overrides them for the current process.
 
+**Server warmup** is separate from TLS setup. If the connection is lost
+after a completed tool call, an active tool can overlap one authenticated
+`generate: false` request. The extension rechecks the account before the
+upgrade and again before sending. It reuses the already submitted request
+settings, leading instructions and tool declarations. These may contain
+private project details. It excludes user messages, tool results and
+encrypted history. No pending steering input is sent by this path.
+An attempt lasts at most eight seconds, with a one-minute cooldown. A
+completed preparation can consume input tokens. Pi records returned usage
+without a synthetic conversation turn. An interrupted request may still
+consume quota even if no usage arrives. To prevent these requests, set
+`codexTransport.serverWarmup` to `off`.
+
+**Multiplexing** shares a connection, not a response ID or conversation.
+The default stream belongs to Pi. Only independent requests in the same
+active run with matching API-key identity and headers can open named streams.
+At most 15 can run alongside Pi; a socket admits 32 distinct names in total.
+All streams share the receive limits below. A canceled reader detaches;
+its name is never reused, and late packets are discarded. Detaching cannot
+cancel provider work or charges. A connection failure can affect all readers.
+Set `codexTransport.multiplex` to `off` to keep these requests separate.
+
 The socket uses `HTTPS_PROXY` or `ALL_PROXY` and respects `NO_PROXY`
 (lowercase variants take precedence). HTTP and HTTPS proxies require
 Node.js 22.21 or later in the 22.x series, or Node.js 24.5 or later.

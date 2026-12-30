@@ -3,6 +3,7 @@ import test from "node:test";
 import { baseline, createFrame, delta, eligible, handshake, matchTurn, MAX_FRAME, MAX_STEER,
   route, routes, steerable, steerInput } from "../src/protocol.ts";
 import { proxySettings as proxy, Socket, SocketError } from "../src/socket.ts";
+import { prefix } from "../src/prewarm.ts";
 import { Transport } from "../src/transport.ts";
 import { FixtureSocket, text } from "./fixture.mjs";
 
@@ -16,6 +17,19 @@ const request = { model: "gpt-6.3-astra", store: false, stream: true, input: [qu
 const saved = baseline(request, "resp_one", [text("yes")]);
 const full = { ...request, input: [...request.input, answer, question, update] };
 const bearer = { authorization: "Bearer fixture" };
+
+test("prepare only leading instructions and tools, never messages, checkpoints or special modes", () => {
+  const head = [{ role: "developer", content: "system" }, { type: "additional_tools", tools: [] }];
+  const body = { ...full, input: [...head, ...full.input, { role: "developer", content: "later" }] };
+  assert.deepEqual(prefix(body), { ...body, input: head });
+  assert.equal(prefix(request), undefined);
+  for (const changes of [{ service_tier: "fast" }, { service_tier: "priority" }, { tool_choice: "required" },
+    { context_management: [{ type: "compaction" }] }, { reasoning: { effort: "persistent" } },
+    { input: [...head, { type: "compaction", encrypted_content: "fixture" }] },
+    { input: [...head, { type: "reasoning_deadline" }] }]) {
+    assert.equal(prefix({ ...body, ...changes }), undefined);
+  }
+});
 
 test("exact built-in model, API and endpoint only; never infer a route from a URL", () => {
   for (const [provider, { api, base }] of Object.entries(routes)) {
@@ -223,4 +237,48 @@ test("socket: idle expiry and proactive rotation before the server's one-hour li
   socket.park();
   t.mock.timers.tick(240_000);
   assert.equal(socket.writable, false);
+});
+
+test("socket: isolate cancellation, ordered reads, retired ids and connection limits", async t => {
+  const { socket, peer, signal } = await connected(t);
+  const lanes = Array.from({ length: 15 }, () => socket.lane());
+  assert.equal(new Set(lanes.map(lane => lane.id)).size, 15);
+  assert.equal(socket.lane(), undefined);
+  const [a, b] = lanes;
+  const child = new AbortController();
+  const canceled = a.read(child.signal, 1000);
+  const other = b.read(signal, 1000);
+  const main = socket.read(signal, 1000);
+  child.abort();
+  peer.receive({ type: "ignored", stream_id: a.id }, { type: "b1", stream_id: b.id },
+    { type: "main" }, { type: "b2", stream_id: b.id });
+  await assert.rejects(canceled, SocketError);
+  assert.equal((await main).type, "main");
+  assert.equal((await other).type, "b1");
+  assert.equal((await b.read(signal, 100)).type, "b2");
+  assert.equal(socket.reusable, true);
+  for (const lane of lanes) lane.close();
+  const ids = lanes.map(l => l.id);
+  for (let i = 15; i < 32; i++) {
+    const lane = socket.lane();
+    ids.push(lane.id);
+    lane.close();
+  }
+  assert.equal(new Set(ids).size, 32);
+  assert.equal(socket.lane(), undefined);
+  assert.equal(socket.reusable, true);
+});
+
+test("socket: all streams share backpressure and closing the socket wakes every reader", async t => {
+  const { socket, peer, signal } = await connected(t);
+  const a = socket.lane(), b = socket.lane();
+  for (let i = 0; i < 4096; i++) peer.receive({ type: "event", stream_id: i % 2 ? a.id : b.id });
+  assert.equal(peer.isPaused, true);
+  a.close();
+  b.close();
+  assert.equal(peer.isPaused, false);
+  const child = socket.lane().read(signal, 1000);
+  const main = socket.read(signal, 1000);
+  socket.close();
+  await Promise.all([assert.rejects(child, SocketError), assert.rejects(main, SocketError)]);
 });

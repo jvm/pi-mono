@@ -50,6 +50,253 @@ function enableAuto(t) {
   });
 }
 
+function lookup(execute) {
+  return pi => pi.registerTool({ name: "lookup", label: "Lookup", description: "Test",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      await execute();
+      return { content: [{ type: "text", text: "result" }], details: {} };
+    },
+  });
+}
+
+const prepared = () => [created("warm"), ...terminal("warm", [], undefined, {
+  usage: { input_tokens: 32, input_tokens_details: { cached_tokens: 12 }, output_tokens: 0, total_tokens: 32 },
+})];
+
+for (const route of ["key", "signin", "codex"]) {
+  test(`${route}: recover a lost context while Pi runs a tool, without replaying user input`, options, async t => {
+    tlsPeer(t);
+    const h = await fixture(t, { route, tools: ["lookup"], first: [lookup(async () => {
+      h.sockets[0].terminate();
+      await tick();
+    })], send(body, ws) {
+      if (body.generate === false) {
+        const [start, done] = prepared();
+        ws.receive({ type: "codex.response.metadata" }, { type: "codex.rate_limits" }, start,
+          { type: "response.in_progress", response: start.response }, { type: "response.metadata" },
+          { type: "responsesapi.websocket_timing" }, done);
+      }
+      else if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+      else reply(ws, "final", body.previous_response_id);
+    } });
+    enableAuto(t);
+    await h.session.prompt("original");
+    assert.equal(h.sent.length, 3);
+    const [original, warm, next] = h.sent;
+    assert.equal(warm.generate, false);
+    assert.deepEqual(users(warm), []);
+    assert.deepEqual(warm.input, original.input.slice(0, warm.input.length));
+    assert.equal(next.previous_response_id, "warm");
+    assert.deepEqual(users(next), ["original"]);
+    assert.equal(next.input.filter(i => i.type === "function_call_output").length, 1);
+    assert.equal(h.sockets.length, 2);
+    assert.equal(h.turns.length, 2);
+    const records = h.manager.getBranch().filter(e => e.type === "usage");
+    assert.equal(records.length, 1);
+    assert.equal(records[0].kind, "codex-transport-prewarm");
+    assert.equal(records[0].usage.input, 20);
+    assert.equal(records[0].usage.cacheRead, 12);
+    assert.equal(records[0].usage.output, 0);
+    assert.match(h.transport.report(), /Server preparations: 1/);
+  });
+}
+
+function parallel(h, override = {}) {
+  return h.runtime.streamSimple(h.model, {
+    messages: [{ role: "user", content: "independent", timestamp: Date.now() }],
+  }, { sessionId: h.manager.getSessionId(), signal: h.session.agent.signal, reasoning: "medium",
+    timeoutMs: 300_000, ...override }).result();
+}
+
+test("a prepared prefix cannot follow a credential change", options, async t => {
+  tlsPeer(t);
+  const h = await fixture(t, { tools: ["lookup"], first: [lookup(async () => {
+    h.sockets[0].terminate();
+    await tick();
+    await h.runtime.setRuntimeApiKey("openai", "sk-new-fixture");
+  })], send(body, ws) {
+    if (body.generate === false) ws.receive(...prepared());
+    else if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+    else reply(ws, "final", body.previous_response_id);
+  } });
+  enableAuto(t);
+  await h.session.prompt("original");
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.sockets.length, 3);
+  assert.equal(h.sockets[1].readyState, 3);
+  assert.equal(h.sent[2].previous_response_id, undefined);
+  assert.deepEqual(users(h.sent[2]), ["original"]);
+  assert.match(h.transport.report(), /Server preparations: 1/);
+});
+
+test("server preparation: the next real turn does not wait for outstanding authorization", options, async t => {
+  tlsPeer(t);
+  const waiting = Promise.withResolvers();
+  const h = await fixture(t, { tools: ["lookup"], first: [lookup(async () => {
+    const resolve = h.runtime.getAuth.bind(h.runtime);
+    t.mock.method(h.runtime, "getAuth", async (...args) => {
+      await waiting.promise;
+      return resolve(...args);
+    }, { times: 1 });
+    h.sockets[0].terminate();
+    await tick();
+  })], send(body, ws) {
+    if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+    else reply(ws, "final", body.previous_response_id);
+  } });
+  enableAuto(t);
+  try { await h.session.prompt("original"); }
+  finally { waiting.resolve(); }
+  await tick();
+  assert.equal(h.sockets.length, 2);
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[1].previous_response_id, undefined);
+  assert.equal(contents(h).at(-1), "final");
+});
+
+test("server preparation: a completed tool call and lost socket before tool start are recoverable", options, async t => {
+  tlsPeer(t);
+  const h = await fixture(t, { tools: ["lookup"], first: [lookup(tick)], send(body, ws) {
+    if (body.generate === false) ws.receive(...prepared());
+    else if (h.sent.length === 1) {
+      ws.receive(created("first"), ...terminal("first", [call()]));
+      ws.terminate();
+    } else reply(ws, "final", body.previous_response_id);
+  } });
+  enableAuto(t);
+  await h.session.prompt("original");
+  assert.equal(h.sockets.length, 2);
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.sent[2].previous_response_id, "warm");
+});
+
+test("API-key multiplex: interleaved SDK and main responses keep separate usage, output and continuation", options, async t => {
+  let side;
+  const h = await fixture(t, { http, send(body, ws) {
+    if (body.stream_id) {
+      const tagged = e => ({ ...e, stream_id: body.stream_id });
+      ws.receive(tagged(created("other")), ...terminal("first", [text("main")]),
+        ...terminal("other", [text("separate")]).map(tagged));
+    } else if (h.sent.length === 1) {
+      ws.receive(created("first"));
+      side = parallel(h);
+      void side.then(() => { if (!h.sent[1]) ws.receive(...terminal("first", [text("main")])); });
+    } else reply(ws, "final", body.previous_response_id);
+  } });
+  await h.session.prompt("original");
+  const result = await side;
+  assert.equal(result.content.at(-1)?.text, "separate");
+  assert.equal(result.usage.totalTokens, 100);
+  assert.equal(h.requests.length, 0);
+  await h.session.prompt("again");
+  assert.equal(h.sockets.length, 1);
+  assert.deepEqual(users(h.sent[1]), ["independent"]);
+  assert.equal(h.sent[1].previous_response_id, undefined);
+  assert.equal(h.sent[2].previous_response_id, "first");
+  assert.deepEqual(contents(h), ["main", "final"]);
+  assert.match(h.transport.report(), /Parallel requests: 1/);
+});
+
+for (const reason of ["signin", "off", "flag off", "different session", "different signal", "header change",
+  "cache disabled", "isolated", "explicit SSE", "different timeout"]) {
+  test(`multiplex bypass: ${reason} keeps the SDK request separate`, options, async t => {
+    let result;
+    const h = await fixture(t, { http, route: reason === "signin" ? "signin" : "key", tools: ["lookup"],
+      settings: { codexTransport: { multiplex: reason === "off" ? "off" : "auto" } },
+      flags: reason === "flag off" ? { "codex-transport-multiplex": "off" } : {},
+      first: [lookup(async () => {
+        result = await parallel(h, {
+          "different session": { sessionId: "another" },
+          "different signal": { signal: new AbortController().signal },
+          "header change": { headers: { "x-fixture": "changed" } },
+          "cache disabled": { cacheRetention: "none" },
+          isolated: { disableContinuation: true },
+          "explicit SSE": { transport: "sse" },
+          "different timeout": { timeoutMs: 2000 },
+        }[reason]);
+      })],
+      send(body, ws) {
+        if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+        else reply(ws, "final", body.previous_response_id);
+      } });
+    await h.session.prompt("original");
+    assert.equal(result?.content.at(-1)?.text, "http");
+    assert.equal(h.sent.length, 2);
+    assert.equal(h.sent[1].previous_response_id, "first");
+    assert.equal(h.requests.length, 1);
+    assert.match(h.transport.report(), /Parallel requests: 0/);
+  });
+}
+
+for (const issue of ["rejected", "wrong response", "missing terminal", "callback failed"]) {
+  test(`multiplex: ${issue} on a named stream does not retry or poison the conversation`, options, async t => {
+    let result;
+    const h = await fixture(t, { http, tools: ["lookup"], first: [lookup(async () => {
+      result = await parallel(h, issue === "callback failed" ? { onResponse() { throw Error("fixture"); } } : {});
+      if (issue === "callback failed") {
+        await tick();
+        const ws = h.sockets[0];
+        for (let i = 0; i < 8193; i++) ws.receive({ type: "late", stream_id: h.sent[1].stream_id });
+      }
+    })], send(body, ws) {
+      if (body.stream_id) {
+        const tagged = e => ({ ...e, stream_id: body.stream_id });
+        if (issue === "rejected") ws.receive(tagged({ type: "error", status: 429,
+          error: { code: "rate_limit_exceeded", message: "private diagnostic" } }));
+        else if (issue === "wrong response") ws.receive(tagged(created("other")), ...terminal("wrong").map(tagged));
+        else if (issue === "callback failed") ws.receive(tagged(created("other")));
+        else { ws.receive(tagged(created("other"))); ws.terminate(); }
+      } else if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+      else reply(ws, "final", body.previous_response_id);
+    } });
+    await h.session.prompt("original");
+    assert.equal(result?.stopReason, "error");
+    assert.doesNotMatch(result.errorMessage, /private diagnostic/);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.sent.length, 3);
+    assert.equal(h.sent[2].previous_response_id, issue === "missing terminal" ? undefined : "first");
+    assert.equal(contents(h).at(-1), "final");
+  });
+}
+
+for (const reason of ["healthy", "offline", "manual", "off", "flag off", "unknown hook", "different account",
+  "no deltas", "aborted preparation", "rejection", "foreign response", "invalid usage", "unexpected output"]) {
+  test(`server preparation: ${reason} never blocks or replaces the actual turn`, options, async t => {
+    tlsPeer(t);
+    const expected = ["aborted preparation", "rejection", "foreign response", "invalid usage", "unexpected output"].includes(reason);
+    const h = await fixture(t, { tools: ["lookup"], settings: {
+      codexTransport: { serverWarmup: reason === "off" ? "off" : "auto", warmup: reason === "manual" ? "manual" : "auto" },
+      transport: reason === "no deltas" ? "websocket" : "auto",
+    }, flags: reason === "flag off" ? { "codex-transport-server-warmup": "off" } : {},
+    first: [lookup(async () => {
+      if (reason === "different account") await h.runtime.setRuntimeApiKey("openai", "sk-new-fixture");
+      if (reason !== "healthy") h.sockets[0].terminate();
+      await tick();
+    }), pi => { if (reason === "unknown hook") pi.on("before_provider_request", () => {}); }],
+    send(body, ws) {
+      if (body.generate === false) {
+        const [start, done] = prepared();
+        if (reason === "aborted preparation") return;
+        if (reason === "rejection") return ws.receive({ type: "error", status: 400 });
+        if (reason === "foreign response") done.response.id = "different";
+        if (reason === "invalid usage") done.response.usage.input_tokens = -1;
+        if (reason === "unexpected output") done.response.output = [call()];
+        ws.receive(start, done);
+      } else if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
+      else reply(ws, "final", body.previous_response_id);
+    } });
+    if (reason !== "offline") enableAuto(t);
+    await h.session.prompt("original");
+    assert.equal(h.sent.length, expected ? 3 : 2);
+    if (expected) assert.equal(h.sockets[1].readyState, 3);
+    assert.equal(h.sent.at(-1).previous_response_id, reason === "healthy" ? "first" : undefined);
+    assert.equal(h.manager.getBranch().filter(e => e.type === "usage").length, 0);
+    assert.equal(contents(h).at(-1), "final");
+    assert.match(h.transport.report(), /Server preparations: 0/);
+  });
+}
+
 for (const route of ["key", "signin", "codex"]) {
   test(`${route}: default warmup overlaps request preparation without a command or second dial`, options, async t => {
     const peers = tlsPeer(t);

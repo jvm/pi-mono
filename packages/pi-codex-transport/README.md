@@ -39,6 +39,7 @@ working, type “Skip the migration. Show how to roll back instead.” Press
 ![pi-codex-transport](./banner.png)
 
 - **Send less history** — when the conversation and request settings match, [WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode/) lets Pi send only new items, even across a series of tool calls.
+- **Recover during long tools** — if a connection drops after a tool call, Pi can prepare the next connection while the tool runs. [Server warmup](#server-warmup-and-parallel-requests) can use input tokens.
 - **Steer a running reply** — Pi normally queues your correction until the next turn. With [OpenAI steering](https://developers.openai.com/api/docs/guides/steering), the model can act on it at the next safe point in the response.
 - **Keep your login** — use Codex, Sign in with ChatGPT or an OpenAI API key. No extra account or Codex CLI is needed.
 - **Keep both turns** — Pi records each response and its usage separately. Tool approvals, execution and results stay in Pi.
@@ -101,8 +102,9 @@ request a tool. Clearing the queue cannot recall text already sent to OpenAI.
 
 **Just send your prompt.** If Pi needs a new direct connection, it starts
 connecting to OpenAI while it prepares the request. Later turns reuse the
-open WebSocket when possible. Warmup makes no extra model request and never
-runs automatically at startup, while you type or while Pi is idle.
+open WebSocket when possible. This TLS setup makes no model request. Neither
+TLS setup nor server warmup runs automatically at startup, while you type or
+while Pi is idle.
 
 To change the defaults, add this section to Pi's `settings.json` and reload:
 
@@ -110,7 +112,9 @@ To change the defaults, add this section to Pi's `settings.json` and reload:
 {
   "codexTransport": {
     "mode": "auto",
-    "warmup": "auto"
+    "warmup": "auto",
+    "serverWarmup": "auto",
+    "multiplex": "auto"
   }
 }
 ```
@@ -131,11 +135,44 @@ If you want a head start **before** submitting a prompt, `/codex-transport warm`
 is still available in `auto` and `manual`. It can refresh your login and opens
 a TLS connection for up to 30 seconds. It sends no prompt.
 
+### Server warmup and parallel requests
+
+Both features are automatic. They solve different problems:
+
+- **A connection drops while a tool runs.** After a completed GPT-6 tool
+  request, Pi can use the remaining tool time to prepare a replacement
+  connection on any of the three logins. It sends `generate: false` with
+  previously submitted instructions and tool declarations, not the user
+  conversation or tool result. OpenAI returns no generated answer but can
+  report **input token usage**. Pi records it as `codex-transport-prewarm`.
+  The next request uses the prepared prefix only if it matches. Pi never
+  waits for preparation or sends it on a healthy connection.
+- **Two requests are ready at once.** With an OpenAI API key, compatible
+  SDK requests during a Pi turn can share the socket using `stream_id`
+  (multiplexing). Each gets its own reply; only Pi's main request continues
+  the conversation. This doesn't start extra tasks or parallelize sequential
+  tool calls. Both ChatGPT logins reject `stream_id`, so concurrent requests
+  there use Pi's normal transport.
+
+Set `serverWarmup` or `multiplex` to `off` to disable either feature.
+For one launch, use `--codex-transport-server-warmup off` or
+`--codex-transport-multiplex off`. Setting `warmup` to `manual` or `off`
+also disables server warmup. To keep automatic TLS setup without extra
+preparation requests, change **only** `serverWarmup` to `off`.
+
+Server warmup skips Fast tiers, automatic compaction, pending corrections,
+unrecognized request hooks and requests that can't use incremental history.
+Multiplexing requires the same active Pi session, abort signal, model,
+credentials, upgrade headers (including timeout) and proxy settings.
+Requests with a separate signal or disabled continuation stay separate.
+
 ### Checking a reply
 
 Run `/codex-transport` in interactive Pi. **Opened** counts successful upgrades,
 including **prewarmed** connections where TLS setup started early. **Reused** counts later
 turns on an existing socket, even when Pi sent the full history.
+**Server preparations** counts completed warmups adopted on a replacement
+socket. **Parallel requests** counts requests sent on named streams.
 
 **Incremental requests** counts requests OpenAI linked to a previous response.
 **JSON bytes avoided** compares those requests with full WebSocket requests.
@@ -232,7 +269,7 @@ rejects a correction, Pi keeps it queued. You do not need to send it again.
 **Pi used HTTP or sent the full history.** A proxy or network policy can
 block WebSocket connections. After a failed connection attempt, the extension
 waits one minute before trying again. A new connection needs the full
-history. If OpenAI explicitly rejects a cached response ID, the extension
+history unless Pi has prepared a matching prefix. If OpenAI explicitly rejects a cached response ID, the extension
 can send one full request (`WebSocket full replay`).
 
 **“OpenAI delivery uncertain”** means the server may already have accepted

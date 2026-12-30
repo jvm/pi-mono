@@ -23,6 +23,8 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   let enabled = true;
   let steering = true;
   let warmup: "auto" | "manual" | "off" = "auto";
+  let serverWarmup = true;
+  let multiplex = true;
   let generation = 0;
 
   function interrupt(ctx: ExtensionContext, signal: AbortSignal) {
@@ -45,6 +47,12 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   });
   pi.registerFlag("codex-transport-warmup", {
     type: "string", description: "Prepare OpenAI TLS connections: auto (default), manual, or off",
+  });
+  pi.registerFlag("codex-transport-server-warmup", {
+    type: "string", description: "Prepare lost OpenAI context during tool execution: auto (default) or off",
+  });
+  pi.registerFlag("codex-transport-multiplex", {
+    type: "string", description: "Share compatible concurrent OpenAI API-key requests: auto (default) or off",
   });
 
   function finish() {
@@ -128,6 +136,8 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
     const mode = pi.getFlag("codex-transport") ?? settings.mode ?? "auto";
     const policy = pi.getFlag("codex-transport-warmup") ?? settings.warmup ?? "auto";
     warmup = policy === "auto" || policy === "manual" ? policy : "off";
+    serverWarmup = warmup === "auto" && (pi.getFlag("codex-transport-server-warmup") ?? settings.serverWarmup ?? "auto") === "auto";
+    multiplex = (pi.getFlag("codex-transport-multiplex") ?? settings.multiplex ?? "auto") === "auto";
     enabled = mode === "auto" || mode === "socket";
     steering = mode === "auto";
   });
@@ -147,9 +157,14 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
     const sessionId = ctx.sessionManager.getSessionId();
     stopProvider?.();
     stopProvider = observeProvider(provider, signal, (next, resolved, context, options) => {
-      if (!session || options?.sessionId !== sessionId || options.signal !== signal ||
-          options.disableContinuation || options.onPayload !== session.agent.onPayload) {
+      if (!session || options?.sessionId !== sessionId || options.signal !== signal || options.disableContinuation) {
         return next(resolved, context, options);
+      }
+      if (options.onPayload !== session.agent.onPayload) {
+        return multiplex && selected === "openai" && route(resolved) === selected && resolved.id === model.id &&
+          !ctx.modelRegistry.isUsingOAuth(model) ? transport.parallel(next, [resolved, context, options],
+            () => session?.agent.signal === signal && !signal.aborted) :
+          next(resolved, context, options);
       }
       if (resolved.id !== model.id || route(resolved) !== selected || options.fetch || options.transport === "sse") {
         if (transport.pending) {
@@ -162,27 +177,34 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
       const owner = session;
       const level = ctx.thinkingLevel;
       const tools = pi.getActiveTools();
-      const safe = () => session === owner && canSteer(ctx) && ctx.model?.id === model.id && route(ctx.model) === selected &&
+      const currentTurn = () => session === owner && !signal.aborted && ctx.model?.id === model.id && route(ctx.model) === selected &&
         ctx.sessionManager.getSessionId() === sessionId && ctx.thinkingLevel === level &&
         ctx.modelRegistry.getProvider(selected) === provider && !options.signal?.aborted &&
         JSON.stringify(pi.getActiveTools()) === JSON.stringify(tools);
+      const safe = () => currentTurn() && canSteer(ctx);
+      const sameAccount = async () => {
+        // A login, logout or refresh need not replace the provider object.
+        const current = await owner.modelRuntime.getAuth(model, { signal });
+        return !!current && current.auth.apiKey === options.apiKey &&
+          (current.auth.baseUrl ?? model.baseUrl) === resolved.baseUrl &&
+          isDeepStrictEqual(current.auth.headers ?? {}, options.headers ?? {}) &&
+          isDeepStrictEqual(current.env ?? {}, options.env ?? {});
+      };
       preparing = safe();
       return transport.stream(selected, next, [resolved, context, options], {
-        signal, queue, safe, interrupt: () => interrupt(ctx, signal),
-        async sameAccount() {
-          // A login, logout or refresh need not replace the provider object.
-          // Resolve through Pi only when there is actually text to steer.
-          const current = await owner.modelRuntime.getAuth(model, { signal });
-          return !!current && current.auth.apiKey === options.apiKey &&
-            (current.auth.baseUrl ?? model.baseUrl) === resolved.baseUrl &&
-            isDeepStrictEqual(current.auth.headers ?? {}, options.headers ?? {}) &&
-            isDeepStrictEqual(current.env ?? {}, options.env ?? {});
-        },
-      }, warmup === "auto");
+        signal, queue, safe, sameAccount, interrupt: () => interrupt(ctx, signal),
+      }, warmup === "auto", serverWarmup && process.env.PI_OFFLINE === undefined ? {
+        sameAccount,
+        safe: () => currentTurn() && !ctx.hasPendingMessages() && allowsEarlyInput(pi, owner) &&
+          process.env.PI_OFFLINE === undefined && proxySettings({ ...process.env, ...options.env }) === undefined,
+        account: usage => pi.appendUsage({ kind: "codex-transport-prewarm", provider: selected, model: model.id, usage }),
+      } : undefined);
     });
     if (!stopProvider && transport.pending) invalidate(_event, ctx);
   });
-  pi.on("turn_end", () => { preparing = false; stopProvider?.(); stopProvider = undefined; });
+  pi.on("tool_execution_start", () => transport.startTool());
+  pi.on("tool_execution_end", () => transport.endTool());
+  pi.on("turn_end", () => { preparing = false; transport.endTurn(); stopProvider?.(); stopProvider = undefined; });
   pi.on("agent_end", (event, ctx) => {
     if (transport.pending && ctx.hasPendingMessages()) invalidate(event, ctx);
     finish();
@@ -217,7 +239,11 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
         !route(ctx.model) ? "unsupported selection" : steering ? "auto" : "socket only";
       const policy = mode === "off" || mode === "unsupported selection" ? "inactive" :
         warmup === "auto" && process.env.PI_OFFLINE !== undefined ? "manual (offline)" : warmup;
-      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Warmup: ${policy}. Last event: ${transport.status}.\n${transport.report()}`, "info");
+      const server = policy === "auto" && serverWarmup ? "auto" : "off";
+      const lanes = policy !== "inactive" && multiplex && ctx.model?.provider === "openai" &&
+        !ctx.modelRegistry.isUsingOAuth(ctx.model) ? "auto" : "off";
+      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Warmup: ${policy}. Last event: ${transport.status}.\n` +
+        `Server warmup: ${server}. Multiplex: ${lanes}.\n${transport.report()}`, "info");
     },
   });
   return transport;
