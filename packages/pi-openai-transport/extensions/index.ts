@@ -193,6 +193,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
       preparing = safe();
       return transport.stream(selected, next, [resolved, context, options], {
         signal, queue, safe, sameAccount, interrupt: () => interrupt(ctx, signal),
+        steeringBlock: !steering ? "socket mode" : !preparing ? "extension check" : undefined,
       }, warmup === "auto", serverWarmup && process.env.PI_OFFLINE === undefined ? {
         sameAccount,
         safe: () => currentTurn() && !ctx.hasPendingMessages() && allowsEarlyInput(pi, owner) &&
@@ -235,9 +236,14 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
           return;
         }
       }
-      const mode = !supportedHost || !enabled || pi.getSettings().transport === "sse" ? "off" :
-        !route(ctx.model) ? "unsupported selection" : steering ? "auto" : "socket only";
-      const policy = mode === "off" || mode === "unsupported selection" ? "inactive" :
+      const provider = route(ctx.model);
+      const inactive = !supportedHost ? "off (requires Pi 1.12.0)" : !enabled ? "off" :
+        pi.getSettings().transport === "sse" ? "off (Pi uses SSE)" :
+        !provider ? "unsupported selection" :
+        ctx.modelRegistry.getRegisteredNativeProvider(provider) ||
+          ctx.modelRegistry.getRegisteredProviderConfig(provider)?.streamSimple ? "off (custom provider)" : undefined;
+      const mode = inactive ?? (steering ? "auto" : "socket only");
+      const policy = inactive ? "inactive" :
         warmup === "auto" && process.env.PI_OFFLINE !== undefined ? "manual (offline)" : warmup;
       const server = policy === "auto" && serverWarmup ? "auto" : "off";
       const lanes = policy !== "inactive" && multiplex && ctx.model?.provider === "openai" &&

@@ -10,7 +10,8 @@ for (const route of ["key", "signin", "codex"]) {
         ws.receive(created("resp_a"), { type: "response.output_item.added", output_index: 0, item: reasoning });
       } else {
         ws.receive(accepted("resp_a"), { type: "response.output_item.done", output_index: 0, item: reasoning },
-          ...terminal("resp_a", [], "steered"), created("resp_b", "resp_a"), ...terminal("resp_b", [text("new")]));
+          ...terminal("resp_a", [], "steered"), ...(route === "codex" ? [{ type: "codex.rate_limits" }] : []),
+          created("resp_b", "resp_a"), ...terminal("resp_b", [text("new")]));
       }
     } });
     const original = AgentSession.prototype.getActiveToolNames;

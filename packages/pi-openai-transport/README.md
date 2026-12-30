@@ -1,40 +1,43 @@
 # pi-openai-transport
 
-**Faster coding sessions. Live steering.**
+**Send less history between tool calls. Steer GPT-6 while it works.**
 
-When Pi reads files, edits code and runs tests, each tool result goes back to
-OpenAI. Instead of resending the whole conversation, Pi can reuse one WebSocket
-and send just what changed. If GPT-6 heads in the wrong direction, type a
-correction and press **Enter** while it’s working.
+When Pi reads a file, edits code and runs tests, it can reuse one OpenAI
+WebSocket and send only what changed. That can [cut the wait between tools](#where-it-can-be-faster).
+If the model heads in the wrong direction, type a correction and press
+**Enter** instead of waiting for the reply to finish.
 
-Use your [OpenAI API key, Sign in with ChatGPT or Codex](#supported-connections).
-No extra account or Codex CLI is needed.
-
-[OpenAI reports](https://developers.openai.com/api/docs/guides/websocket-mode/)
-up to **about 40% faster end-to-end execution** on runs with **20+ tool calls**.
-[Our shorter Pi test](#where-it-can-be-faster) measured the wait after a single
-tool call, not the time to finish a long task.
+Keep your [OpenAI API key, Sign in with ChatGPT or Codex login](#supported-connections).
+You don't need the Codex CLI or a new account.
 
 ## Install
 
-Use **Pi 1.12.0** and Node.js 22.19.0 or later. On other Pi versions the extension leaves transport and steering to Pi.
-
-Before the first npm release, [run from a local checkout](#development). Once published, install with:
+Use **Pi 1.12.0** and Node.js 22.19.0 or later. On other Pi versions the
+extension leaves transport and steering to Pi.
 
 ```bash
 pi install npm:pi-openai-transport
 ```
 
+Start Pi or run `/reload`. No setup or warmup command is needed. To try the
+extension from source instead, see [Development](#development).
+
+**Usage and privacy:** Steering can start a second billed response. If the
+connection drops during a tool call, [server warmup](#server-warmup-and-parallel-requests)
+can use input tokens. To skip that extra request, start Pi with
+`--openai-transport-server-warmup off`. See [install reporting and opt-out](#security-and-privacy).
+
 ### Try it
 
-1. Select `gpt-6.3-astra` in `/model` with your [usual login](#supported-connections). Leave Pi's `transport` on `auto`. No warmup command is needed.
+1. Select an available GPT-6 model such as `gpt-6.3-astra` in `/model`. Leave Pi's `transport` on `auto`.
 2. Ask: “Compare three ways to expire old sessions in PostgreSQL.”
 3. Ask a follow-up: “Show the SQL for the simplest option.”
-4. Run `/openai-transport`. Look for **Reused** and **Incremental requests** to [check what Pi sent](#checking-a-reply).
+4. Run `/openai-transport`. If **Reused** and **Incremental requests** both increased, Pi sent just the follow-up on the same connection.
 
 To try **live steering**, ask for a detailed migration plan. While Pi is
 working, type “Skip the migration. Show how to roll back instead.” Press
-**Enter**. Both replies can consume API credit or subscription quota.
+**Enter**. An `automatic successor` in [the status report](#checking-a-reply)
+means OpenAI started the corrected reply without Pi resending your message.
 
 [Performance](#where-it-can-be-faster) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
@@ -54,6 +57,11 @@ The biggest opportunity is between tool calls. On a persistent connection,
 instead of processing the same text from scratch each time. Small savings
 can add up over dozens of calls. This works without `pi-fast` and doesn't
 change the model's processing tier.
+
+[OpenAI reports](https://developers.openai.com/api/docs/guides/websocket-mode/)
+up to **roughly 40% faster end-to-end execution** on runs with **20+ tool calls**.
+Our shorter test measured the wait after one tool call, not the time to
+finish a long task.
 
 In our **single-tool Pi test**, the median wait for the first text after a tool
 result was **1.60 s over WebSockets vs 1.93 s over HTTP**. First calls and
@@ -171,7 +179,13 @@ Requests with a separate signal or disabled continuation stay separate.
 
 ### Checking a reply
 
-Run `/openai-transport` in interactive Pi. **Opened** counts successful upgrades,
+Run `/openai-transport` in interactive Pi. **Steering at request start** shows
+whether the last request was eligible for live input. `queued (extension check)`
+means Pi kept control of delivery, for example because a request hook can
+change the input or a goal has a budget. A later change of account, proxy
+or settings can still prevent an eligible request from accepting a correction.
+
+**Opened** counts successful upgrades,
 including **prewarmed** connections where TLS setup started early. **Reused** counts later
 turns on an existing socket, even when Pi sent the full history.
 **Server preparations** counts completed warmups adopted on a replacement
@@ -258,8 +272,11 @@ runs a tool itself.
 - **`pi-processes` and `pi-codex-tools`:** normal input notifications, process
   waits, grammar tools, approvals and dispatch remain in Pi.
 
-No companion is required. An older or incompatible request hook can disable
-early delivery without disabling ordinary WebSocket streaming.
+No companion is required. Some releases predate the live steering safety
+check, including `pi-fast` 0.5.0, `@mocito/pi-goal` 0.6.0, `pi-processes`
+0.6.0 and `pi-codex-compaction` 0.4.1. With those versions, Pi still uses
+WebSockets but queues corrections until the next turn. For live steering,
+use companion releases that support `pi-openai-transport`.
 
 ## Troubleshooting
 
@@ -280,6 +297,14 @@ work. The extension stops the run instead of guessing or silently resending.
 Inspect the latest response, tool results and pending messages. Withdraw
 obsolete input before resuming; resend only what is still needed. This also
 applies if credentials, model, tools or history change after acceptance.
+
+**Return to Pi's default behavior.** Start Pi with `--openai-transport off`
+for one session, or run `pi remove npm:pi-openai-transport` and restart Pi.
+
+**Still stuck?** [Open an issue](https://github.com/jvm/pi-mono/issues) with
+your Pi and Node.js versions, login type, transport settings and a synthetic
+example. Include the counters from `/openai-transport`, not session files,
+headers or raw messages. [Report security issues privately](./SECURITY.md).
 
 ## Security and privacy
 

@@ -2,7 +2,7 @@ import { lazyStream, type AssistantMessageEvent, type Provider, type SimpleStrea
 import { Exchange, errorCode, type Controls, type Successor } from "./exchange.js";
 import { prefix, prepare, type Preparation } from "./prewarm.js";
 import {
-  createFrame, delta, digest, eligible, handshake, matchTurn, MAX_FRAME, record, routes,
+  createFrame, delta, digest, eligible, handshake, matchTurn, MAX_FRAME, record, routes, steerable,
   type Baseline, type Item, type RequestBody, type Route,
 } from "./protocol.js";
 import { connect, Preconnect, proxySettings, Socket, SocketError, type Dial } from "./socket.js";
@@ -23,6 +23,7 @@ class Counters {
   replays = 0;
   fallbacks = 0;
   lastFallback?: Fallback;
+  steering?: string;
 }
 
 // Automatic compaction permits previous_response_id. Once a checkpoint
@@ -141,7 +142,8 @@ export class Transport {
     const s = this.stats;
     const state = !this.available ? "cooldown" : this.exchange || this.pending ? "active" :
       this.socket?.reusable ? "ready" : this.prepared?.state ?? "closed";
-    return `WebSocket: ${state}. Opened: ${s.opened} (${s.warmed} prewarmed). Reused: ${s.reused}.\n` +
+    return (s.steering ? `Steering at request start: ${s.steering}.\n` : "") +
+      `WebSocket: ${state}. Opened: ${s.opened} (${s.warmed} prewarmed). Reused: ${s.reused}.\n` +
       `Incremental requests: ${s.incremental}. JSON bytes avoided: ${s.bytesAvoided}. Full replays: ${s.replays}.\n` +
       `Server preparations: ${s.prepared}. Parallel requests: ${s.parallel}.\n` +
       `HTTP fallbacks: ${s.fallbacks}${s.lastFallback ? ` (last: ${s.lastFallback})` : ""}.`;
@@ -235,7 +237,7 @@ export class Transport {
       try {
         lane.send(createFrame("openai", { ...body, stream_id: lane.id }));
         this.stats.parallel++;
-        const first = await lane.read(scope, limit);
+        const first = await exchange.opening();
         return await streamResponse(exchange.events(first), socket, lane.close);
       } catch {
         lane.close();
@@ -255,7 +257,8 @@ export class Transport {
   }
 
   stream(provider: Route, next: Stream, [model, context, options]: Parameters<Stream>,
-    controls: Omit<Controls, "timeout" | "status">, autoWarmup = false, preparation?: Preparation) {
+    controls: Omit<Controls, "timeout" | "status"> & { steeringBlock?: "socket mode" | "extension check" },
+    autoWarmup = false, preparation?: Preparation) {
     if (!options?.sessionId || !options.signal || options.fetch || options.disableContinuation ||
         options.transport === "sse" || !this.available || this.exchange) return next(model, context, options);
     const request = { ...options, signal: options.signal, sessionId: options.sessionId };
@@ -280,6 +283,7 @@ export class Transport {
         if (this.successor) { this.close(); return uncertain(); }
         if (!fallback) stats.fallbacks++;
         fallback = stats.lastFallback = reason;
+        stats.steering = "queued (HTTP fallback)";
         this.close();
         this.status = "HTTP fallback";
         return globalThis.fetch(url, { ...init, redirect: "error" });
@@ -321,6 +325,11 @@ export class Transport {
       used = true;
       const socket = this.socket;
       const body = payload;
+      const block = controls.steeringBlock === "socket mode" ? "socket mode" :
+        !/^gpt-6(?:[.-]|$)/.test(body.model) ? "requires GPT-6" :
+        body.context_management != null ? "automatic compaction" :
+        !steerable(body) ? "request settings" : controls.steeringBlock;
+      stats.steering = block ? `queued (${block})` : "eligible";
       if (reused) stats.reused++;
       socket.use();
       const abort = () => { if (this.socket === socket) this.close(); };
@@ -363,6 +372,7 @@ export class Transport {
       };
       exchange = this.exchange = new Exchange(socket, payload, {
         ...controls, timeout: timeout(request.timeoutMs, 300_000), status: value => { this.status = value; },
+        safe: () => controls.safe() && digest([identity.key, proxySettings({ ...process.env, ...request.env })]) === key,
       });
       return streamResponse(this.run(socket, provider, payload, full, request, exchange, controls), socket, finish);
     };
@@ -398,7 +408,6 @@ export class Transport {
   private async *run(socket: Socket, provider: Route, body: RequestBody, full: string, options: Options,
     exchange: Exchange, controls: Omit<Controls, "timeout" | "status">): AsyncGenerator<Item> {
     const { signal } = options;
-    const limit = timeout(options.timeoutMs, 300_000);
     const { saved, successor, stats } = this;
     this.saved = undefined;
     this.successor = undefined;
@@ -427,7 +436,7 @@ export class Transport {
       if (previous) incremental = createFrame(provider, body, previous);
     }
     if (!first) socket.send(incremental ?? full);
-    first ??= await socket.read(signal, limit);
+    first ??= await exchange.opening();
     // An explicit rejection before response.created is authoritative. Never
     // retry a committed steer, a silent disconnect or an ambiguous write.
     if (!successor && parent && first.type === "error" && errorCode(first) === "previous_response_not_found") {
@@ -436,7 +445,7 @@ export class Transport {
       incremental = undefined;
       socket.send(full);
       stats.replays++;
-      first = await socket.read(signal, limit);
+      first = await exchange.opening();
     }
     // Account only after Exchange verifies the parent link. A cache miss
     // followed by a full replay saved nothing, nor did an unsent successor.

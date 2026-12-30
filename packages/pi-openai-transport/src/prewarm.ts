@@ -1,5 +1,5 @@
 import { calculateCost, type Model, type Usage } from "@earendil-works/pi-ai";
-import { baseline, createFrame, MAX_FRAME, record, steerable, type RequestBody, type Route } from "./protocol.js";
+import { baseline, createFrame, isMetadata, MAX_FRAME, record, steerable, type RequestBody, type Route } from "./protocol.js";
 import { Socket, type Dial } from "./socket.js";
 
 // Only prepare the contiguous, already delivered instruction/tool prefix.
@@ -62,10 +62,12 @@ export async function prepare(provider: Route, model: Model<any>, key: string, h
       const { type, response } = await socket.read(signal, 5000);
       // Both subscription routes publish metadata before response.created
       // and timing information immediately before response.completed.
-      if (type === "codex.rate_limits" || type === "rate_limits.updated" || type === "codex.response.metadata" ||
-          type === "response.metadata" || type === "responsesapi.websocket_timing") continue;
-      if (!record(response) || typeof response.id !== "string" || !response.id || response.id.length > 512) return;
-      if (type === "response.created" && !id && response.previous_response_id == null) {
+      if (isMetadata(type)) continue;
+      // Preparation starts a new chain. Reject a parent on any event,
+      // not just response.created, before adopting the connection.
+      if (!record(response) || response.previous_response_id != null ||
+          typeof response.id !== "string" || !response.id || response.id.length > 512) return;
+      if (type === "response.created" && !id) {
         id = response.id;
         continue;
       }

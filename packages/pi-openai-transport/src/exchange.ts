@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Queue } from "./host.js";
 import {
-  baseline, MAX_FRAME, record, steerable, steerInput, type Baseline, type Item, type RequestBody,
+  baseline, isMetadata, MAX_FRAME, record, steerable, steerInput, type Baseline, type Item, type RequestBody,
 } from "./protocol.js";
 import { type Channel, SocketError } from "./socket.js";
 
@@ -62,6 +62,8 @@ export class Exchange {
   private checking = false;
   private disabled: boolean;
   private submissions: Submission[] = [];
+  private notices: Item[] = [];
+  private noticeBytes = 0;
   private items = new Map<number, Item>();
   private bytes = 0;
   private calls = false;
@@ -78,6 +80,19 @@ export class Exchange {
 
   get submitted() { return this.submissions.length > 0; }
   get hasCalls() { return this.calls; }
+
+  // Look past a bounded preamble for cache misses and protocol status.
+  // Preserve the notices in order for Pi's provider_stream_event hooks.
+  async opening(): Promise<Item> {
+    const { signal, timeout } = this.controls;
+    for (;;) {
+      const event = await this.socket.read(signal, timeout);
+      if (!isMetadata(event.type)) return event;
+      this.noticeBytes += Buffer.byteLength(JSON.stringify(event));
+      if (this.notices.length >= 32 || this.noticeBytes > 1024 * 1024) throw new SocketError();
+      this.notices.push(event);
+    }
+  }
 
   async pump() {
     const { queue, signal } = this.controls;
@@ -145,6 +160,10 @@ export class Exchange {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new SocketError();
       const next = await this.socket.read(this.controls.signal, remaining);
+      if (isMetadata(next.type)) {
+        yield next;
+        continue;
+      }
       if (next.type === "response.steer.failed" || next.type === "response.steer.accepted") {
         this.acknowledge(next);
         if (next.type === "response.steer.accepted") yield next;
@@ -178,22 +197,23 @@ export class Exchange {
   async *events(first: Item, parent?: string): AsyncGenerator<Item> {
     let event = first;
     const { signal, timeout } = this.controls;
+    const status = first.status;
+    if ((first.type === "error" || first.type === "response.failed") && typeof status === "number" &&
+        Number.isInteger(status) && status >= 400 && status < 600) this.status = status;
+    yield* this.notices;
+    this.notices = [];
     while (!signal.aborted) {
       const { type, response } = event;
       if (type === "error" || type === "response.failed") {
         this.terminal = true;
         this.socket.close();
         this.reason = errorCode(event);
-        const status = event.status;
-        if (!this.id && typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600) {
-          this.status = status;
-        }
         yield failure(event, this.status);
         return;
       }
       if (type === "response.created") {
         if (this.id || !record(response) || !identifier(response.id) ||
-            (parent && (response.previous_response_id !== parent || response.id === parent))) throw new SocketError();
+            (response.previous_response_id ?? undefined) !== parent || response.id === parent) throw new SocketError();
         this.id = response.id;
         await this.pump();
       } else if (type === "response.steer.accepted" || type === "response.steer.failed") {
@@ -206,7 +226,8 @@ export class Exchange {
         this.remember(event);
       } else if (type === "response.completed" || type === "response.done" || type === "response.incomplete") {
         this.terminal = true;
-        if (!this.id || !record(response) || response.id !== this.id) throw new SocketError();
+        if (!this.id || !record(response) || response.id !== this.id ||
+            (response.previous_response_id != null && response.previous_response_id !== parent)) throw new SocketError();
         const interrupted = response.status === "incomplete" && record(response.incomplete_details) &&
           response.incomplete_details.reason === "steered";
         if (interrupted && (!this.submissions.length || this.calls)) throw new SocketError();

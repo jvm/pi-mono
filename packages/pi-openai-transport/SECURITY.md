@@ -33,7 +33,9 @@ Redirects, protocol compression and plaintext sockets are disabled.
 
 Connection reuse is scoped to the session instance and a fingerprint of
 the provider, model, session, effective headers and proxy configuration.
-Changes, including token refresh, invalidate reuse.
+Changes, including token refresh, invalidate reuse. Before sending a
+correction early, the adapter rechecks the account and proxy policy. If
+either changed, it leaves delivery to Pi.
 
 By default, once Pi resolves the account for a submitted turn, the extension
 can start a direct TLS connection to the selected official host on port 443
@@ -86,7 +88,9 @@ four minutes. Ordinary requests rotate connections after 45 minutes. A frame
 is limited to 16 MiB, the receive queue to 32 MiB or 8,192 events. Large
 initial requests use HTTP. A steering batch is limited to 32 messages, 64
 parts per message and 1 MiB of serialized input, with at most eight submissions
-per response. Raw WebSocket errors and rejected steering payloads are not
+per response. The adapter buffers at most 32 leading metadata events
+(1 MiB total) to distinguish a rejected request from a started response.
+Raw WebSocket errors and rejected steering payloads are not
 logged. Pi's native HTTP handling and other installed extensions have their
 own logging policies.
 
@@ -116,7 +120,9 @@ arbitrary extensions or modified SDK agents. Use `socket` or `off` if you
 depend on additional pre-send review.
 
 Reusing a response requires the same connection and matching serialized
-prefix and settings. The adapter does not publish or persist response caches.
+prefix and settings. An unexpected parent response ID on a fresh request
+or independent stream is rejected before Pi can run its tools.
+The adapter does not publish or persist response caches.
 Pi stores its normal session history, including encrypted signatures, usage
 and tool data. The compaction companion separately binds checkpoint replay
 to its credential and branch. Protect session files and review the projected

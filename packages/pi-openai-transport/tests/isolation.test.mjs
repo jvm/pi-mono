@@ -229,7 +229,7 @@ for (const reason of ["signin", "off", "flag off", "different session", "differe
   });
 }
 
-for (const issue of ["rejected", "wrong response", "missing terminal", "callback failed"]) {
+for (const issue of ["rejected", "wrong response", "foreign parent", "missing terminal", "callback failed"]) {
   test(`multiplex: ${issue} on a named stream does not retry or poison the conversation`, options, async t => {
     let result;
     const h = await fixture(t, { http, tools: ["lookup"], first: [lookup(async () => {
@@ -245,6 +245,8 @@ for (const issue of ["rejected", "wrong response", "missing terminal", "callback
         if (issue === "rejected") ws.receive(tagged({ type: "error", status: 429,
           error: { code: "rate_limit_exceeded", message: "private diagnostic" } }));
         else if (issue === "wrong response") ws.receive(tagged(created("other")), ...terminal("wrong").map(tagged));
+        else if (issue === "foreign parent") ws.receive(tagged(created("other", "first")),
+          ...terminal("other", [text("unrelated")]).map(tagged));
         else if (issue === "callback failed") ws.receive(tagged(created("other")));
         else { ws.receive(tagged(created("other"))); ws.terminate(); }
       } else if (h.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call()]));
@@ -260,11 +262,12 @@ for (const issue of ["rejected", "wrong response", "missing terminal", "callback
   });
 }
 
+const failedPreparations = ["aborted preparation", "rejection", "foreign response", "foreign parent", "invalid usage", "unexpected output"];
 for (const reason of ["healthy", "offline", "manual", "off", "flag off", "unknown hook", "different account",
-  "no deltas", "aborted preparation", "rejection", "foreign response", "invalid usage", "unexpected output"]) {
+  "no deltas", ...failedPreparations]) {
   test(`server preparation: ${reason} never blocks or replaces the actual turn`, options, async t => {
     tlsPeer(t);
-    const expected = ["aborted preparation", "rejection", "foreign response", "invalid usage", "unexpected output"].includes(reason);
+    const expected = failedPreparations.includes(reason);
     const h = await fixture(t, { tools: ["lookup"], settings: {
       openaiTransport: { serverWarmup: reason === "off" ? "off" : "auto", warmup: reason === "manual" ? "manual" : "auto" },
       transport: reason === "no deltas" ? "websocket" : "auto",
@@ -280,6 +283,7 @@ for (const reason of ["healthy", "offline", "manual", "off", "flag off", "unknow
         if (reason === "aborted preparation") return;
         if (reason === "rejection") return ws.receive({ type: "error", status: 400 });
         if (reason === "foreign response") done.response.id = "different";
+        if (reason === "foreign parent") done.response.previous_response_id = "different";
         if (reason === "invalid usage") done.response.usage.input_tokens = -1;
         if (reason === "unexpected output") done.response.output = [call()];
         ws.receive(start, done);
@@ -409,10 +413,11 @@ for (const route of ["key", "signin", "codex"]) {
     assert.doesNotMatch(JSON.stringify(h.history()), /private proxy/);
   });
 
-  test(`${route}: previous_response_not_found retries once with full input, never a partial steer`, options, async t => {
+  for (const metadata of [false, true]) test(`${route}: cache miss retries once with full input (metadata: ${metadata})`, options, async t => {
     let n = 0;
     const h = await fixture(t, { route, send(body, ws) {
-      if (++n === 2) ws.receive({ type: "error", error: { code: "previous_response_not_found" } });
+      if (++n === 2) ws.receive(...(metadata ? [{ type: "codex.response.metadata" }] : []),
+        { type: "error", error: { code: "previous_response_not_found" } });
       else reply(ws, `resp_${n}`, body.previous_response_id);
     } });
     await h.session.prompt("one");
@@ -508,16 +513,18 @@ for (const route of ["key", "signin", "codex"]) {
     assert.deepEqual(h.requests, []);
   });
 
-  test(`${route}: a WebSocket protocol status reaches Pi once, without raw diagnostics`, options, async t => {
+  for (const metadata of [false, true]) test(`${route}: a WebSocket protocol status reaches Pi once (metadata: ${metadata})`, options, async t => {
     const statuses = [];
     const h = await fixture(t, { route, first: [goal, pi => {
       pi.on("after_provider_response", ({ status }) => statuses.push(status));
     }], send(_body, ws) {
+      if (metadata) ws.receive({ type: "codex.rate_limits" }, { type: "codex.response.metadata" });
       ws.receive({ type: "error", status: 429, error: { code: null, message: "private diagnostic contents" } });
     } });
     await h.session.prompt("/goal --budget 500 fixture");
     await h.session.prompt("initial");
     assert.deepEqual(statuses, [429]);
+    if (metadata) assert.deepEqual(h.events.slice(0, 2).map(e => e.type), ["codex.rate_limits", "codex.response.metadata"]);
     assert.equal(reconstructGoalState(h.manager.getBranch()).status, "usage_limited");
     assert.doesNotMatch(JSON.stringify([h.history(), h.events]), /private diagnostic contents/);
     assert.equal(h.sent.length, 1);
@@ -541,6 +548,85 @@ for (const route of ["key", "signin", "codex"]) {
       assert.deepEqual(h.requests, []);
     });
   }
+}
+
+test("a proxy policy change before steering keeps new text off the old socket", options, async t => {
+  tlsPeer(t);
+  const h = await fixture(t, { http, send(body, ws) {
+    if (body.type === "response.steer") return automatic(ws);
+    if (h.sent.length === 1) return openReasoning(ws);
+    reply(ws, "fresh", body.previous_response_id);
+  } });
+  steerOn(h, "thinking_start", async () => {
+    process.env.https_proxy = "http://proxy.example";
+    await h.session.steer("change");
+    await tick();
+    h.sockets[0].receive(closeReasoning, ...terminal("resp_a"));
+  });
+  await h.session.prompt("initial");
+  assert.equal(h.sockets[0].sent.length, 1);
+  const next = h.sent[1] ?? requestBody(h.requests[0].init);
+  assert.deepEqual(users(next), ["initial", "change"]);
+  assert.equal(next.previous_response_id, undefined);
+});
+
+for (const stage of ["creation", "completion"]) test(`a foreign parent at ${stage} cannot execute tools`, options, async t => {
+  let calls = 0;
+  const h = await fixture(t, { tools: ["lookup"], first: [lookup(() => { calls++; })],
+    send(body, ws) {
+      if (h.sent.length === 1) ws.receive(created("other", stage === "creation" ? "foreign" : null),
+        ...terminal("other", [call()], undefined, { previous_response_id: "foreign" }));
+      else reply(ws, "final", body.previous_response_id);
+    } });
+  await h.session.prompt("original");
+  assert.equal(calls, 0);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.history().at(-1).stopReason, "aborted");
+  assert.equal(h.requests.length, 0);
+});
+
+for (const kind of ["count", "size", "late rejection"]) {
+  test(`metadata and cache recovery stop on ${kind} without replay`, options, async t => {
+    const h = await fixture(t, { send(body, ws) {
+      if (h.sent.length === 1) return reply(ws, "original");
+      if (kind === "count") ws.receive(...Array(33).fill({ type: "codex.rate_limits" }));
+      if (kind === "size") ws.receive({ type: "response.metadata", detail: "x".repeat(1024 * 1024) });
+      if (kind === "late rejection") ws.receive(created("next", body.previous_response_id));
+      ws.receive({ type: "error", error: { code: "previous_response_not_found" } });
+    } });
+    await h.session.prompt("initial");
+    await h.session.prompt("follow-up");
+    assert.equal(h.sent.length, 2);
+    assert.equal(h.sent[1].previous_response_id, "original");
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.history().at(-1).stopReason, kind === "late rejection" ? "error" : "aborted");
+  });
+}
+
+for (const [mode, reason] of [
+  ["auto", "eligible"], ["hook", "queued (extension check)"], ["socket", "queued (socket mode)"],
+  ["compaction", "queued (automatic compaction)"], ["sse", "off (Pi uses SSE)"],
+]) {
+  test(`status explains ${mode} without exposing input or sending a request`, options, async t => {
+    const notices = [];
+    const h = await fixture(t, { mode: "tui", http, settings: { transport: mode === "sse" ? "sse" : "auto" },
+      flags: { "openai-transport": mode === "socket" ? "socket" : "auto" },
+      bindings: { uiContext: { notify: message => notices.push(message) } },
+      first: [pi => {
+        if (mode === "hook") pi.on("context", () => {});
+        if (mode === "compaction") pi.on("before_provider_request", ({ payload }) => ({
+          ...payload, context_management: [{ type: "compaction", compact_threshold: 1000 }],
+        }));
+      }], send(_, ws) { reply(ws, "answer"); } });
+    await h.session.prompt("private text");
+    await h.session.prompt("/openai-transport");
+    assert.ok(notices.at(-1).includes(reason), notices.at(-1));
+    assert.doesNotMatch(notices.at(-1), /private text|fixture|Bearer/);
+    assert.equal(h.sent.length + h.requests.length, 1);
+    await h.session.reload();
+    await h.session.prompt("/openai-transport");
+    assert.doesNotMatch(notices.at(-1), /Steering at request start/);
+  });
 }
 
 for (const [mode, config, flags, expected] of [

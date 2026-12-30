@@ -11,7 +11,7 @@
 - Keep separate usage for each response and continue after tool calls without sending an accepted correction twice. Stop on uncertain delivery instead of silently resending a request.
 - Start TLS automatically while Pi prepares a submitted request. No warmup command or extra model request is needed.
 - Save defaults in Pi's `openaiTransport` settings. Override them with `--openai-transport` and the warmup and multiplexing flags.
-- Inspect socket reuse, incremental requests, JSON bytes avoided, full replays and HTTP fallback reasons with `/openai-transport`.
+- Inspect live steering eligibility, socket reuse, incremental requests, JSON bytes avoided, full replays and HTTP fallback reasons with `/openai-transport`.
 - Prepare a replacement connection during tool execution after a disconnect. Record input usage from `generate: false` separately. Set `openaiTransport.serverWarmup` to `off` to skip this request.
 - Multiplex compatible concurrent API-key requests without sharing conversation history. Set `openaiTransport.multiplex` to `off` to keep them separate.
 - Coordinate steering with server compaction, Fast mode and goal limits. Preserve encrypted reasoning and checkpoint replay through Pi's session history.

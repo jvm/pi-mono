@@ -33,6 +33,13 @@ export function record(value: unknown): value is Item {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// These notices are not evidence that a generation started. In particular,
+// subscription routes can send them before accepting or rejecting a request.
+export function isMetadata(type: unknown): boolean {
+  return type === "codex.rate_limits" || type === "rate_limits.updated" || type === "codex.response.metadata" ||
+    type === "response.metadata" || type === "responsesapi.websocket_timing";
+}
+
 export function eligible(body: unknown, model: string): body is RequestBody {
   return record(body) && body.model === model && body.stream === true && body.store === false &&
     body.previous_response_id == null && body.conversation == null && body.type === undefined &&
