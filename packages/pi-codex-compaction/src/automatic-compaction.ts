@@ -372,6 +372,11 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   const modelKey = (model: Model<any>) => JSON.stringify([model.provider, model.api, model.id, model.baseUrl]);
 
   const enabled = () => override?.enabled ?? pi.getFlag("server-compaction") === true;
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
+    if (record(value) && typeof value.reply === "function") {
+      value.reply("server-compaction", { context_with_system: 1, before_provider_request: 1 });
+    }
+  });
   const routes = { supports, resolve, validOutput, sameOutput };
   const handoff = createHandoff(pi, { ...routes, hash, checkpoint: activeCheckpoint,
     enabled: () => enabled() && preferences(pi).portableHandoff });
@@ -400,7 +405,10 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   pi.on("session_start", reset);
   pi.on("session_tree", reset);
   pi.on("model_select", () => { handoff.clear(); restricted = false; blocked = false; });
-  pi.on("session_shutdown", () => { handoff.clear(); explicit.clear(); attempt = undefined; inTurn = false; warmingModel = undefined; });
+  pi.on("session_shutdown", () => {
+    stopSafety?.();
+    handoff.clear(); explicit.clear(); attempt = undefined; inTurn = false; warmingModel = undefined;
+  });
   pi.on("turn_start", () => { inTurn = true; attempt = undefined; currentToolNames = undefined; retryEntry = undefined; });
   pi.on("session_before_compact", async (event, ctx) => {
     compacting = true;
@@ -492,7 +500,24 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     const raw = override?.threshold ?? pi.getFlag("server-compaction-threshold");
     const threshold = raw === undefined ? Math.floor(trigger * 0.6) : Number(raw);
     const validThreshold = Number.isSafeInteger(threshold) && threshold >= 1000 && threshold < trigger;
-    const snapshot = enabled() && !blocked && inTurn && !compacting && validThreshold && !incompatible(payload, true)
+    // OpenAI rejects response.steer whenever context_management is set,
+    // even far below the threshold. Give the boundary request to compaction
+    // when Pi's estimate reaches the threshold or is unknown. A successor
+    // already started by OpenAI must keep its parent's request projection.
+    let live = false;
+    if (enabled() && inTurn && !compacting && !blocked && validThreshold && !incompatible(payload, true)) {
+      pi.events?.emit("pi-openai-transport:steering-query:v1", {
+        sessionId: ctx.sessionManager.getSessionId(), provider: model.provider, model: model.id,
+        reply(mode: unknown) {
+          if (mode === "successor") live = true;
+          if (mode !== "live") return;
+          const tokens = ctx.getContextUsage()?.tokens;
+          if (tokens != null && tokens >= 0 && tokens < threshold) live = true;
+        },
+      });
+    }
+    if (live && !checkpoint) return;
+    const snapshot = !live && enabled() && !blocked && inTurn && !compacting && validThreshold && !incompatible(payload, true)
       ? hybridTools(payload, currentToolNames)
       : undefined;
     // Disabled mode with no saved checkpoint must not cause extra auth resolution.
@@ -509,7 +534,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
       payload = replay(payload, checkpoint, ctx, !!snapshot) ?? payload;
     }
     // Do not configure standalone summarization, cache warming, or foreign nested calls.
-    if (!enabled() || blocked || !inTurn || compacting || incompatible(payload, !!snapshot) || !validThreshold) return payload;
+    if (live || !enabled() || blocked || !inTurn || compacting || incompatible(payload, !!snapshot) || !validThreshold) return payload;
     const hoisted = hoistEffort(payload);
     if (!hoisted) return payload;
     payload = hoisted;

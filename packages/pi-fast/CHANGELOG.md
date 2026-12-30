@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
+### Added
+
+- Allow live steering with `pi-openai-transport` while the requested tier is stable. Keep new input queued after a mid-response Fast toggle.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

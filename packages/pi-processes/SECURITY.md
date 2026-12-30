@@ -29,6 +29,10 @@ Commands inherit Pi's environment, including credentials available there. Shell 
 
 ## Policy and input
 
+The optional `pi-openai-transport` handshake reports only that the context
+hook observes delivery without rewriting user input. It shares no command,
+process output, prompt or approval data.
+
 Direct and codemode/nested calls pass through public Pi tool hooks. The unified `bash` override delegates ordinary calls to Pi's built-in executor; explicit modes use this package's process runtime. It does not compose with another extension's bash override or replace user `!`/`!!` and RPC control-channel execution.
 
 `pi-dcg` 0.4.2 and later check managed `bash` startup in the command's canonical working directory and seal all approved startup arguments. Earlier releases do not account for managed working directories. Bash-only permission extensions must account for the mode and working directory and still need separate coverage for incremental input. DCG is an optional guardrail with its own configured failure posture and documented Pi host composition limitations.

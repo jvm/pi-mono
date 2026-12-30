@@ -23,6 +23,10 @@ The maintainer will acknowledge your report as soon as possible. When a fix or w
 
 ## Security model
 
+For `pi-openai-transport:input-safety:v1`, this extension confirms only the
+applicable hook counts when there is no active deadline or token budget to
+enforce. It sends no objective, budget value or provider credentials.
+
 Only a user command starts or renews a timed goal. The branch stores the absolute UTC deadline in creation/replacement or renewal metadata. Changing the system clock can affect local deadline checks. `goal_sleep` waits in the current Pi process; it cannot start commands, create an independent wake-up or grant approvals. Goals do not waive tool permissions. Use a token budget as an additional limit.
 
 Timed Astra goals can change reasoning settings and increase usage on the selected account. Selection reads Pi's authentication metadata, never credential values. Companion extensions can query persistence intent using session and model identifiers; the reply contains only the backend name.

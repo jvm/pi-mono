@@ -18,6 +18,9 @@ export interface ProviderLimitClassification {
 
 const USAGE_LIMIT_PATTERNS = [
   /GoUsageLimitError/i,
+  // Responses WebSocket errors can carry a machine code without a status
+  // or explanatory text, including both ChatGPT sign-in limits.
+  /\b(?:(?:subscription_sharing_(?:workplace_individual_)?)?usage_limit_(?:reached|exceeded)|usage_not_included)\b/i,
   /\busage limit (?:reached|exceeded)/i,
   // Not `\s*-?\s*`: adjacent ambiguous quantifiers backtrack quadratically on long whitespace runs.
   /\b\d+\s*(?:-\s*)?hour usage limit/i,
@@ -92,6 +95,7 @@ export function classifyProviderLimit(input: ProviderLimitInput): ProviderLimitC
   // Wording decides only without a status, or for a 400 (Anthropic balance, Google bad key).
   if (failureStatus != null && failureStatus !== 400) return result("none", false);
   if (limit) return result(limit.kind, true, limit.reason);
+  if (/\brate_limit_exceeded\b/i.test(text)) return result("rate_limit", true, "provider returned a rate limit error");
   if (/\b429\b/.test(text) && /rate limit|too many requests|limit/i.test(text)) return result("rate_limit", true, "provider returned a rate limit error");
   if (matchesAny(text, AUTH_PATTERNS)) return result("auth_required", true, "provider authentication failed");
   return result("none", false);

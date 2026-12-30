@@ -10,6 +10,7 @@ import goal from "../packages/pi-goal/extensions/index.ts";
 import { reconstructGoalState } from "../packages/pi-goal/src/state.ts";
 import fast from "../packages/pi-fast/extensions/index.ts";
 import compaction from "../packages/pi-codex-compaction/extensions/index.ts";
+import transport from "../packages/pi-openai-transport/extensions/index.ts";
 import patch from "../packages/pi-codex-tools/extensions/index.ts";
 import policy from "../packages/pi-dcg/extensions/index.ts";
 import inhibit from "../packages/pi-insomnia/extensions/index.ts";
@@ -37,7 +38,9 @@ function sample(hosted = true, name = "get_goal", args = {}, streamedOnly = fals
 
 // Inject only OS inhibition and external policy decisions. All Pi hooks,
 // loadouts, process execution, serializers and scheduling are real.
-const companions = [fast, compaction, patch, processes, policy, usage, inhibit];
+// Exercise the transport's explicit SSE opt-out across the same loadouts.
+// The transport package tests the active WebSocket path with in-memory peers.
+const companions = [fast, compaction, patch, processes, policy, usage, inhibit, transport];
 const stack = [goal, ...companions];
 const routes = ["key", "siwc", "codex", "client"];
 const stateOf = h => reconstructGoalState(h.sessionManager.getBranch());
@@ -145,7 +148,7 @@ for (const provider of routes) for (const factories of [[goal], stack, stack.toR
 }
 
 // CI: standalone, each alone, each omitted, both extremes and the two
-// payload mutators together. Opt in to all 128 subsets in both directions.
+// payload mutators together. Opt in to every subset in both directions.
 function* combinations() {
   for (let mask = 0; mask < 2 ** companions.length; mask++) {
     const subset = companions.filter((_, n) => mask & (1 << n));

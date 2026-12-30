@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
+### Added
+
+- Allow optional live steering with `pi-openai-transport` alongside the process input observer.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

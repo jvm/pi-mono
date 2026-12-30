@@ -18,6 +18,17 @@ export default function piFast(pi: ExtensionAPI): void {
   reportInstallTelemetry();
 
   let enabled = false;
+  let requestMode: boolean | undefined;
+  // Only service_tier changes. A mid-response toggle belongs to a fresh
+  // request, not an automatic successor which inherits the old tier.
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
+    if (requestMode !== undefined && requestMode !== enabled) return;
+    if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
+      value.reply("fast", { before_provider_request: 1 });
+    }
+  });
+  pi.on("session_shutdown", () => stopSafety?.());
+  pi.on("turn_start", () => { requestMode = undefined; });
 
   function rewritePayload(payload: unknown, ctx: ExtensionContext): unknown {
     const isUsingOAuth = ctx.model?.provider === "openai" && ctx.modelRegistry.isUsingOAuth(ctx.model);
@@ -75,6 +86,7 @@ export default function piFast(pi: ExtensionAPI): void {
   });
 
   pi.on("before_provider_request", (event, ctx) => {
+    requestMode = enabled;
     if (!enabled || !supportsFastMode(ctx.model)) return;
     // A later hook can add persistence after this one has already run.
     let persistent = false;
