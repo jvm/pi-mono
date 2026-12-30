@@ -21,6 +21,10 @@ Remove credentials, personal data, and sensitive output from examples.
 
 ## Security model
 
+The optional `pi-codex-transport` integration confirms only the request hook
+count while the Fast setting is stable. It sends no prompt, tier, credential
+or other request data over the local event bus.
+
 `pi-fast` is a Pi package. Pi extensions execute with the same permissions as the local user running Pi. Users should review installed Pi packages and only install packages from sources they trust.
 
 The extension does not read or log prompts, credentials, auth headers, or provider responses. It reads only the `pi-fast.enabledByDefault` value from global Pi settings, inspects the current provider/model/API identifiers and Pi's OAuth status, and creates an in-memory request payload copy for supported models when Fast mode is enabled. It uses `service_tier: "fast"` for `openai` API-key access on `openai-responses`, and `service_tier: "priority"` for ChatGPT OAuth or legacy `openai-codex`. It does not resolve credentials, change provider endpoints, cache authentication, or add probe/retry requests to select a tier.

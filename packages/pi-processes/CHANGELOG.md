@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Allow optional live steering with `pi-codex-transport` alongside the process input observer.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

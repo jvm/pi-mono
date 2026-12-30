@@ -146,6 +146,11 @@ not migrated or replayed across provider/authentication boundaries.
 
 ## Extension composition and recovery
 
+The optional transport coordination shares only session and model identifiers,
+hook counts and steering availability on Pi's event bus. It never shares
+checkpoint contents, credentials or user input. An unavailable or incompatible
+transport leaves automatic compaction unchanged.
+
 Load this extension after request transformers. Its compatibility check cannot
 constrain a later trusted extension that changes the payload. It skips observed
 unsupported configuration updates, explicit stateful continuation, truncation, multi-agent

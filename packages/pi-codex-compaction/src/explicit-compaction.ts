@@ -261,11 +261,12 @@ export function registerExplicit(pi: ExtensionAPI, hooks: Hooks) {
   });
 
   pi.on("turn_end", async (event, ctx) => {
-    if (event.outcome !== "completed" || event.entries.length || ctx.signal?.aborted) { clear(); return; }
+    if (event.outcome !== "completed" || event.entries.length || ctx.signal?.aborted ||
+        event.context?.pendingMessages.length || ctx.hasPendingMessages?.()) { clear(); return; }
     canPrepare = true;
     if (candidate) {
       const result = await take(ctx, ctx.signal);
-      if (result && !ctx.signal?.aborted) return { entries: [{ type: "compaction", ...result }] };
+      if (result && !ctx.signal?.aborted && !ctx.hasPendingMessages?.()) return { entries: [{ type: "compaction", ...result }] };
     }
     if (event.message.role === "assistant" && event.message.stopReason === "toolUse" &&
         preferences(pi).background === "speculative") background(ctx);

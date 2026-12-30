@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Coordinate live steering with `pi-codex-transport` without starting responses ahead of a budget or deadline check.
+- Recognize streamed OpenAI rate and subscription usage limit codes at settlement even without an HTTP error status.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

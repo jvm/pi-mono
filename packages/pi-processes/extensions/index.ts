@@ -180,6 +180,12 @@ export default function piProcesses(pi: ExtensionAPI): void {
     if (["edit", "write", "apply_patch"].includes(event.toolName)) inputVersion++;
   });
   // SDK steer()/followUp() need not emit input or before_agent_start.
+  // This projection observes delivery; it never replaces user input.
+  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+    if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
+      value.reply("processes", { context: 1 });
+    }
+  });
   pi.on("context", (event, ctx) => {
     // Entry identity also distinguishes identical prompts in the same millisecond.
     const branch = ctx.sessionManager.getBranch();
@@ -244,6 +250,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
     process.on("exit", onExit);
   });
   pi.on("session_shutdown", async () => {
+    stopSafety?.();
     clearTimeout(wakeTimer);
     wakeTimer = undefined;
     completion.newTask();

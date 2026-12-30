@@ -66,6 +66,10 @@ Account, region, and plan restrictions apply. Other models and requests marked
 for experimental persistent reasoning are left unchanged.
 When `pi-goal` advertises OpenAI or Codex persistence for the current turn, Fast skips that request regardless of extension order. The toggle remains enabled for subsequent ordinary requests. No companion extension is required.
 
+With `pi-codex-transport`, an automatic steering response inherits the
+original request's tier. If you toggle Fast during a response, subsequent
+steering waits for Pi to make a fresh request with the new setting.
+
 For subscription access, run `/login openai` and select **Sign in with ChatGPT**.
 Both OpenAI API-key and ChatGPT OAuth
 requests use `openai-responses` at `https://api.openai.com/v1/responses`

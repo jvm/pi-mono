@@ -176,6 +176,23 @@ test("retry-exhausted rate limits mark the goal usage-limited with the retry hin
   assert.match(f.ctx.ui.notifications.at(-1).message, /usage\/rate limit \(retry after 30s\)/);
 });
 
+test("streamed OpenAI limit codes pause at settlement without HTTP status or raw diagnostics", async () => {
+  for (const code of ["rate_limit_exceeded", "usage_limit_reached", "usage_not_included",
+    "subscription_sharing_usage_limit_exceeded", "subscription_sharing_workplace_individual_usage_limit_exceeded"]) {
+    const f = await fixture();
+    await f.attempt({ errorMessage: `OpenAI request failed (${code})` });
+    assert.equal(await statusOf(f), "active");
+    await f.settle("error");
+    assert.equal(await statusOf(f), "usage_limited");
+    assert.equal(f.pi.entries.at(-1).data.meta.providerLimit.kind, code === "rate_limit_exceeded" ? "rate_limit" : "usage_limit");
+  }
+  for (const errorMessage of ["usage_limit_enabled", "not_rate_limit_exceeded", "https://example.com/usage_limit_reached"]) {
+    const f = await fixture();
+    await f.failedRun({ errorMessage });
+    assert.equal(await statusOf(f), "active");
+  }
+});
+
 test("authentication failures pause without claiming a usage limit", async () => {
   const f = await fixture();
   await f.failedRun({ status: 401, errorMessage: "401 Unauthorized: invalid api key" });

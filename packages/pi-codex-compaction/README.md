@@ -97,6 +97,14 @@ The extension skips requests that specify experimental persistent reasoning, the
 
 When `pi-goal` advertises OpenAI or Codex persistence, automatic request adaptation and checkpoint replay are skipped regardless of extension order. Client-only timed goals retain ordinary compaction. No companion extension is required.
 
+With `pi-codex-transport` in `auto`, a steerable GPT-6 request below the
+threshold omits `context_management`: OpenAI rejects steering when that field
+is present. At or above the threshold, or when Pi cannot estimate usage,
+automatic compaction takes priority. An already linked successor keeps the
+parent's projection. Saved checkpoints still replay; `/compact` and recovery
+are unchanged. Use `--codex-transport socket` for WebSockets without this
+deferral. Pending user work takes precedence over a prepared background checkpoint.
+
 ```text
 /server-compaction status
 /server-compaction off

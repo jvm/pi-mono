@@ -1748,6 +1748,52 @@ for (const state of ["current", "edited", "pending"]) test(`idle checkpoint hand
   } finally { release.resolve(); await h.close(); }
 });
 
+for (const timing of ["before adoption", "while checking credentials"]) {
+  test(`speculative checkpoint yields to steering ${timing}`, async t => {
+    const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
+      serverCompaction: { background: "speculative" } }, factories: [pi => pi.registerTool({
+        name: "test_read", label: "Read", description: "Synthetic read",
+        parameters: { type: "object", properties: {} },
+        async execute() { return { content: [{ type: "text", text: "fresh tool result" }] }; },
+      })] });
+    t.after(() => h.close());
+    const call = { type: "function_call", id: "fc_read", call_id: "call_read", name: "test_read",
+      arguments: "{}", status: "completed" };
+    const getAuth = h.runtime.getAuth.bind(h.runtime);
+    let injected = false;
+    const steer = async () => {
+      injected = true;
+      await h.session.steer("new instruction");
+    };
+    const respond = async payload => {
+      if (payload.input.at(-1).type === "compaction_trigger") return response([checkpoint()]);
+      // Let the parallel request finish before the continuation settles.
+      await new Promise(resolve => setImmediate(resolve));
+      if (timing === "before adoption") await steer();
+      else t.mock.method(h.runtime, "getAuth", async (...args) => {
+        if (!injected) await steer();
+        return getAuth(...args);
+      });
+      return response([text("msg_cont", "suffix answer")]);
+    };
+    const requests = mockResponses(t, [
+      response([call], { usage: { ...usage, input_tokens: 160000, total_tokens: 160100 } }),
+      respond, respond, [text("msg_done", "done")],
+    ]);
+    seedHistory(h);
+    await h.session.prompt("begin");
+    assert.ok(injected);
+    assert.equal(requests.length, 4);
+    assert.equal(requests.filter(body => body.input.at(-1).type === "compaction_trigger").length, 1);
+    assert.ok(!h.manager.getBranch().some(e => e.type === "compaction"));
+    assert.match(JSON.stringify(requests[3]), /fresh tool result/);
+    assert.match(JSON.stringify(requests[3]), /suffix answer/);
+    assert.equal(JSON.stringify(requests[3]).split("new instruction").length, 2);
+    assert.equal(h.session.pendingMessageCount, 0);
+    assert.deepEqual(h.errors, []);
+  });
+}
+
 for (const inline of [false, true]) test(`speculation preserves new tool results and yields to in-stream adoption (inline=${inline})`, async t => {
   const h = await harness({ settings: { compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1 },
     serverCompaction: { background: "speculative" } }, factories: [pi => pi.registerTool({

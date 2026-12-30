@@ -122,6 +122,10 @@ Initial background results include `completion_delivery:"automatic"` only when a
 
 Queued user input releases an attached foreground wait with `status:"running"` and `wait_status:"interrupted_by_input"` without killing the command. Handle the new direction before waiting again. Explicit tool cancellation still terminates a command during its initial call.
 
+With `pi-codex-transport`, ordinary text steering can also reach a running
+model response. The process input observer does not rewrite it or change
+wait, cancellation, completion or approval behavior.
+
 Managed execution uses `/bin/bash --noprofile --norc -c` on Linux and `/bin/zsh -f -c` on macOS. Neither uses login-shell initialization. Ordinary calls retain the host's built-in shell selection and behavior. Commands inherit Pi's environment and filesystem/network permissions. Managed pipe stdin is closed. stdout/stderr are merged by arrival, not guaranteed to preserve ordering between streams.
 
 ### `write_stdin`

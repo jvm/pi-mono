@@ -49,6 +49,14 @@ export default function piGoal(pi: ExtensionAPI) {
   const scheduler = new GoalContinuationScheduler(pi, { getGoal: () => goal, beforeContinue: accountAndEnforceBudget });
   const persistence = registerPersistence(pi, () => goal);
   const clock = registerClock(pi, () => goal, accountAndEnforceBudget, persistence.expired);
+  // Never start an automatic successor ahead of a budget decision, clock
+  // update or provider-owned reasoning window. These require a Pi boundary.
+  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+    if (goal?.status === "active" && (goal.deadline || goal.tokenBudget != null)) return;
+    if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
+      value.reply("goal", { context: 1, before_provider_request: 1, message_end: 1 });
+    }
+  });
   let unsubscribeWake: (() => void) | undefined;
   let backgroundPending: (() => boolean) | undefined;
 
@@ -474,6 +482,7 @@ export default function piGoal(pi: ExtensionAPI) {
     scheduler.clear();
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    stopSafety?.();
     unsubscribeWake?.();
     backgroundPending = undefined;
     persistence.shutdown();
