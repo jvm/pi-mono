@@ -9,6 +9,7 @@ import fast from "../../pi-fast/extensions/index.ts";
 import goal from "../../pi-goal/extensions/index.ts";
 import { reconstructGoalState } from "../../pi-goal/src/state.ts";
 import { activeSession, observeProvider, observeSteering } from "../src/host.ts";
+import { Preconnect } from "../src/socket.ts";
 import { automatic, call, closeReasoning, created, fixture, FixtureSocket, openReasoning, reasoning,
   sse, steerOn, terminal, text } from "./fixture.mjs";
 
@@ -713,6 +714,18 @@ for (const reason of ["transport disabled", "sse", "proxy", "failure", "ineligib
     assert.deepEqual(contents(h), [["sse", "transport disabled", "ineligible payload"].includes(reason) ? "http" : "ok"]);
   });
 }
+
+test("each TLS handoff has a distinct binding even for the same account and session", t => {
+  const peers = tlsPeer(t);
+  const warm = () => new Preconnect("openai", "gpt-6-astra", "session", "fixture");
+  const first = warm(), second = warm();
+  t.after(() => { first.close(); second.close(); });
+  assert.notDeepEqual(first.key, second.key);
+  for (const peer of peers) peer.emit("secureConnect");
+  const headers = new Headers({ authorization: "Bearer fixture" });
+  assert.equal(first.take("openai", "gpt-6-astra", "other", headers), undefined);
+  assert.equal(second.take("openai", "gpt-6-astra", "session", headers), peers[1]);
+});
 
 for (const reason of ["error", "unsolicited data", "unverified", "not ready", "rotation", "model", "dispose", "expiry"]) {
   test(`preconnect discarded: ${reason}`, options, async t => {

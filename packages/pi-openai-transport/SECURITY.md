@@ -34,7 +34,10 @@ Redirects, protocol compression and plaintext sockets are disabled.
 Connection reuse is scoped to the session instance and a fingerprint of
 the provider, model, session, effective headers and proxy configuration.
 The adapter uses HMAC-SHA-256 with a random in-memory key for these comparisons.
-It saves neither the key nor the fingerprints to disk.
+Each pending TLS connection also has a single-use HKDF-SHA-256 binding with
+its own random salt. The adapter checks it against the final authorization
+header before handing the connection to the WebSocket client. It saves
+neither keys nor fingerprints to disk.
 Changes, including token refresh, invalidate reuse. Before sending a
 correction early, the adapter rechecks the account and proxy policy. If
 either changed, it leaves delivery to Pi.

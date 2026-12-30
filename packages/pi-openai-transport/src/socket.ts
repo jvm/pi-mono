@@ -1,7 +1,8 @@
+import { hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { Agent as HttpsAgent } from "node:https";
 import tls, { type TLSSocket } from "node:tls";
 import WebSocket from "ws";
-import { digest, MAX_FRAME, record, routes, type Item, type Route } from "./protocol.js";
+import { MAX_FRAME, record, routes, type Item, type Route } from "./protocol.js";
 
 export type Dial = (url: string, options: WebSocket.ClientOptions) => WebSocket;
 export const connect: Dial = (url, options) => new WebSocket(url, options);
@@ -38,13 +39,20 @@ export class SocketError extends Error {
 // response.create or authenticated upgrade. Direct connections only.
 export class Preconnect {
   private readonly socket: TLSSocket;
-  private readonly key: string;
+  private readonly salt = randomBytes(32);
+  private readonly key: ArrayBuffer;
   private readonly timer: ReturnType<typeof setTimeout>;
   private ready = false;
   private discard = () => this.socket.destroy();
 
+  // Bind this one TLS handoff to Pi's resolved bearer without keeping the
+  // token or creating an identifier shared by two speculative connections.
+  private binding(provider: Route, model: string, session: string, bearer: string | null) {
+    return hkdfSync("sha256", JSON.stringify([provider, model, session, bearer]), this.salt, "pi-openai-transport:tls", 32);
+  }
+
   constructor(provider: Route, model: string, session: string, apiKey: string, readonly automatic = false) {
-    this.key = digest([provider, model, session, `Bearer ${apiKey}`]);
+    this.key = this.binding(provider, model, session, `Bearer ${apiKey}`);
     const host = new URL(routes[provider].socket).hostname;
     this.socket = tls.connect({ host, servername: host, port: 443, rejectUnauthorized: true,
       ALPNProtocols: ["http/1.1"] });
@@ -75,7 +83,7 @@ export class Preconnect {
     // finish the verified handshake under its normal timeout. Don't redial
     // just because request serialization finished first.
     if (this.socket.destroyed || (!this.ready && !this.automatic) || this.socket.readableLength || !this.socket.writable ||
-        this.key !== digest([provider, model, session, headers.get("authorization")])) {
+        !timingSafeEqual(this.key, this.binding(provider, model, session, headers.get("authorization")))) {
       this.close();
       return;
     }
