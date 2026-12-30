@@ -50,6 +50,7 @@ for (const route of ["key", "signin", "codex"]) {
     assert.equal(AgentSession.prototype.getActiveToolNames, original);
     assert.equal(h.runtime.getProvider(h.model.provider).streamSimple, originalStream);
     assert.equal(h.transport.status, "automatic successor");
+    assert.match(h.transport.report(), /Reused: 1.\nIncremental requests: 0. JSON bytes avoided: 0/);
     assert.equal(h.events.filter(e => e.type === "response.incomplete").length, 1);
   });
 }

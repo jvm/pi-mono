@@ -70,6 +70,23 @@ for (const order of ["first", "last"]) {
       assert.deepEqual(h.errors, []);
     });
 
+    test(`${route}: automatic compaction permits deltas until a checkpoint changes history (${order})`, options, async t => {
+      let n = 0;
+      const h = await fixture(t, { route, [order]: [compaction], flags: { "codex-transport": "socket" },
+        send(body, ws) {
+          const id = `resp_${++n}`;
+          ws.receive(created(id, body.previous_response_id), ...terminal(id,
+            [...(n === 2 ? [checkpoint] : []), text("short", `msg_${n}`)], undefined, { output: [] }));
+        } });
+      for (const prompt of ["first", "next", "after"]) await h.session.prompt(prompt);
+      assert.ok(h.sent.every(b => b.context_management));
+      assert.deepEqual(h.sent.map(b => b.previous_response_id), [undefined, "resp_1", undefined]);
+      assert.deepEqual(h.sent[1].input.filter(i => i.role === "user").map(i => i.content[0].text), ["next"]);
+      assert.deepEqual(h.sent[2].input.filter(i => i.type === "compaction"), [checkpoint]);
+      assert.doesNotMatch(JSON.stringify(h.sent[2].input), /"first"|"next"/);
+      assert.deepEqual(h.requests, []);
+    });
+
     test(`${route}: threshold saves encrypted output, reload replays, off keeps replay (${order})`, options, async t => {
       let n = 0;
       const h = await fixture(t, { route, [order]: [compaction, fast], send(body, ws) {

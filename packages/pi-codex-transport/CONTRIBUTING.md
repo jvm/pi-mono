@@ -50,6 +50,26 @@ Never print raw frames, headers, provider errors or signatures.
 4. Test cancellation, compaction and Fast only if approved. Distinguish the
    requested service tier from the tier the provider reports.
 
+### Comparing transports
+
+Compare Pi's explicit `sse` setting with `auto` in fresh processes. Use the
+same model, thinking level, tools and prompt in each pair. Reverse the order
+for the next pair. Keep Fast, preconnect and automatic compaction off for
+the baseline. Count three responses per run:
+
+1. Provide about 8,000 tokens of synthetic padding and a random reference.
+   Ask for one empty-argument lookup. Record `turn_start` to `toolcall_start`.
+2. Return a random value from the fixture tool. Check that the model repeats
+   it exactly. Record `turn_start` to the first nonempty `text_delta`.
+3. Ask for the original reference and lookup value together. Check the answer
+   and measure the same interval. Confirm one tool execution across all turns.
+
+Report medians by route and turn, sample sizes and whether the connection
+was reused. Compare UTF-8 JSON bytes separately from compressed body sizes.
+Do not infer token, billing or generation-speed changes from transport bytes.
+Test `/codex-transport warm` separately: confirm no generation before the
+prompt, then check for one prewarmed socket and two incremental requests.
+
 ## Code of conduct
 
 Follow the [Code of Conduct](./CODE_OF_CONDUCT.md).

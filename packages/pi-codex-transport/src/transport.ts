@@ -1,13 +1,34 @@
 import { lazyStream, type AssistantMessageEvent, type Provider, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { Exchange, errorCode, type Controls, type Successor } from "./exchange.js";
 import {
-  createFrame, delta, digest, eligible, handshake, matchTurn, MAX_FRAME, routes, type Baseline, type Item, type RequestBody, type Route,
+  createFrame, delta, digest, eligible, handshake, matchTurn, MAX_FRAME, record, routes,
+  type Baseline, type Item, type RequestBody, type Route,
 } from "./protocol.js";
-import { connect, proxySettings, Socket, SocketError, type Dial } from "./socket.js";
+import { connect, Preconnect, proxySettings, Socket, SocketError, type Dial } from "./socket.js";
 
 type Stream = Provider["streamSimple"];
 type Options = SimpleStreamOptions & { signal: AbortSignal; sessionId: string };
 const encoder = new TextEncoder();
+type Fallback = "request shape" | "upgrade headers" | "frame size" | "proxy policy" | "connection failed";
+
+class Counters {
+  opened = 0;
+  warmed = 0;
+  reused = 0;
+  incremental = 0;
+  bytesAvoided = 0;
+  replays = 0;
+  fallbacks = 0;
+  lastFallback?: Fallback;
+}
+
+// Automatic compaction permits previous_response_id. Once a checkpoint
+// actually appears, baseline() rejects it and the new window starts full.
+function allowsDelta(body: RequestBody) {
+  const policy = body.context_management;
+  return policy == null || (Array.isArray(policy) && policy.length === 1 &&
+    record(policy[0]) && policy[0].type === "compaction" && Number.isSafeInteger(policy[0].compact_threshold));
+}
 
 function timeout(value: number | undefined, fallback: number) {
   return value === 0 ? 2_147_483_647 : value && value > 0 ? Math.min(value, 2_147_483_647) : fallback;
@@ -87,11 +108,13 @@ async function* normalize(source: AsyncIterable<AssistantMessageEvent>, current:
 
 /** Per extension instance, never keyed globally by a prompt-cache id. */
 export class Transport {
+  private prepared?: Preconnect;
   private socket?: Socket;
   private saved?: Baseline;
   private successor?: Successor;
   private exchange?: Exchange;
   private cooldown = 0;
+  private stats = new Counters();
   status = "idle";
 
   constructor(private dial: Dial = connect) {}
@@ -100,7 +123,32 @@ export class Transport {
   get pending() { return !!this.successor; }
   pump() { void this.exchange?.pump(); }
 
+  warm(provider: Route, model: string, session: string, apiKey: string) {
+    if (!this.available || this.pending || this.exchange || this.socket?.reusable ||
+        (this.prepared && this.prepared.state !== "closed")) return;
+    this.close();
+    this.prepared = new Preconnect(provider, model, session, apiKey);
+  }
+
+  report() {
+    const s = this.stats;
+    const state = !this.available ? "cooldown" : this.exchange || this.pending ? "active" :
+      this.socket?.reusable ? "ready" : this.prepared?.state ?? "closed";
+    return `WebSocket: ${state}. Opened: ${s.opened} (${s.warmed} prewarmed). Reused: ${s.reused}.\n` +
+      `Incremental requests: ${s.incremental}. JSON bytes avoided: ${s.bytesAvoided}. Full replays: ${s.replays}.\n` +
+      `HTTP fallbacks: ${s.fallbacks}${s.lastFallback ? ` (last: ${s.lastFallback})` : ""}.`;
+  }
+
+  reset() {
+    this.close();
+    this.stats = new Counters();
+    this.cooldown = 0;
+    this.status = "idle";
+  }
+
   close() {
+    this.prepared?.close();
+    this.prepared = undefined;
     this.socket?.close();
     this.socket = undefined;
     this.exchange = undefined;
@@ -120,46 +168,57 @@ export class Transport {
     let payload: RequestBody | undefined;
     let exchange: Exchange | undefined;
     let used = false;
-    let fallback = false;
+    let fallback: Fallback | undefined;
+    const stats = this.stats;
     const continuing = this.pending;
     const send: typeof fetch = async (url, init) => {
       if (String(url) !== routes[provider].http || init?.method !== "POST" ||
           request.signal.aborted || init.signal?.aborted || used) return uncertain();
-      const sse = () => {
+      const sse = (reason: Fallback) => {
         if (this.successor) { this.close(); return uncertain(); }
-        fallback = true;
+        if (!fallback) stats.fallbacks++;
+        fallback = stats.lastFallback = reason;
         this.close();
         this.status = "HTTP fallback";
         return globalThis.fetch(url, { ...init, redirect: "error" });
       };
-      if (fallback || !payload) return sse();
+      if (fallback || !payload) return sse(fallback ?? "request shape");
       const identity = handshake(provider, model.id, request.sessionId, init.headers);
-      if (!identity || Buffer.byteLength(JSON.stringify(payload)) > MAX_FRAME - 1024) return sse();
+      if (!identity) return sse("upgrade headers");
+      const full = createFrame(provider, payload);
+      if (Buffer.byteLength(full) > MAX_FRAME - 1024) return sse("frame size");
       const signal = init.signal ? AbortSignal.any([request.signal, init.signal]) : request.signal;
       const proxy = proxySettings({ ...process.env, ...request.env });
-      if (proxy === false) return sse();
+      if (proxy === false) return sse("proxy policy");
       const key = digest([identity.key, proxy]);
-      if (this.socket?.key !== key) {
+      if (this.socket && this.socket.key !== key) {
         const committed = this.successor;
         this.close();
         if (committed) return uncertain();
       }
-      if (!this.successor && (!this.socket?.reusable || request.cacheRetention === "none")) this.close();
+      if (this.socket && !this.successor && (!this.socket.reusable || request.cacheRetention === "none")) this.close();
+      const reused = !!this.socket;
       if (!this.socket) {
         try {
           const limit = timeout(request.websocketConnectTimeoutMs, 15_000);
-          this.socket = new Socket(key, provider, identity.headers, this.dial, limit, proxy);
+          if (proxy) this.prepared?.close();
+          const prepared = !proxy ? this.prepared?.take(provider, model.id, request.sessionId, identity.headers) : undefined;
+          this.prepared = undefined;
+          this.socket = new Socket(key, provider, identity.headers, this.dial, limit, proxy, prepared);
           await this.socket.open(signal, limit);
+          stats.opened++;
+          if (prepared) stats.warmed++;
         } catch {
           this.close();
           if (signal.aborted) return uncertain();
           this.cooldown = Date.now() + 60_000;
-          return sse();
+          return sse("connection failed");
         }
       }
       if (signal.aborted || !this.socket) { this.close(); return uncertain(); }
       used = true;
       const socket = this.socket;
+      if (reused) stats.reused++;
       socket.use();
       const abort = () => { if (this.socket === socket) this.close(); };
       request.signal.addEventListener("abort", abort, { once: true });
@@ -180,7 +239,7 @@ export class Transport {
       exchange = this.exchange = new Exchange(socket, payload, {
         ...controls, timeout: timeout(request.timeoutMs, 300_000), status: value => { this.status = value; },
       });
-      return streamResponse(this.run(socket, provider, payload, request, exchange, controls), socket, finish);
+      return streamResponse(this.run(socket, provider, payload, full, request, exchange, controls), socket, finish);
     };
     return lazyStream(model, async () => {
       const source = next(model, context, {
@@ -211,16 +270,17 @@ export class Transport {
     }, undefined, request.signal);
   }
 
-  private async *run(socket: Socket, provider: Route, body: RequestBody, options: Options,
+  private async *run(socket: Socket, provider: Route, body: RequestBody, full: string, options: Options,
     exchange: Exchange, controls: Omit<Controls, "timeout" | "status">): AsyncGenerator<Item> {
     const { signal } = options;
     const limit = timeout(options.timeoutMs, 300_000);
-    const { saved, successor } = this;
+    const { saved, successor, stats } = this;
     this.saved = undefined;
     this.successor = undefined;
     if (signal.aborted || socket !== this.socket) throw new SocketError();
     let parent: string | undefined;
     let first: Item | undefined;
+    let incremental: string | undefined;
     if (successor) {
       if (!saved || !controls.queue?.received(successor.messages)) throw new SocketError();
       const results = matchTurn(body, saved, successor.input, successor.required);
@@ -231,25 +291,36 @@ export class Transport {
         first = successor.created;
       } else {
         this.status = "tool continuation";
-        socket.send(createFrame(provider, body, { id: parent, input: results }));
+        incremental = createFrame(provider, body, { id: parent, input: results });
       }
     } else {
       const suffix = saved && options.transport !== "websocket" && options.cacheRetention !== "none" &&
-        body.context_management == null ? delta(body, saved) : undefined;
+        allowsDelta(body) ? delta(body, saved) : undefined;
       const previous = suffix && saved ? { id: saved.id, input: suffix } : undefined;
       parent = previous?.id;
       this.status = previous ? "WebSocket delta" : "WebSocket";
-      socket.send(createFrame(provider, body, previous));
+      if (previous) incremental = createFrame(provider, body, previous);
     }
+    if (!first) socket.send(incremental ?? full);
     first ??= await socket.read(signal, limit);
     // An explicit rejection before response.created is authoritative. Never
     // retry a committed steer, a silent disconnect or an ambiguous write.
     if (!successor && parent && first.type === "error" && errorCode(first) === "previous_response_not_found") {
       this.status = "WebSocket full replay";
       parent = undefined;
-      socket.send(createFrame(provider, body));
+      incremental = undefined;
+      socket.send(full);
+      stats.replays++;
       first = await socket.read(signal, limit);
     }
-    yield* exchange.events(first, parent);
+    // Account only after Exchange verifies the parent link. A cache miss
+    // followed by a full replay saved nothing, nor did an unsent successor.
+    for await (const event of exchange.events(first, parent)) {
+      if (incremental && event.type === "response.created") {
+        stats.incremental++;
+        stats.bytesAvoided += Math.max(0, Buffer.byteLength(full) - Buffer.byteLength(incremental));
+      }
+      yield event;
+    }
   }
 }

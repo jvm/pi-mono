@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Prepare a direct TLS connection with `/codex-transport warm` without sending a model request.
+- Inspect socket reuse, incremental requests, JSON bytes avoided, full replays and HTTP fallback reasons with `/codex-transport`.
+
+### Changed
+
+- Allow verified incremental requests during automatic server compaction. Start a new chain when a checkpoint changes the history.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

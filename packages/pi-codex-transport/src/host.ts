@@ -3,12 +3,14 @@ import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { record } from "./protocol.js";
 
+export const supportedHost = VERSION === "1.12.0";
+
 // Keep the Pi 1.12 workaround here. ExtensionContext exposes the active
 // signal but not the owning session or a post-enqueue event. Capture only
 // the receiver of our own synchronous public API call. The descriptor is
 // restored before yielding, including on an exception. Never scan sessions.
 export function activeSession(pi: ExtensionAPI, ctx: ExtensionContext): AgentSession | undefined {
-  if (VERSION !== "1.12.0" || !ctx.signal || ctx.signal.aborted) return;
+  if (!supportedHost || !ctx.signal || ctx.signal.aborted) return;
   const proto = AgentSession.prototype;
   const key = "getActiveToolNames";
   const original = Object.getOwnPropertyDescriptor(proto, key);

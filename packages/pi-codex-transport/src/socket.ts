@@ -1,6 +1,7 @@
 import { Agent as HttpsAgent } from "node:https";
+import tls, { type TLSSocket } from "node:tls";
 import WebSocket from "ws";
-import { MAX_FRAME, record, routes, type Item, type Route } from "./protocol.js";
+import { digest, MAX_FRAME, record, routes, type Item, type Route } from "./protocol.js";
 
 export type Dial = (url: string, options: WebSocket.ClientOptions) => WebSocket;
 export const connect: Dial = (url, options) => new WebSocket(url, options);
@@ -33,6 +34,52 @@ export class SocketError extends Error {
   constructor() { super("OpenAI delivery uncertain. Check the last turn before resuming."); }
 }
 
+// Explicit user action only. Prepare DNS/TCP/TLS, never a speculative
+// response.create or authenticated upgrade. Direct connections only.
+export class Preconnect {
+  private readonly socket: TLSSocket;
+  private readonly key: string;
+  private readonly timer: ReturnType<typeof setTimeout>;
+  private ready = false;
+  private discard = () => this.socket.destroy();
+
+  constructor(provider: Route, model: string, session: string, apiKey: string) {
+    this.key = digest([provider, model, session, `Bearer ${apiKey}`]);
+    const host = new URL(routes[provider].socket).hostname;
+    this.socket = tls.connect({ host, servername: host, port: 443, rejectUnauthorized: true,
+      ALPNProtocols: ["http/1.1"] });
+    this.socket.unref();
+    this.timer = setTimeout(this.discard, 30_000);
+    this.timer.unref();
+    this.socket.once("error", this.discard);
+    this.socket.once("readable", this.discard);
+    this.socket.once("close", () => clearTimeout(this.timer));
+    this.socket.once("secureConnect", () => { this.ready = this.socket.authorized; });
+  }
+
+  get state() {
+    return this.socket.destroyed ? "closed" : this.ready ? "TLS ready" : "connecting";
+  }
+
+  close() {
+    clearTimeout(this.timer);
+    this.discard();
+  }
+
+  take(provider: Route, model: string, session: string, headers: Headers) {
+    if (this.state !== "TLS ready" || this.socket.readableLength || !this.socket.writable ||
+        this.key !== digest([provider, model, session, headers.get("authorization")])) {
+      this.close();
+      return;
+    }
+    clearTimeout(this.timer);
+    this.socket.off("readable", this.discard);
+    this.socket.off("error", this.discard);
+    this.socket.ref();
+    return this.socket;
+  }
+}
+
 /** One connection, one reader. A successor can arrive before Pi has even
  * persisted its parent. Bound both the intervening frames and each frame. */
 export class Socket {
@@ -48,14 +95,16 @@ export class Socket {
   readonly headers = new Headers({ "content-type": "text/event-stream" });
 
   constructor(readonly key: string, provider: Route, headers: Headers, dial: Dial, timeout: number,
-    proxyEnv?: NodeJS.ProcessEnv) {
+    proxyEnv?: NodeJS.ProcessEnv, prepared?: TLSSocket) {
     this.agent = proxyEnv && new HttpsAgent({ proxyEnv });
     try {
       this.ws = dial(routes[provider].socket, {
         headers: Object.fromEntries(headers), followRedirects: false, rejectUnauthorized: true,
         perMessageDeflate: false, maxPayload: MAX_FRAME, handshakeTimeout: timeout, agent: this.agent,
+        ...(prepared && { createConnection: () => prepared }),
       });
     } catch {
+      prepared?.destroy();
       this.agent?.destroy();
       throw new SocketError();
     }

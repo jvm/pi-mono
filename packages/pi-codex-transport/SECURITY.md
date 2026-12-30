@@ -35,6 +35,16 @@ Connection reuse is scoped to the session instance and a fingerprint of
 the provider, model, session, effective headers and proxy configuration.
 Changes, including token refresh, invalidate reuse.
 
+`/codex-transport warm` is an explicit, optional network action. Pi resolves
+the current account and can refresh OAuth. With no proxy configured, the
+extension opens one TLS connection to the selected official host on port 443.
+DNS and the TLS handshake disclose the destination and network address, but
+the extension sends no credentials, headers, history or inference request on
+that connection until a normal request passes the transport checks. It discards
+an unused connection after 30 seconds, on unsolicited data, or on a mismatch
+of route, model, session, bearer identity or proxy policy. There is no
+automatic preconnect on install, startup or model selection.
+
 The socket uses `HTTPS_PROXY` or `ALL_PROXY` and respects `NO_PROXY`
 (lowercase variants take precedence). HTTP and HTTPS proxies require
 Node.js 22.21 or later in the 22.x series, or Node.js 24.5 or later.
@@ -51,6 +61,12 @@ parts per message and 1 MiB of serialized input, with at most eight submissions
 per response. Raw WebSocket errors and rejected steering payloads are not
 logged. Pi's native HTTP handling and other installed extensions have their
 own logging policies.
+
+The status command shows in-memory counts, byte totals, connection state and
+fixed reason labels. These diagnostics contain no request or response content,
+identifiers, credentials or provider error text. They are not written to the
+session or sent with install reporting. Reloading, switching branches or
+ending the session clears them.
 
 ## Session and execution boundaries
 

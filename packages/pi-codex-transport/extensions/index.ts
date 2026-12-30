@@ -1,10 +1,10 @@
 import { lazyStream, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isDeepStrictEqual } from "node:util";
-import { activeSession, allowsEarlyInput, observeProvider, observeSteering, type Queue } from "../src/host.js";
+import { activeSession, allowsEarlyInput, observeProvider, observeSteering, supportedHost, type Queue } from "../src/host.js";
 import { reportInstallTelemetry } from "../src/install-telemetry.js";
 import { record, route } from "../src/protocol.js";
-import { SocketError, type Dial } from "../src/socket.js";
+import { proxySettings, SocketError, type Dial } from "../src/socket.js";
 import { Transport } from "../src/transport.js";
 
 export default function codexTransport(pi: ExtensionAPI): void {
@@ -22,6 +22,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   let preparing = false;
   let enabled = true;
   let steering = true;
+  let generation = 0;
 
   function interrupt(ctx: ExtensionContext, signal: AbortSignal) {
     if (session?.agent.signal !== signal || signal.aborted) return;
@@ -31,6 +32,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   }
 
   function invalidate(_event: unknown, ctx: ExtensionContext) {
+    generation++;
     // Dropping a linked successor and letting Pi start a fresh turn would
     // silently resubmit input that the server already owns.
     if (transport.pending && ctx.signal) interrupt(ctx, ctx.signal);
@@ -54,10 +56,36 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   }
 
   function reset() {
+    generation++;
     finish();
-    transport.close();
+    transport.reset();
     cleanup?.();
     cleanup = undefined;
+  }
+
+  function watchSession(id: string) {
+    cleanup ??= registerSessionResourceCleanup(sessionId => {
+      if (sessionId === undefined || sessionId === id) reset();
+    });
+  }
+
+  async function warm(ctx: ExtensionContext, current: number) {
+    const model = ctx.model;
+    const provider = route(model);
+    if (!supportedHost || !enabled || !model || !provider || !transport.available || !ctx.isIdle() ||
+        pi.getSettings().transport === "sse" || ctx.modelRegistry.getRegisteredNativeProvider(provider) ||
+        ctx.modelRegistry.getRegisteredProviderConfig(provider)?.streamSimple) return false;
+    const id = ctx.sessionManager.getSessionId();
+    watchSession(id);
+    try {
+      const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+      if (current !== generation || !auth.ok || !auth.apiKey || (auth.baseUrl ?? model.baseUrl) !== model.baseUrl ||
+          proxySettings({ ...process.env, ...auth.env }) !== undefined || !ctx.isIdle() ||
+          ctx.sessionManager.getSessionId() !== id || route(ctx.model) !== provider || ctx.model?.id !== model.id ||
+          pi.getSettings().transport === "sse") return false;
+      transport.warm(provider, model.id, id, auth.apiKey);
+      return true;
+    } catch { return false; }
   }
 
   function canSteer(ctx: ExtensionContext) {
@@ -85,12 +113,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
     const abort = () => { finish(); transport.close(); };
     signal.addEventListener("abort", abort, { once: true });
     unsubscribe = () => { signal.removeEventListener("abort", abort); off(); };
-    if (!cleanup) {
-      const id = session.sessionManager.getSessionId();
-      cleanup = registerSessionResourceCleanup(sessionId => {
-        if (sessionId === undefined || sessionId === id) reset();
-      });
-    }
+    watchSession(session.sessionManager.getSessionId());
   }
 
   pi.on("session_start", () => {
@@ -99,7 +122,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
     enabled = mode === "auto" || mode === "socket";
     steering = mode === "auto";
   });
-  pi.on("agent_start", (_event, ctx) => { finish(); start(ctx); });
+  pi.on("agent_start", (_event, ctx) => { generation++; finish(); start(ctx); });
   pi.on("turn_start", (_event, ctx) => {
     if (!session) start(ctx);
     const { model, signal } = ctx;
@@ -160,11 +183,26 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   pi.on("session_compact", invalidate);
   pi.on("model_select", invalidate);
   pi.registerCommand("codex-transport", {
-    description: "Show OpenAI WebSocket and live steering status",
-    handler: async (_args, ctx) => {
-      const mode = !enabled || pi.getSettings().transport === "sse" ? "off" :
+    description: "Show OpenAI transport statistics, or use warm to prepare a TLS connection",
+    handler: async (args, ctx) => {
+      const action = args.trim();
+      if (action && action !== "warm") {
+        if (ctx.hasUI) ctx.ui.notify("Usage: /codex-transport [warm]", "warning");
+        return;
+      }
+      if (action === "warm") {
+        const current = ++generation;
+        const started = await warm(ctx, current);
+        // Even ctx.hasUI is invalid after disposal during auth resolution.
+        if (current !== generation) return;
+        if (!started) {
+          if (ctx.hasUI) ctx.ui.notify("Warmup unavailable. Use an idle, supported session with a direct connection.", "warning");
+          return;
+        }
+      }
+      const mode = !supportedHost || !enabled || pi.getSettings().transport === "sse" ? "off" :
         !route(ctx.model) ? "unsupported selection" : steering ? "auto" : "socket only";
-      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Last event: ${transport.status}.`, "info");
+      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Last event: ${transport.status}.\n${transport.report()}`, "info");
     },
   });
   return transport;

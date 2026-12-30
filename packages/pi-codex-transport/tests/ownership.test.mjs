@@ -74,6 +74,7 @@ for (const route of ["key", "signin", "codex"]) {
       assert.deepEqual(names(h), ["user", "assistant", "toolResult", "user", "assistant"]);
       assert.deepEqual(types(h), ["response.create", "response.steer", "response.create"], h.history().at(-1)?.errorMessage);
       assert.equal(h.sent[2].previous_response_id, "resp_a");
+      assert.match(h.transport.report(), /Incremental requests: 1. JSON bytes avoided: [1-9]/);
       assert.equal(h.sent[2].input.length, 1);
       const [result] = h.sent[2].input;
       assert.equal(result.type, required[0].type);

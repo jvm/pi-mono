@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setImmediate as tick } from "node:timers/promises";
+import tls from "node:tls";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { requestBody } from "../../../tests/codex-harness.mjs";
 import fast from "../../pi-fast/extensions/index.ts";
@@ -16,7 +18,66 @@ const http = () => sse(created("resp_http"), ...terminal("resp_http", [text("htt
 const contents = h => h.history().filter(m => m.role === "assistant").map(m => m.content.at(-1)?.text);
 const users = b => b.input.filter(i => i.role === "user").map(i => i.content[0].text);
 
+function tlsPeer(t) {
+  // Keep the mock direct even when CI itself runs behind a proxy.
+  const keys = ["https_proxy", "all_proxy", "http_proxy", "HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY"];
+  const original = keys.map(key => [key, process.env[key]]);
+  for (const key of keys) delete process.env[key];
+  t.after(() => {
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const sockets = [];
+  t.mock.method(tls, "connect", opts => {
+    const socket = Object.assign(new EventEmitter(), { opts, writable: true, authorized: true,
+      destroyed: false, ref() {}, unref() {}, destroy() { this.destroyed = true; this.emit("close"); } });
+    sockets.push(socket);
+    return socket;
+  });
+  return sockets;
+}
+
 for (const route of ["key", "signin", "codex"]) {
+  test(`${route}: explicit warmup connects without credentials, then reports real reuse and deltas`, options, async t => {
+    const peers = tlsPeer(t);
+    const notifications = [];
+    let n = 0;
+    const h = await fixture(t, { route, mode: "tui", bindings: {
+      uiContext: { notify: message => notifications.push(message) },
+    }, send(body, ws) { reply(ws, `resp_${++n}`, body.previous_response_id); } });
+    await h.session.prompt("/codex-transport");
+    assert.match(notifications.at(-1), /WebSocket: closed. Opened: 0/);
+    assert.equal(peers.length, 0);
+    await h.session.prompt("/codex-transport warm");
+    assert.match(notifications.at(-1), /connecting/);
+    const host = route === "codex" ? "chatgpt.com" : "api.openai.com";
+    assert.deepEqual(peers[0].opts, { host, servername: host, port: 443, rejectUnauthorized: true,
+      ALPNProtocols: ["http/1.1"] });
+    peers[0].emit("secureConnect");
+    await h.session.prompt("/codex-transport warm");
+    assert.match(notifications.at(-1), /TLS ready/);
+    assert.equal(h.sent.length + h.requests.length + h.history().length, 0);
+    await h.session.prompt("sample 🦊");
+    assert.equal(h.sockets[0].options.createConnection(), peers[0]);
+    await h.session.prompt("next");
+    await h.session.prompt("/codex-transport warm");
+    assert.equal(peers.length, 1);
+    assert.equal(h.sockets.length, 1);
+    assert.match(notifications.at(-1), /ready. Opened: 1 \(1 prewarmed\). Reused: 1/);
+    const { previous_response_id, ...rest } = h.sent[1];
+    assert.equal(previous_response_id, "resp_1");
+    const assistant = { type: "message", role: "assistant", content: text("resp_1").content,
+      status: "completed", id: "msg_resp_1" };
+    const full = { ...rest, input: [...h.sent[0].input, assistant, ...rest.input] };
+    const savings = Buffer.byteLength(JSON.stringify(full)) - Buffer.byteLength(JSON.stringify(h.sent[1]));
+    assert.ok(notifications.at(-1).includes(`Incremental requests: 1. JSON bytes avoided: ${savings}.`));
+    assert.doesNotMatch(notifications.join(" "), /sample|resp_1|fixture|Bearer/);
+    await h.session.reload();
+    assert.match(h.transport.report(), /closed. Opened: 0 .* Reused: 0/);
+  });
+
   for (const transport of ["websocket-cached", "websocket", "auto", "sse"]) {
     test(`${route}: ${transport} honors the host preference and uses the latest eligible prefix only`, options, async t => {
       let n = 0;
@@ -54,6 +115,9 @@ for (const route of ["key", "signin", "codex"]) {
     assert.equal(dials, 1);
     assert.equal(h.transport.available, false);
     assert.equal(h.transport.status, "HTTP fallback");
+    assert.match(h.transport.report(), /cooldown.*Opened: 0/s);
+    assert.match(h.transport.report(), /HTTP fallbacks: 1 \(last: connection failed\)/);
+    assert.doesNotMatch(h.transport.report(), /private|proxy diagnostics/);
     assert.equal(h.requests.length, 1);
     const { init } = h.requests[0];
     assert.equal(init.redirect, "error");
@@ -75,6 +139,7 @@ for (const route of ["key", "signin", "codex"]) {
     assert.deepEqual(h.sent.map(b => b.previous_response_id), [undefined, "resp_1", undefined]);
     assert.deepEqual(users(h.sent[2]), ["one", "two"]);
     assert.deepEqual(contents(h), ["resp_1", "resp_3"]);
+    assert.match(h.transport.report(), /Incremental requests: 0. JSON bytes avoided: 0. Full replays: 1/);
     assert.deepEqual(h.requests, []);
   });
 
@@ -86,6 +151,7 @@ for (const route of ["key", "signin", "codex"]) {
     await h.session.prompt("abandon");
     assert.equal(h.sent[1].previous_response_id, "resp_1");
     assert.equal((await h.session.navigateTree(leaf)).cancelled, false);
+    assert.match(h.transport.report(), /Opened: 0 .* Reused: 0/);
     assert.equal(h.sockets[0].readyState, 3);
     await h.session.prompt("three");
     assert.equal(h.sent[2].previous_response_id, undefined);
@@ -194,6 +260,83 @@ for (const route of ["key", "signin", "codex"]) {
       assert.deepEqual(h.requests, []);
     });
   }
+}
+
+for (const reason of ["error", "unsolicited data", "unverified", "not ready", "rotation", "model", "dispose", "expiry"]) {
+  test(`preconnect discarded: ${reason}`, options, async t => {
+    const peers = tlsPeer(t);
+    const h = await fixture(t, { send(_body, ws) { reply(ws, "fresh"); } });
+    if (reason === "expiry") t.mock.timers.enable({ apis: ["setTimeout"] });
+    await h.session.prompt("/codex-transport warm");
+    const [peer] = peers;
+    if (reason === "unverified") peer.authorized = false;
+    if (reason !== "not ready") peer.emit("secureConnect");
+    if (reason === "unsolicited data") peer.emit("readable");
+    if (reason === "error") peer.emit("error", Error("private diagnostic"));
+    if (reason === "rotation") await h.runtime.setRuntimeApiKey("openai", "sk-fixture-other");
+    if (reason === "model") await h.session.setModel(h.runtime.getModel("openai", "gpt-6-astra"));
+    if (reason === "dispose") h.session.dispose();
+    else if (reason === "expiry") t.mock.timers.tick(30_000);
+    else {
+      await h.session.prompt("hello");
+      assert.equal(h.sockets[0].options.createConnection, undefined);
+      assert.deepEqual(contents(h), ["fresh"]);
+    }
+    assert.equal(peer.destroyed, true);
+    assert.doesNotMatch(h.transport.report(), /private diagnostic/);
+  });
+}
+
+for (const mode of ["sse", "off", "proxy"]) {
+  test(`no speculative network with ${mode}`, options, async t => {
+    const peers = tlsPeer(t);
+    const h = await fixture(t, { flags: { "codex-transport": mode === "off" ? "off" : "auto" },
+      settings: { transport: mode === "sse" ? "sse" : "auto" } });
+    if (mode === "proxy") t.mock.method(h.runtime, "getAuth", async () =>
+      ({ auth: { apiKey: "fixture" }, env: { HTTPS_PROXY: "https://proxy.example" } }));
+    await h.session.prompt("/codex-transport warm");
+    assert.equal(peers.length + h.sent.length + h.requests.length, 0);
+  });
+}
+
+test("disposing a session during warmup authorization prevents a late dial", options, async t => {
+  const peers = tlsPeer(t);
+  const h = await fixture(t);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  t.mock.method(h.runtime, "getAuth", async () => {
+    started.resolve();
+    await resume.promise;
+    return { auth: { apiKey: "fixture" } };
+  });
+  const command = h.session.prompt("/codex-transport warm");
+  await started.promise;
+  h.session.dispose();
+  resume.resolve();
+  await command;
+  assert.equal(peers.length + h.sent.length + h.requests.length, 0);
+});
+
+for (const reason of ["upgrade headers", "request shape", "proxy policy"]) {
+  test(`pre-send fallback reports only a fixed reason: ${reason}`, options, async t => {
+    const peers = tlsPeer(t);
+    const h = await fixture(t, { http, first: [pi => {
+      if (reason === "upgrade headers") pi.on("before_provider_headers", ({ headers }) => {
+        headers.origin = "https://private.example";
+      });
+      if (reason === "request shape") pi.on("before_provider_request", ({ payload }) => ({
+        ...payload, conversation: "private",
+      }));
+    }] });
+    await h.session.prompt("/codex-transport warm");
+    peers[0].emit("secureConnect");
+    if (reason === "proxy policy") process.env.https_proxy = "unsupported://private.example";
+    await h.session.prompt("private");
+    assert.ok(peers[0].destroyed);
+    assert.equal(h.sent.length, 0);
+    assert.deepEqual(contents(h), ["http"]);
+    assert.ok(h.transport.report().includes(`HTTP fallbacks: 1 (last: ${reason})`));
+    assert.doesNotMatch(h.transport.report(), /private/);
+  });
 }
 
 test("credential rotation and model changes never attach to an old response", options, async t => {
