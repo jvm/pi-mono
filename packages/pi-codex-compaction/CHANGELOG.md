@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-30
+
 ### Changed
 
 - Defer automatic compaction below threshold for compatible live steering, preserving encrypted replay and linked turns. Discard background candidates when user work is pending.

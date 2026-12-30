@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
 ### Changed
 
 - Coordinate live steering with `pi-openai-transport` without starting responses ahead of a budget or deadline check.

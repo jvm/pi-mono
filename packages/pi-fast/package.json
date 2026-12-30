@@ -1,6 +1,6 @@
 {
   "name": "pi-fast",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Toggle Fast mode for supported OpenAI models in Pi with /fast, using an API key or ChatGPT subscription.",
   "type": "module",
   "license": "MIT",
