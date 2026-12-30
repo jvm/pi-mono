@@ -103,7 +103,10 @@ is present. At or above the threshold, or when Pi cannot estimate usage,
 automatic compaction takes priority. An already linked successor keeps the
 parent's projection. Saved checkpoints still replay; `/compact` and recovery
 are unchanged. Use `--codex-transport socket` for WebSockets without this
-deferral. Pending user work takes precedence over a prepared background checkpoint.
+deferral. Matching turns can still send only new items over the WebSocket
+until a checkpoint changes the history. Explicit server checkpoints and
+portable summaries use their own HTTP requests. Pending user work takes
+precedence over a prepared background checkpoint.
 
 ```text
 /server-compaction status

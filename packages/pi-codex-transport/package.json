@@ -1,7 +1,7 @@
 {
   "name": "pi-codex-transport",
   "version": "0.1.0",
-  "description": "Steer running OpenAI responses in Pi over WebSockets with Codex, ChatGPT sign-in or an API key.",
+  "description": "Reuse OpenAI WebSockets for smaller tool and follow-up requests in Pi. Steer GPT-6 while it answers.",
   "type": "module",
   "license": "MIT",
   "author": "Jose Mocito",

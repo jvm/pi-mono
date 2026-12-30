@@ -1,6 +1,9 @@
 # pi-codex-transport
 
-Change direction while GPT-6 is still answering in Pi. Type a correction and press **Enter**. Instead of waiting for the original answer to finish, you can get a revised reply in the same conversation.
+Spend less time sending the same conversation back to OpenAI. Pi can reuse
+one WebSocket and send just the next message or tool result. That can make
+tool-heavy conversations faster. If GPT-6 heads in the wrong direction,
+type a correction and press **Enter** while it’s still answering.
 
 ## Install
 
@@ -12,25 +15,63 @@ Before the first npm release, [run from a local checkout](#development). Once pu
 pi install npm:pi-codex-transport
 ```
 
-### Try a correction
+### Try it
 
-Each reply can consume API credit or subscription quota, including the part of the original answer generated before the correction.
+1. Select `gpt-6.3-astra` in `/model` with your [usual login](#supported-connections). Leave Pi's `transport` on `auto`.
+2. Ask: “Compare three ways to expire old sessions in PostgreSQL.”
+3. Ask a follow-up: “Show the SQL for the simplest option.”
+4. Run `/codex-transport`. Look for **Reused** and **Incremental requests** to [check what Pi sent](#checking-a-reply).
 
-1. In Pi, use `/model` to select `gpt-6.3-astra` or another eligible GPT-6 model with your [usual login](#supported-connections).
-2. Ask: “Plan a migration from PostgreSQL to Redis for session storage. Compare the rollout options.”
-3. While Pi is working, type “Keep PostgreSQL instead. Show how to expire old sessions without another service.” Press **Enter**.
-4. After the reply, run `/codex-transport` to [check how Pi handled the correction](#checking-a-reply).
+To try **live steering**, ask for a detailed migration plan. While Pi is
+working, type “Skip the migration. Show how to roll back instead.” Press
+**Enter**. Both replies can consume API credit or subscription quota.
 
-[Controls](#controls) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[Performance](#where-it-can-be-faster) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Security](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
 ## Features
 
 ![pi-codex-transport](./banner.png)
 
+- **Send less history** — when the conversation and request settings match, [WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode/) lets Pi send only new items, even across a series of tool calls.
 - **Steer a running reply** — Pi normally queues your correction until the next turn. With [OpenAI steering](https://developers.openai.com/api/docs/guides/steering), the model can act on it at the next safe point in the response.
 - **Keep your login** — use Codex, Sign in with ChatGPT or an OpenAI API key. No extra account or Codex CLI is needed.
-- **Send less history** — when the conversation and request settings still match, Pi can send just the new messages and tool results over the same WebSocket.
 - **Keep both turns** — Pi records each response and its usage separately. Tool approvals, execution and results stay in Pi.
+
+### Where it can be faster
+
+The best opportunity is **after a tool runs**. Pi already has an open
+connection, and the model needs the result rather than another copy of the
+conversation. This changes how Pi sends requests, not the model's processing
+tier. It works without `pi-fast`.
+
+In a small live test, the median wait for the first text after a tool result
+was **1.60 s over WebSockets vs 1.93 s over HTTP**. First calls and follow-ups
+were slower overall. All 12 repeat WebSocket requests sent only new items:
+the median request was about **0.5 KB of JSON instead of 41 KB**. These are
+uncompressed sizes, not token savings. Codex can compress HTTP requests.
+
+<details>
+<summary>Measurements by login and test method</summary>
+
+Median seconds, **HTTP streaming → WebSocket**, from Pi turn start to the
+first tool call on the initial turn or first text on subsequent turns:
+
+| Login | First tool call | After tool result | Follow-up |
+| --- | ---: | ---: | ---: |
+| OpenAI API key | 2.18 → 1.97 | 1.48 → 1.33 | 2.68 → 1.89 |
+| Sign in with ChatGPT | 3.60 → 3.45 | 2.07 → 1.68 | 2.92 → 3.01 |
+| Codex | 2.63 → 3.20 | 1.97 → 2.01 | 2.31 → 3.27 |
+| All logins | 3.00 → 3.15 | 1.93 → 1.60 | 2.48 → 2.73 |
+
+Pi 1.12.0, `gpt-6.3-astra`, low thinking, roughly 8,000 synthetic input
+tokens, one lookup tool and one follow-up. Two matched runs per login and
+transport, reversing the order, for 36 responses. Fresh processes, no
+preconnect, Fast or compaction. The comparison used explicit `sse` versus
+this extension in `auto`, **not** stock Pi's default Codex transport, which
+can already use WebSockets. The sample is too small to predict a speedup
+for a particular task, network or account.
+
+</details>
 
 ## Controls
 
@@ -49,9 +90,31 @@ request a tool. Clearing the queue cannot recall text already sent to OpenAI.
 | `--codex-transport socket` | Use WebSockets but wait for Pi's next turn to send corrections. |
 | `--codex-transport off` | Leave the provider and queue alone. Pi may itself use WebSockets. |
 
+### Prepare a connection
+
+While Pi is idle, run `/codex-transport warm` just before typing your first
+prompt. This optional command starts a direct TLS connection in the background.
+It sends no prompt or model request. Pi may refresh your login. The WebSocket
+upgrade still waits for the real request and its final headers.
+
+Use the connection within 30 seconds. If it isn't ready, Pi connects normally
+instead of waiting. Warmup skips proxies, never runs at startup and doesn't
+replace a reusable socket. It can move part of setup off the first turn;
+it doesn't make the model generate faster.
+
 ### Checking a reply
 
-Run `/codex-transport` in interactive Pi to see the mode and **last event**. The mode alone does not confirm that a correction went out early.
+Run `/codex-transport` in interactive Pi. **Opened** counts successful upgrades,
+including those that used a prepared TLS connection. **Reused** counts later
+turns on an existing socket, even when Pi sent the full history.
+
+**Incremental requests** counts requests OpenAI linked to a previous response.
+**JSON bytes avoided** compares those requests with full WebSocket requests.
+It excludes automatic replies that needed no request and cache misses that
+required a full replay. **HTTP fallbacks** shows the count and last reason.
+These counters reset on reload, branch navigation or a session change.
+
+Check the **last event** to see how Pi handled a correction:
 
 | Last event | What happened |
 | --- | --- |
@@ -59,6 +122,7 @@ Run `/codex-transport` in interactive Pi to see the mode and **last event**. The
 | `tool continuation` | OpenAI needed a tool result first. Pi sent the result without repeating the accepted correction. |
 | `WebSocket delta` | Pi sent only new items on an existing connection. This can happen without steering. |
 | `WebSocket` | Pi sent a full request over the socket. |
+| `WebSocket full replay` | OpenAI rejected a cached response ID. Pi sent the full history once. |
 | `HTTP fallback` | Pi sent the request over HTTP instead of a WebSocket. Live steering was unavailable for this request. |
 
 ## Supported connections
@@ -86,8 +150,8 @@ The adapter checks the host version and session at runtime. Unsupported hosts,
 custom endpoints, virtual selections, custom streaming providers and calls
 outside the agent loop use Pi's own transport. Explicit conversation state,
 non-streaming requests and requests without `store: false` do not use the
-extension's socket. Cache warming and standalone summarization are not
-conversation continuations.
+extension's socket. Pi's cache warmer and standalone summarizer keep their
+own transport. They must not read or replace the conversation's continuation.
 
 ### What goes out early
 
@@ -114,6 +178,9 @@ runs a tool itself.
   linked successor retains the parent's settings. Saved encrypted checkpoints,
   manual `/compact` and Pi's recovery compactor remain available. Use `socket`
   to keep the companion's usual automatic policy on every eligible request.
+  Automatic compaction permits incremental requests until a checkpoint changes
+  the history. Pi then sends the new window in full. Explicit server checkpoints
+  and portable summaries use separate, one-shot HTTP requests.
 - **`pi-fast`:** the parent requests the selected tier; an automatic successor
   inherits it. Toggle Fast **before** sending a correction to use the new tier
   on a fresh request. The server may deliver a different tier.
