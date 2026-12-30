@@ -699,8 +699,18 @@ for (const reason of ["transport disabled", "sse", "proxy", "failure", "ineligib
       assert.ok(peers[0].destroyed);
       assert.equal(h.sent.length, 0);
     } else assert.equal(peers.length, 0);
-    if (reason === "abort") assert.equal(h.requests.length, 0);
-    else assert.deepEqual(contents(h), [["sse", "transport disabled", "ineligible payload"].includes(reason) ? "http" : "ok"]);
+    if (reason === "abort") return assert.equal(h.requests.length, 0);
+    if (reason === "proxy") {
+      // Older Node HTTPS agents silently ignore proxyEnv. Never dial direct.
+      const [major, minor] = process.versions.node.split(".").map(Number);
+      if (major === 22 ? minor < 21 : major < 24 || (major === 24 && minor < 5)) {
+        assert.equal(h.sockets.length, 0);
+        assert.match(h.transport.report(), /HTTP fallbacks: 1 \(last: proxy policy\)/);
+        return assert.deepEqual(contents(h), ["http"]);
+      }
+      assert.ok(h.sockets[0].options.agent);
+    }
+    assert.deepEqual(contents(h), [["sse", "transport disabled", "ineligible payload"].includes(reason) ? "http" : "ok"]);
   });
 }
 

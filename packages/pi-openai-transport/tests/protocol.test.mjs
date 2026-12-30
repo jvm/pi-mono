@@ -47,6 +47,13 @@ test("exact built-in model, API and endpoint only; never infer a route from a UR
   assert.equal(route(), undefined);
 });
 
+test("connection fingerprints are stable only within a module instance", async () => {
+  const fresh = await import("../src/protocol.ts?fresh");
+  const identity = () => handshake("openai", request.model, "session", bearer).key;
+  assert.equal(identity(), identity());
+  assert.notEqual(identity(), fresh.handshake("openai", request.model, "session", bearer).key);
+});
+
 test("WebSocket auth and session scoping, hop-by-hop exclusions and immutable headers", () => {
   const headers = new Headers({ ...bearer, "session-id": "s", "chatgpt-account-id": "a",
     "content-encoding": "zstd", "content-type": "application/json", "OpenAI-Beta": "responses=experimental" });

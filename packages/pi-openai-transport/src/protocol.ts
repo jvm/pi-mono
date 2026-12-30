@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
@@ -78,8 +78,12 @@ export function steerInput(messages: AgentMessage[]): Item[] | undefined {
   return Buffer.byteLength(JSON.stringify(input)) <= MAX_STEER ? input : undefined;
 }
 
+// Equality checks are local to this loaded adapter. Never create a stable
+// identifier from authorization headers, proxy credentials or history.
+const fingerprintKey = randomBytes(32);
+
 export function digest(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return createHmac("sha256", fingerprintKey).update(JSON.stringify(value)).digest("hex");
 }
 
 /** Reuse only within exactly the same resolved request identity, including
