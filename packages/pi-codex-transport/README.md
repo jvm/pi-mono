@@ -1,9 +1,15 @@
 # pi-codex-transport
 
-Spend less time sending the same conversation back to OpenAI. Pi can reuse
-one WebSocket and send just the next message or tool result. That can make
-tool-heavy conversations faster. If GPT-6 heads in the wrong direction,
-type a correction and press **Enter** while it’s still answering.
+**Faster coding sessions. Live steering.**
+
+When Pi reads files, edits code and runs tests, each tool result goes back to
+OpenAI. Pi can reuse one WebSocket and send just what changed. If GPT-6 heads
+in the wrong direction, type a correction and press **Enter** while it’s working.
+
+[OpenAI reports](https://developers.openai.com/api/docs/guides/websocket-mode/)
+up to **about 40% faster end-to-end execution** on runs with **20+ tool calls**.
+[Our shorter Pi test](#where-it-can-be-faster) measured the wait after a single
+tool call, not the time to finish a long task.
 
 ## Install
 
@@ -39,14 +45,15 @@ working, type “Skip the migration. Show how to roll back instead.” Press
 
 ### Where it can be faster
 
-The best opportunity is **after a tool runs**. Pi already has an open
-connection, and the model needs the result rather than another copy of the
-conversation. This changes how Pi sends requests, not the model's processing
-tier. It works without `pi-fast`.
+The biggest opportunity is between tool calls. On a persistent connection,
+[OpenAI can keep the conversation in memory](https://openai.com/index/speeding-up-agentic-workflows-with-websockets/)
+instead of processing the same text from scratch each time. Small savings
+can add up over dozens of calls. This works without `pi-fast` and doesn't
+change the model's processing tier.
 
-In a small live test, the median wait for the first text after a tool result
-was **1.60 s over WebSockets vs 1.93 s over HTTP**. First calls and follow-ups
-were slower overall. All 12 repeat WebSocket requests sent only new items:
+In our **single-tool Pi test**, the median wait for the first text after a tool
+result was **1.60 s over WebSockets vs 1.93 s over HTTP**. First calls and
+follow-ups were slower overall. All 12 repeat WebSocket requests sent only new items:
 the median request was about **0.5 KB of JSON instead of 41 KB**. These are
 uncompressed sizes, not token savings. Codex can compress HTTP requests.
 
