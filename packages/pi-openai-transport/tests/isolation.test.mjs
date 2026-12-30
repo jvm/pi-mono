@@ -94,7 +94,7 @@ for (const route of ["key", "signin", "codex"]) {
     assert.equal(h.turns.length, 2);
     const records = h.manager.getBranch().filter(e => e.type === "usage");
     assert.equal(records.length, 1);
-    assert.equal(records[0].kind, "codex-transport-prewarm");
+    assert.equal(records[0].kind, "openai-transport-prewarm");
     assert.equal(records[0].usage.input, 20);
     assert.equal(records[0].usage.cacheRead, 12);
     assert.equal(records[0].usage.output, 0);
@@ -203,8 +203,8 @@ for (const reason of ["signin", "off", "flag off", "different session", "differe
   test(`multiplex bypass: ${reason} keeps the SDK request separate`, options, async t => {
     let result;
     const h = await fixture(t, { http, route: reason === "signin" ? "signin" : "key", tools: ["lookup"],
-      settings: { codexTransport: { multiplex: reason === "off" ? "off" : "auto" } },
-      flags: reason === "flag off" ? { "codex-transport-multiplex": "off" } : {},
+      settings: { openaiTransport: { multiplex: reason === "off" ? "off" : "auto" } },
+      flags: reason === "flag off" ? { "openai-transport-multiplex": "off" } : {},
       first: [lookup(async () => {
         result = await parallel(h, {
           "different session": { sessionId: "another" },
@@ -266,9 +266,9 @@ for (const reason of ["healthy", "offline", "manual", "off", "flag off", "unknow
     tlsPeer(t);
     const expected = ["aborted preparation", "rejection", "foreign response", "invalid usage", "unexpected output"].includes(reason);
     const h = await fixture(t, { tools: ["lookup"], settings: {
-      codexTransport: { serverWarmup: reason === "off" ? "off" : "auto", warmup: reason === "manual" ? "manual" : "auto" },
+      openaiTransport: { serverWarmup: reason === "off" ? "off" : "auto", warmup: reason === "manual" ? "manual" : "auto" },
       transport: reason === "no deltas" ? "websocket" : "auto",
-    }, flags: reason === "flag off" ? { "codex-transport-server-warmup": "off" } : {},
+    }, flags: reason === "flag off" ? { "openai-transport-server-warmup": "off" } : {},
     first: [lookup(async () => {
       if (reason === "different account") await h.runtime.setRuntimeApiKey("openai", "sk-new-fixture");
       if (reason !== "healthy") h.sockets[0].terminate();
@@ -306,7 +306,7 @@ for (const route of ["key", "signin", "codex"]) {
       if (route === "signin") peers[0]?.emit("secureConnect");
     })], send(body, ws) { reply(ws, body.previous_response_id ? "second" : "first", body.previous_response_id); } });
     enableAuto(t);
-    await h.session.prompt("/codex-transport");
+    await h.session.prompt("/openai-transport");
     assert.equal(peers.length, 0);
     await h.session.prompt("one");
     await h.session.prompt("two");
@@ -328,22 +328,22 @@ for (const route of ["key", "signin", "codex"]) {
     const h = await fixture(t, { route, mode: "tui", bindings: {
       uiContext: { notify: message => notifications.push(message) },
     }, send(body, ws) { reply(ws, `resp_${++n}`, body.previous_response_id); } });
-    await h.session.prompt("/codex-transport");
+    await h.session.prompt("/openai-transport");
     assert.match(notifications.at(-1), /WebSocket: closed. Opened: 0/);
     assert.equal(peers.length, 0);
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     assert.match(notifications.at(-1), /connecting/);
     const host = route === "codex" ? "chatgpt.com" : "api.openai.com";
     assert.deepEqual(peers[0].opts, { host, servername: host, port: 443, rejectUnauthorized: true,
       ALPNProtocols: ["http/1.1"] });
     peers[0].emit("secureConnect");
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     assert.match(notifications.at(-1), /TLS ready/);
     assert.equal(h.sent.length + h.requests.length + h.history().length, 0);
     await h.session.prompt("sample 🦊");
     assert.equal(h.sockets[0].options.createConnection(), peers[0]);
     await h.session.prompt("next");
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     assert.equal(peers.length, 1);
     assert.equal(h.sockets.length, 1);
     assert.match(notifications.at(-1), /ready. Opened: 1 \(1 prewarmed\). Reused: 1/);
@@ -547,29 +547,29 @@ for (const [mode, config, flags, expected] of [
   ["manual", { warmup: "manual" }, {}, "manual"],
   ["off", { warmup: "off" }, {}, "off"],
   ["invalid", { warmup: "other" }, {}, "off"],
-  ["flag off", { warmup: "auto" }, { "codex-transport-warmup": "off" }, "off"],
-  ["flag auto", { warmup: "off" }, { "codex-transport-warmup": "auto" }, "auto"],
+  ["flag off", { warmup: "auto" }, { "openai-transport-warmup": "off" }, "off"],
+  ["flag auto", { warmup: "off" }, { "openai-transport-warmup": "auto" }, "auto"],
   ["socket only", { mode: "socket" }, {}, "auto"],
   ["offline", {}, {}, "offline"],
 ]) {
   test(`warmup preference: ${mode}`, options, async t => {
     const peers = tlsPeer(t);
     const notices = [];
-    const h = await fixture(t, { mode: "tui", settings: { codexTransport: config }, flags,
+    const h = await fixture(t, { mode: "tui", settings: { openaiTransport: config }, flags,
       bindings: { uiContext: { notify: message => notices.push(message) } },
       send(_, ws) { reply(ws, "fresh"); } });
     if (mode !== "offline") enableAuto(t);
-    await h.session.prompt("/codex-transport");
+    await h.session.prompt("/openai-transport");
     if (mode === "socket only") assert.match(notices.at(-1), /socket only/);
     assert.ok(notices.at(-1).includes(`Warmup: ${mode === "offline" ? "manual (offline)" : expected}`));
-    if (expected === "off") await h.session.prompt("/codex-transport warm");
+    if (expected === "off") await h.session.prompt("/openai-transport warm");
     await h.session.prompt("first");
     assert.deepEqual(contents(h), ["fresh"]);
     assert.equal(peers.length, expected === "auto" ? 1 : 0);
     if (expected === "manual") {
       process.env.PI_OFFLINE = "1";
       await h.session.reload();
-      await h.session.prompt("/codex-transport warm");
+      await h.session.prompt("/openai-transport warm");
       assert.equal(peers.length, 1);
     }
   });
@@ -577,8 +577,8 @@ for (const [mode, config, flags, expected] of [
 
 test("startup flags override saved transport settings and never warm a second connection on a tool turn", options, async t => {
   const peers = tlsPeer(t);
-  const h = await fixture(t, { settings: { codexTransport: { mode: "off", warmup: "manual" } },
-    flags: { "codex-transport": "socket", "codex-transport-warmup": "auto" },
+  const h = await fixture(t, { settings: { openaiTransport: { mode: "off", warmup: "manual" } },
+    flags: { "openai-transport": "socket", "openai-transport-warmup": "auto" },
     first: [goal], tools: ["get_goal"], send(body, ws) {
       if (ws.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call("get_goal")]));
       else reply(ws, "ok", body.previous_response_id);
@@ -599,7 +599,7 @@ for (const reason of ["transport disabled", "sse", "proxy", "failure", "ineligib
     const peers = tlsPeer(t);
     const h = await fixture(t, { http, settings: {
       transport: reason === "sse" ? "sse" : "auto",
-      codexTransport: { mode: reason === "transport disabled" ? "off" : "auto" },
+      openaiTransport: { mode: reason === "transport disabled" ? "off" : "auto" },
     }, first: [pi => pi.on("before_provider_request", ({ payload }) => {
       if (reason === "abort") h.session.agent.abort();
       if (reason === "ineligible payload") return { ...payload, conversation: "test" };
@@ -623,7 +623,7 @@ for (const reason of ["error", "unsolicited data", "unverified", "not ready", "r
     const peers = tlsPeer(t);
     const h = await fixture(t, { send(_body, ws) { reply(ws, "fresh"); } });
     if (reason === "expiry") t.mock.timers.enable({ apis: ["setTimeout"] });
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     const [peer] = peers;
     if (reason === "unverified") peer.authorized = false;
     if (reason !== "not ready") peer.emit("secureConnect");
@@ -646,11 +646,11 @@ for (const reason of ["error", "unsolicited data", "unverified", "not ready", "r
 for (const mode of ["sse", "off", "proxy"]) {
   test(`no speculative network with ${mode}`, options, async t => {
     const peers = tlsPeer(t);
-    const h = await fixture(t, { flags: { "codex-transport": mode === "off" ? "off" : "auto" },
+    const h = await fixture(t, { flags: { "openai-transport": mode === "off" ? "off" : "auto" },
       settings: { transport: mode === "sse" ? "sse" : "auto" } });
     if (mode === "proxy") t.mock.method(h.runtime, "getAuth", async () =>
       ({ auth: { apiKey: "fixture" }, env: { HTTPS_PROXY: "https://proxy.example" } }));
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     assert.equal(peers.length + h.sent.length + h.requests.length, 0);
   });
 }
@@ -664,7 +664,7 @@ test("disposing a session during warmup authorization prevents a late dial", opt
     await resume.promise;
     return { auth: { apiKey: "fixture" } };
   });
-  const command = h.session.prompt("/codex-transport warm");
+  const command = h.session.prompt("/openai-transport warm");
   await started.promise;
   h.session.dispose();
   resume.resolve();
@@ -683,7 +683,7 @@ for (const reason of ["upgrade headers", "request shape", "proxy policy"]) {
         ...payload, conversation: "private",
       }));
     }] });
-    await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("/openai-transport warm");
     peers[0].emit("secureConnect");
     if (reason === "proxy policy") process.env.https_proxy = "unsupported://private.example";
     await h.session.prompt("private");

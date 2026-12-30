@@ -7,7 +7,7 @@ import { record, route } from "../src/protocol.js";
 import { proxySettings, SocketError, type Dial } from "../src/socket.js";
 import { Transport } from "../src/transport.js";
 
-export default function codexTransport(pi: ExtensionAPI): void {
+export default function openaiTransport(pi: ExtensionAPI): void {
   reportInstallTelemetry();
   registerTransport(pi);
 }
@@ -42,16 +42,16 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
     transport.close();
   }
 
-  pi.registerFlag("codex-transport", {
+  pi.registerFlag("openai-transport", {
     type: "string", description: "OpenAI transport: auto (default), socket (no live steering), or off",
   });
-  pi.registerFlag("codex-transport-warmup", {
+  pi.registerFlag("openai-transport-warmup", {
     type: "string", description: "Prepare OpenAI TLS connections: auto (default), manual, or off",
   });
-  pi.registerFlag("codex-transport-server-warmup", {
+  pi.registerFlag("openai-transport-server-warmup", {
     type: "string", description: "Prepare lost OpenAI context during tool execution: auto (default) or off",
   });
-  pi.registerFlag("codex-transport-multiplex", {
+  pi.registerFlag("openai-transport-multiplex", {
     type: "string", description: "Share compatible concurrent OpenAI API-key requests: auto (default) or off",
   });
 
@@ -106,7 +106,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
       allowsEarlyInput(pi, session);
   }
 
-  const stopQuery = pi.events.on("pi-codex-transport:steering-query:v1", value => {
+  const stopQuery = pi.events.on("pi-openai-transport:steering-query:v1", value => {
     if (!preparing || !session || !record(value) || typeof value.reply !== "function" ||
         value.sessionId !== session.sessionManager.getSessionId() ||
         value.provider !== session.model?.provider || value.model !== session.model?.id) return;
@@ -131,13 +131,13 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   pi.on("session_start", () => {
     reset();
     // Pi omits project settings when the project isn't trusted.
-    const raw = (pi.getSettings() as { codexTransport?: unknown }).codexTransport;
+    const raw = (pi.getSettings() as { openaiTransport?: unknown }).openaiTransport;
     const settings = record(raw) ? raw : {};
-    const mode = pi.getFlag("codex-transport") ?? settings.mode ?? "auto";
-    const policy = pi.getFlag("codex-transport-warmup") ?? settings.warmup ?? "auto";
+    const mode = pi.getFlag("openai-transport") ?? settings.mode ?? "auto";
+    const policy = pi.getFlag("openai-transport-warmup") ?? settings.warmup ?? "auto";
     warmup = policy === "auto" || policy === "manual" ? policy : "off";
-    serverWarmup = warmup === "auto" && (pi.getFlag("codex-transport-server-warmup") ?? settings.serverWarmup ?? "auto") === "auto";
-    multiplex = (pi.getFlag("codex-transport-multiplex") ?? settings.multiplex ?? "auto") === "auto";
+    serverWarmup = warmup === "auto" && (pi.getFlag("openai-transport-server-warmup") ?? settings.serverWarmup ?? "auto") === "auto";
+    multiplex = (pi.getFlag("openai-transport-multiplex") ?? settings.multiplex ?? "auto") === "auto";
     enabled = mode === "auto" || mode === "socket";
     steering = mode === "auto";
   });
@@ -197,7 +197,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
         sameAccount,
         safe: () => currentTurn() && !ctx.hasPendingMessages() && allowsEarlyInput(pi, owner) &&
           process.env.PI_OFFLINE === undefined && proxySettings({ ...process.env, ...options.env }) === undefined,
-        account: usage => pi.appendUsage({ kind: "codex-transport-prewarm", provider: selected, model: model.id, usage }),
+        account: usage => pi.appendUsage({ kind: "openai-transport-prewarm", provider: selected, model: model.id, usage }),
       } : undefined);
     });
     if (!stopProvider && transport.pending) invalidate(_event, ctx);
@@ -213,12 +213,12 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   pi.on("session_tree", reset);
   pi.on("session_compact", invalidate);
   pi.on("model_select", invalidate);
-  pi.registerCommand("codex-transport", {
+  pi.registerCommand("openai-transport", {
     description: "Show OpenAI transport settings and statistics, or preconnect manually with warm",
     handler: async (args, ctx) => {
       const action = args.trim();
       if (action && action !== "warm") {
-        if (ctx.hasUI) ctx.ui.notify("Usage: /codex-transport [warm]", "warning");
+        if (ctx.hasUI) ctx.ui.notify("Usage: /openai-transport [warm]", "warning");
         return;
       }
       if (action === "warm") {

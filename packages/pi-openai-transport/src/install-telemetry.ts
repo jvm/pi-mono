@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { reportInstallTelemetry as report } from "@mocito/install-telemetry";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
-const PACKAGE_NAME = "pi-codex-transport";
+const PACKAGE_NAME = "pi-openai-transport";
 const INSTALL_TELEMETRY_ENDPOINT = "https://mocito.dev/api/report-install";
 const CI_ENVIRONMENT_VARIABLES = [
   "APPVEYOR",
@@ -68,7 +68,7 @@ export function reportInstallTelemetry(): void {
       endpoint: INSTALL_TELEMETRY_ENDPOINT,
       tool: PACKAGE_NAME,
       version: getPackageVersion(),
-      statePath: join(getAgentDir(), "extensions", "pi-codex-transport-install.json"),
+      statePath: join(getAgentDir(), "extensions", "pi-openai-transport-install.json"),
       enabled: isInstallTelemetryEnabled(),
     }).catch(() => undefined);
   } catch {

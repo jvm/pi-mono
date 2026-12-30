@@ -10,7 +10,7 @@ import goal from "../packages/pi-goal/extensions/index.ts";
 import { reconstructGoalState } from "../packages/pi-goal/src/state.ts";
 import fast from "../packages/pi-fast/extensions/index.ts";
 import compaction from "../packages/pi-codex-compaction/extensions/index.ts";
-import transport from "../packages/pi-codex-transport/extensions/index.ts";
+import transport from "../packages/pi-openai-transport/extensions/index.ts";
 import patch from "../packages/pi-codex-tools/extensions/index.ts";
 import policy from "../packages/pi-dcg/extensions/index.ts";
 import inhibit from "../packages/pi-insomnia/extensions/index.ts";

@@ -72,7 +72,7 @@ for (const order of ["first", "last"]) {
 
     test(`${route}: automatic compaction permits deltas until a checkpoint changes history (${order})`, options, async t => {
       let n = 0;
-      const h = await fixture(t, { route, [order]: [compaction], flags: { "codex-transport": "socket" },
+      const h = await fixture(t, { route, [order]: [compaction], flags: { "openai-transport": "socket" },
         send(body, ws) {
           const id = `resp_${++n}`;
           ws.receive(created(id, body.previous_response_id), ...terminal(id,
@@ -139,7 +139,7 @@ for (const order of ["first", "last"]) {
           if (behavior === "redactor") return JSON.parse(JSON.stringify(payload).replaceAll("sensitive", "redacted"));
         });
         if (behavior === "unknown" || behavior === "redactor") return;
-        pi.events.on("pi-codex-transport:input-safety:v1", async ({ reply }) => {
+        pi.events.on("pi-openai-transport:input-safety:v1", async ({ reply }) => {
           if (behavior === "unresponsive") return;
           if (behavior === "async") await tick();
           reply(behavior === "incompatible" ? "other-v0" : "other", { before_provider_request: behavior === "wrong count" ? 2 : 1 });
@@ -170,7 +170,7 @@ for (const order of ["first", "last"]) {
 for (const mode of ["off", "socket", "invalid", "sse", "absent"]) {
   test(`compaction keeps standalone behavior with transport ${mode}`, options, async t => {
     const h = await fixture(t, { first: [compaction], disabled: mode === "absent",
-      flags: { "codex-transport": mode === "sse" ? "auto" : mode },
+      flags: { "openai-transport": mode === "sse" ? "auto" : mode },
       settings: { transport: mode === "sse" ? "sse" : "auto" },
       http: () => sse(created("resp"), ...terminal("resp", [text("http")])),
       send(_body, ws) { ws.receive(created("resp"), ...terminal("resp", [text("socket")])); } });

@@ -1,5 +1,5 @@
 {
-  "name": "pi-codex-transport",
+  "name": "pi-openai-transport",
   "version": "0.1.0",
   "description": "Reuse OpenAI WebSockets for smaller tool and follow-up requests in Pi. Steer GPT-6 while it answers.",
   "type": "module",
@@ -8,12 +8,12 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jvm/pi-mono.git",
-    "directory": "packages/pi-codex-transport"
+    "directory": "packages/pi-openai-transport"
   },
   "bugs": {
     "url": "https://github.com/jvm/pi-mono/issues"
   },
-  "homepage": "https://github.com/jvm/pi-mono/tree/main/packages/pi-codex-transport#readme",
+  "homepage": "https://github.com/jvm/pi-mono/tree/main/packages/pi-openai-transport#readme",
   "keywords": [
     "pi-package", "pi-extension", "pi", "openai", "codex", "websocket", "steering"
   ],

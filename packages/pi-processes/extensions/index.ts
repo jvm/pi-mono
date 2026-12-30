@@ -181,7 +181,7 @@ export default function piProcesses(pi: ExtensionAPI): void {
   });
   // SDK steer()/followUp() need not emit input or before_agent_start.
   // This projection observes delivery; it never replaces user input.
-  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
     if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
       value.reply("processes", { context: 1 });
     }

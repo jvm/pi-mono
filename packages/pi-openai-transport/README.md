@@ -1,10 +1,14 @@
-# pi-codex-transport
+# pi-openai-transport
 
 **Faster coding sessions. Live steering.**
 
 When Pi reads files, edits code and runs tests, each tool result goes back to
-OpenAI. Pi can reuse one WebSocket and send just what changed. If GPT-6 heads
-in the wrong direction, type a correction and press **Enter** while it’s working.
+OpenAI. Instead of resending the whole conversation, Pi can reuse one WebSocket
+and send just what changed. If GPT-6 heads in the wrong direction, type a
+correction and press **Enter** while it’s working.
+
+Use your [OpenAI API key, Sign in with ChatGPT or Codex](#supported-connections).
+No extra account or Codex CLI is needed.
 
 [OpenAI reports](https://developers.openai.com/api/docs/guides/websocket-mode/)
 up to **about 40% faster end-to-end execution** on runs with **20+ tool calls**.
@@ -18,7 +22,7 @@ Use **Pi 1.12.0** and Node.js 22.19.0 or later. On other Pi versions the extensi
 Before the first npm release, [run from a local checkout](#development). Once published, install with:
 
 ```bash
-pi install npm:pi-codex-transport
+pi install npm:pi-openai-transport
 ```
 
 ### Try it
@@ -26,7 +30,7 @@ pi install npm:pi-codex-transport
 1. Select `gpt-6.3-astra` in `/model` with your [usual login](#supported-connections). Leave Pi's `transport` on `auto`. No warmup command is needed.
 2. Ask: “Compare three ways to expire old sessions in PostgreSQL.”
 3. Ask a follow-up: “Show the SQL for the simplest option.”
-4. Run `/codex-transport`. Look for **Reused** and **Incremental requests** to [check what Pi sent](#checking-a-reply).
+4. Run `/openai-transport`. Look for **Reused** and **Incremental requests** to [check what Pi sent](#checking-a-reply).
 
 To try **live steering**, ask for a detailed migration plan. While Pi is
 working, type “Skip the migration. Show how to roll back instead.” Press
@@ -36,12 +40,11 @@ working, type “Skip the migration. Show how to roll back instead.” Press
 
 ## Features
 
-![pi-codex-transport](./banner.png)
+![pi-openai-transport](./banner.png)
 
 - **Send less history** — when the conversation and request settings match, [WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode/) lets Pi send only new items, even across a series of tool calls.
 - **Recover during long tools** — if a connection drops after a tool call, Pi can prepare the next connection while the tool runs. [Server warmup](#server-warmup-and-parallel-requests) can use input tokens.
 - **Steer a running reply** — Pi normally queues your correction until the next turn. With [OpenAI steering](https://developers.openai.com/api/docs/guides/steering), the model can act on it at the next safe point in the response.
-- **Keep your login** — use Codex, Sign in with ChatGPT or an OpenAI API key. No extra account or Codex CLI is needed.
 - **Keep both turns** — Pi records each response and its usage separately. Tool approvals, execution and results stay in Pi.
 
 ### Where it can be faster
@@ -94,9 +97,9 @@ request a tool. Clearing the queue cannot recall text already sent to OpenAI.
 
 | Pi startup flag | Effect |
 | --- | --- |
-| `--codex-transport auto` | Default. Use WebSockets and send eligible steering immediately. |
-| `--codex-transport socket` | Use WebSockets but wait for Pi's next turn to send corrections. |
-| `--codex-transport off` | Leave the provider and queue alone. Pi may itself use WebSockets. |
+| `--openai-transport auto` | Default. Use WebSockets and send eligible steering immediately. |
+| `--openai-transport socket` | Use WebSockets but wait for Pi's next turn to send corrections. |
+| `--openai-transport off` | Leave the provider and queue alone. Pi may itself use WebSockets. |
 
 ### Connection warmup
 
@@ -110,7 +113,7 @@ To change the defaults, add this section to Pi's `settings.json` and reload:
 
 ```json
 {
-  "codexTransport": {
+  "openaiTransport": {
     "mode": "auto",
     "warmup": "auto",
     "serverWarmup": "auto",
@@ -119,19 +122,19 @@ To change the defaults, add this section to Pi's `settings.json` and reload:
 }
 ```
 
-`mode` accepts the same values as `--codex-transport` above. For `warmup`:
+`mode` accepts the same values as `--openai-transport` above. For `warmup`:
 
 | Value | When Pi starts connecting |
 | --- | --- |
 | `auto` (default) | As soon as Pi resolves the account for a submitted turn, before it finishes preparing the request. |
-| `manual` | Only `/codex-transport warm` starts a connection early. Otherwise Pi waits until the request is ready. |
+| `manual` | Only `/openai-transport warm` starts a connection early. Otherwise Pi waits until the request is ready. |
 | `off` | Always wait until the request is ready. Disable the manual command too. |
 
-Startup flags override saved settings. For example, `pi --codex-transport-warmup off`
+Startup flags override saved settings. For example, `pi --openai-transport-warmup off`
 disables warmup for one session without disabling WebSocket reuse or live steering.
 Warmup skips proxies. In offline mode, only manual warmup is available.
 
-If you want a head start **before** submitting a prompt, `/codex-transport warm`
+If you want a head start **before** submitting a prompt, `/openai-transport warm`
 is still available in `auto` and `manual`. It can refresh your login and opens
 a TLS connection for up to 30 seconds. It sends no prompt.
 
@@ -144,7 +147,7 @@ Both features are automatic. They solve different problems:
   connection on any of the three logins. It sends `generate: false` with
   previously submitted instructions and tool declarations, not the user
   conversation or tool result. OpenAI returns no generated answer but can
-  report **input token usage**. Pi records it as `codex-transport-prewarm`.
+  report **input token usage**. Pi records it as `openai-transport-prewarm`.
   The next request uses the prepared prefix only if it matches. Pi never
   waits for preparation or sends it on a healthy connection.
 - **Two requests are ready at once.** With an OpenAI API key, compatible
@@ -155,8 +158,8 @@ Both features are automatic. They solve different problems:
   there use Pi's normal transport.
 
 Set `serverWarmup` or `multiplex` to `off` to disable either feature.
-For one launch, use `--codex-transport-server-warmup off` or
-`--codex-transport-multiplex off`. Setting `warmup` to `manual` or `off`
+For one launch, use `--openai-transport-server-warmup off` or
+`--openai-transport-multiplex off`. Setting `warmup` to `manual` or `off`
 also disables server warmup. To keep automatic TLS setup without extra
 preparation requests, change **only** `serverWarmup` to `off`.
 
@@ -168,7 +171,7 @@ Requests with a separate signal or disabled continuation stay separate.
 
 ### Checking a reply
 
-Run `/codex-transport` in interactive Pi. **Opened** counts successful upgrades,
+Run `/openai-transport` in interactive Pi. **Opened** counts successful upgrades,
 including **prewarmed** connections where TLS setup started early. **Reused** counts later
 turns on an existing socket, even when Pi sent the full history.
 **Server preparations** counts completed warmups adopted on a replacement
@@ -297,7 +300,7 @@ from the repository root:
 
 ```bash
 npm ci
-pi -e ./packages/pi-codex-transport/index.ts
+pi -e ./packages/pi-openai-transport/index.ts
 ```
 
 See [Contributing](./CONTRIBUTING.md) for offline tests and optional live checks.

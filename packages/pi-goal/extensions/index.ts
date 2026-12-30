@@ -51,7 +51,7 @@ export default function piGoal(pi: ExtensionAPI) {
   const clock = registerClock(pi, () => goal, accountAndEnforceBudget, persistence.expired);
   // Never start an automatic successor ahead of a budget decision, clock
   // update or provider-owned reasoning window. These require a Pi boundary.
-  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
     if (goal?.status === "active" && (goal.deadline || goal.tokenBudget != null)) return;
     if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
       value.reply("goal", { context: 1, before_provider_request: 1, message_end: 1 });

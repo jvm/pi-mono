@@ -23,7 +23,7 @@ The maintainer will acknowledge your report as soon as possible. When a fix or w
 
 ## Security model
 
-For `pi-codex-transport:input-safety:v1`, this extension confirms only the
+For `pi-openai-transport:input-safety:v1`, this extension confirms only the
 applicable hook counts when there is no active deadline or token budget to
 enforce. It sends no objective, budget value or provider credentials.
 

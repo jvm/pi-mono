@@ -29,7 +29,7 @@ Commands inherit Pi's environment, including credentials available there. Shell 
 
 ## Policy and input
 
-The optional `pi-codex-transport` handshake reports only that the context
+The optional `pi-openai-transport` handshake reports only that the context
 hook observes delivery without rewriting user input. It shares no command,
 process output, prompt or approval data.
 

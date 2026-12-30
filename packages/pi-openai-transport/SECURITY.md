@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes apply to the latest release of `pi-codex-transport`.
+Security fixes apply to the latest release of `pi-openai-transport`.
 
 ## Reporting a vulnerability
 
@@ -39,7 +39,7 @@ By default, once Pi resolves the account for a submitted turn, the extension
 can start a direct TLS connection to the selected official host on port 443
 while Pi prepares the request. This can happen before a request hook changes
 or rejects the payload. It uses the resolved account without an extra login
-lookup. Automatic warmup skips offline mode. `/codex-transport warm` can start
+lookup. Automatic warmup skips offline mode. `/openai-transport warm` can start
 TLS earlier on explicit request and may refresh OAuth. Both skip proxies.
 DNS and the TLS handshake disclose the destination and network address, but
 the extension sends no credentials, headers, history or inference request on
@@ -47,9 +47,9 @@ that connection until a normal request passes the transport checks. It discards
 an unused connection after 30 seconds, on unsolicited data, or on a mismatch
 of route, model, session, bearer identity or proxy policy. There is no
 automatic preconnect on install, startup, model selection or editor input.
-Set `codexTransport.warmup` to `manual` to disable automatic setup, or `off`
+Set `openaiTransport.warmup` to `manual` to disable automatic setup, or `off`
 to disable both forms. Pi supplies global and trusted project settings;
-`--codex-transport-warmup` overrides them for the current process.
+`--openai-transport-warmup` overrides them for the current process.
 
 **Server warmup** is separate from TLS setup. If the connection is lost
 after a completed tool call, an active tool can overlap one authenticated
@@ -62,7 +62,7 @@ An attempt lasts at most eight seconds, with a one-minute cooldown. A
 completed preparation can consume input tokens. Pi records returned usage
 without a synthetic conversation turn. An interrupted request may still
 consume quota even if no usage arrives. To prevent these requests, set
-`codexTransport.serverWarmup` to `off`.
+`openaiTransport.serverWarmup` to `off`.
 
 **Multiplexing** shares a connection, not a response ID or conversation.
 The default stream belongs to Pi. Only independent requests in the same
@@ -71,7 +71,7 @@ At most 15 can run alongside Pi; a socket admits 32 distinct names in total.
 All streams share the receive limits below. A canceled reader detaches;
 its name is never reused, and late packets are discarded. Detaching cannot
 cancel provider work or charges. A connection failure can affect all readers.
-Set `codexTransport.multiplex` to `off` to keep these requests separate.
+Set `openaiTransport.multiplex` to `off` to keep these requests separate.
 
 The socket uses `HTTPS_PROXY` or `ALL_PROXY` and respects `NO_PROXY`
 (lowercase variants take precedence). HTTP and HTTPS proxies require
@@ -108,8 +108,8 @@ admission, serialization, context projection, tool declarations and approvals.
 Early steering sends eligible user text **before** the next ordinary Pi
 message and request hooks. The extension checks for unrecognized handlers at
 these boundaries. Trusted companions can synchronously attest to their hook
-counts on `pi-codex-transport:input-safety:v1`. The compaction companion can
-ask about a prepared request on `pi-codex-transport:steering-query:v1`.
+counts on `pi-openai-transport:input-safety:v1`. The compaction companion can
+ask about a prepared request on `pi-openai-transport:steering-query:v1`.
 These local events contain session/model identifiers, hook names, counts or
 mode, never prompts or credentials. This coordination is not a sandbox for
 arbitrary extensions or modified SDK agents. Use `socket` or `off` if you
@@ -136,7 +136,7 @@ provider data or credentials. As with other network requests, the server can
 see the connecting IP address.
 
 After a successful report, the helper records the version in
-`extensions/pi-codex-transport-install.json` under Pi's agent directory.
+`extensions/pi-openai-transport-install.json` under Pi's agent directory.
 Failed reports can retry on a later startup. CI, `PI_OFFLINE=1`,
 `PI_TELEMETRY=0` and `"enableInstallTelemetry": false` in Pi's global settings
-disable reporting. The `--codex-transport off` flag controls inference only.
+disable reporting. The `--openai-transport off` flag controls inference only.

@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Allow live steering with `pi-codex-transport` while the requested tier is stable. Keep new input queued after a mid-response Fast toggle.
+- Allow live steering with `pi-openai-transport` while the requested tier is stable. Keep new input queued after a mid-response Fast toggle.
 
 ## [0.5.0] - 2026-12-29
 

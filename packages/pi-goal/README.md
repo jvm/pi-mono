@@ -75,7 +75,7 @@ Only `/goal renew` authorizes an extension or a new window. Pi does not run a da
 
 No companion packages are required. Compatible versions of `pi-fast` and `pi-codex-compaction` skip their request changes for OpenAI and Codex persistence. They can ask `pi-goal:persistence-query:v1` on Pi's event bus with `{sessionId, provider, model, reply}`. The synchronous callback receives `openai` or `codex` during an eligible turn; no reply means no reservation.
 
-`pi-codex-transport` can stream these requests over WebSockets. During an
+`pi-openai-transport` can stream these requests over WebSockets. During an
 active timed or token-limited goal, steering stays in Pi's queue so that usage
 and deadline checks run before another turn. Streamed OpenAI rate and usage
 limit codes are recognized even without an HTTP failure status.
@@ -347,7 +347,7 @@ traffic. It checks direct and nested calls, codemode discovery, termination,
 reloads, model changes, and branch reconstruction without live credentials or
 provider requests.
 
-The optional subset sweep runs the eight companions above in every subset, in forward and reverse order, with and without `pi-goal`. It uses explicit SSE, synthetic HTTP responses, policy decisions and sleep inhibition, and real managed shell processes. The `pi-codex-transport` tests exercise active WebSocket sessions separately.
+The optional subset sweep runs the eight companions above in every subset, in forward and reverse order, with and without `pi-goal`. It uses explicit SSE, synthetic HTTP responses, policy decisions and sleep inhibition, and real managed shell processes. The `pi-openai-transport` tests exercise active WebSocket sessions separately.
 
 Accounting regressions also cover multi-level metered codemode calls, failed
 results, mocked cache warming and remote compaction, branch summaries, context

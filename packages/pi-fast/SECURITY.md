@@ -21,7 +21,7 @@ Remove credentials, personal data, and sensitive output from examples.
 
 ## Security model
 
-The optional `pi-codex-transport` integration confirms only the request hook
+The optional `pi-openai-transport` integration confirms only the request hook
 count while the Fast setting is stable. It sends no prompt, tier, credential
 or other request data over the local event bus.
 

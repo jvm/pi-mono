@@ -21,7 +21,7 @@ export default function piFast(pi: ExtensionAPI): void {
   let requestMode: boolean | undefined;
   // Only service_tier changes. A mid-response toggle belongs to a fresh
   // request, not an automatic successor which inherits the old tier.
-  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
     if (requestMode !== undefined && requestMode !== enabled) return;
     if (value && typeof value === "object" && "reply" in value && typeof value.reply === "function") {
       value.reply("fast", { before_provider_request: 1 });

@@ -372,7 +372,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
   const modelKey = (model: Model<any>) => JSON.stringify([model.provider, model.api, model.id, model.baseUrl]);
 
   const enabled = () => override?.enabled ?? pi.getFlag("server-compaction") === true;
-  const stopSafety = pi.events?.on?.("pi-codex-transport:input-safety:v1", value => {
+  const stopSafety = pi.events?.on?.("pi-openai-transport:input-safety:v1", value => {
     if (record(value) && typeof value.reply === "function") {
       value.reply("server-compaction", { context_with_system: 1, before_provider_request: 1 });
     }
@@ -506,7 +506,7 @@ export function registerAutomaticCompaction(pi: ExtensionAPI): void {
     // already started by OpenAI must keep its parent's request projection.
     let live = false;
     if (enabled() && inTurn && !compacting && !blocked && validThreshold && !incompatible(payload, true)) {
-      pi.events?.emit("pi-codex-transport:steering-query:v1", {
+      pi.events?.emit("pi-openai-transport:steering-query:v1", {
         sessionId: ctx.sessionManager.getSessionId(), provider: model.provider, model: model.id,
         reply(mode: unknown) {
           if (mode === "successor") live = true;

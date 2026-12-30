@@ -1,7 +1,7 @@
 # Contributing
 
 Follow the [workspace checks](https://github.com/jvm/pi-mono/blob/main/CONTRIBUTING.md#development)
-for `pi-codex-transport`. The package tests use synthetic credentials and
+for `pi-openai-transport`. The package tests use synthetic credentials and
 make no live provider calls.
 
 ## Development
@@ -11,9 +11,9 @@ Run these commands from the repository root, not from an installed npm package:
 ```bash
 export PI_TELEMETRY=0
 npm ci
-npm run -w packages/pi-codex-transport check
-npm test -w packages/pi-codex-transport
-npm run -w packages/pi-codex-transport pack:dry-run
+npm run -w packages/pi-openai-transport check
+npm test -w packages/pi-openai-transport
+npm run -w packages/pi-openai-transport pack:dry-run
 npm run test:host
 ```
 
@@ -63,7 +63,7 @@ Never print raw frames, headers, provider errors or signatures.
 
 Compare Pi's explicit `sse` setting with `auto` in fresh processes. Use the
 same model, thinking level, tools and prompt in each pair. Reverse the order
-for the next pair. Keep Fast, preconnect (`--codex-transport-warmup off`)
+for the next pair. Keep Fast, preconnect (`--openai-transport-warmup off`)
 and automatic compaction off for the baseline. Count three responses per run:
 
 1. Provide about 8,000 tokens of synthetic padding and a random reference.
@@ -78,7 +78,7 @@ was reused. Compare UTF-8 JSON bytes separately from compressed body sizes.
 Do not infer token, billing or generation-speed changes from transport bytes.
 Test default warmup separately without a command. Confirm no connection
 while idle, then check for one prewarmed socket and two incremental requests.
-Also check explicit `/codex-transport warm` in manual mode and verify `off`
+Also check explicit `/openai-transport warm` in manual mode and verify `off`
 disables both paths without disabling socket reuse.
 
 ## Code of conduct

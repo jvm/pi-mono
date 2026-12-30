@@ -122,7 +122,7 @@ Initial background results include `completion_delivery:"automatic"` only when a
 
 Queued user input releases an attached foreground wait with `status:"running"` and `wait_status:"interrupted_by_input"` without killing the command. Handle the new direction before waiting again. Explicit tool cancellation still terminates a command during its initial call.
 
-With `pi-codex-transport`, ordinary text steering can also reach a running
+With `pi-openai-transport`, ordinary text steering can also reach a running
 model response. The process input observer does not rewrite it or change
 wait, cancellation, completion or approval behavior.
 

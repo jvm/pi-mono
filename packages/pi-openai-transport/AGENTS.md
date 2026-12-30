@@ -1,4 +1,4 @@
-# pi-codex-transport Guidelines
+# pi-openai-transport Guidelines
 
 ## Invariants
 

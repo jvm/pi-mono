@@ -46,7 +46,7 @@ export function allowsEarlyInput(pi: ExtensionAPI, session: AgentSession): boole
     const owners = session.resourceLoader.getExtensions().extensions;
     const unknown = new Set(owners.filter(ext => boundaries.some(key => ext.handlers.get(key)?.length)));
     if (!unknown.size) return true;
-    pi.events.emit("pi-codex-transport:input-safety:v1", {
+    pi.events.emit("pi-openai-transport:input-safety:v1", {
       sessionId: session.sessionManager.getSessionId(),
       reply(command: unknown, hooks: unknown) {
         if (typeof command !== "string" || !record(hooks)) return;
@@ -110,7 +110,7 @@ type Stream = Provider["streamSimple"];
 type Handle = (next: Stream, ...args: Parameters<Stream>) => ReturnType<Stream>;
 // Pi's loader can instantiate this module separately per session. Share
 // the dispatch table only on the short-lived wrapper, not on globalThis.
-const observer = Symbol.for("pi-codex-transport:provider-observer:v1");
+const observer = Symbol.for("pi-openai-transport:provider-observer:v1");
 interface Dispatch {
   original: Stream;
   wrapped: Stream;
