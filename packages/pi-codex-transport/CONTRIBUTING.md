@@ -54,8 +54,8 @@ Never print raw frames, headers, provider errors or signatures.
 
 Compare Pi's explicit `sse` setting with `auto` in fresh processes. Use the
 same model, thinking level, tools and prompt in each pair. Reverse the order
-for the next pair. Keep Fast, preconnect and automatic compaction off for
-the baseline. Count three responses per run:
+for the next pair. Keep Fast, preconnect (`--codex-transport-warmup off`)
+and automatic compaction off for the baseline. Count three responses per run:
 
 1. Provide about 8,000 tokens of synthetic padding and a random reference.
    Ask for one empty-argument lookup. Record `turn_start` to `toolcall_start`.
@@ -67,8 +67,10 @@ the baseline. Count three responses per run:
 Report medians by route and turn, sample sizes and whether the connection
 was reused. Compare UTF-8 JSON bytes separately from compressed body sizes.
 Do not infer token, billing or generation-speed changes from transport bytes.
-Test `/codex-transport warm` separately: confirm no generation before the
-prompt, then check for one prewarmed socket and two incremental requests.
+Test default warmup separately without a command. Confirm no connection
+while idle, then check for one prewarmed socket and two incremental requests.
+Also check explicit `/codex-transport warm` in manual mode and verify `off`
+disables both paths without disabling socket reuse.
 
 ## Code of conduct
 

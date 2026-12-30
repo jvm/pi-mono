@@ -22,6 +22,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   let preparing = false;
   let enabled = true;
   let steering = true;
+  let warmup: "auto" | "manual" | "off" = "auto";
   let generation = 0;
 
   function interrupt(ctx: ExtensionContext, signal: AbortSignal) {
@@ -40,7 +41,10 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   }
 
   pi.registerFlag("codex-transport", {
-    type: "string", default: "auto", description: "OpenAI transport: auto, socket (no live steering), or off",
+    type: "string", description: "OpenAI transport: auto (default), socket (no live steering), or off",
+  });
+  pi.registerFlag("codex-transport-warmup", {
+    type: "string", description: "Prepare OpenAI TLS connections: auto (default), manual, or off",
   });
 
   function finish() {
@@ -118,7 +122,12 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
 
   pi.on("session_start", () => {
     reset();
-    const mode = pi.getFlag("codex-transport") ?? "auto";
+    // Pi omits project settings when the project isn't trusted.
+    const raw = (pi.getSettings() as { codexTransport?: unknown }).codexTransport;
+    const settings = record(raw) ? raw : {};
+    const mode = pi.getFlag("codex-transport") ?? settings.mode ?? "auto";
+    const policy = pi.getFlag("codex-transport-warmup") ?? settings.warmup ?? "auto";
+    warmup = policy === "auto" || policy === "manual" ? policy : "off";
     enabled = mode === "auto" || mode === "socket";
     steering = mode === "auto";
   });
@@ -169,7 +178,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
             isDeepStrictEqual(current.auth.headers ?? {}, options.headers ?? {}) &&
             isDeepStrictEqual(current.env ?? {}, options.env ?? {});
         },
-      });
+      }, warmup === "auto");
     });
     if (!stopProvider && transport.pending) invalidate(_event, ctx);
   });
@@ -183,7 +192,7 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
   pi.on("session_compact", invalidate);
   pi.on("model_select", invalidate);
   pi.registerCommand("codex-transport", {
-    description: "Show OpenAI transport statistics, or use warm to prepare a TLS connection",
+    description: "Show OpenAI transport settings and statistics, or preconnect manually with warm",
     handler: async (args, ctx) => {
       const action = args.trim();
       if (action && action !== "warm") {
@@ -191,6 +200,10 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
         return;
       }
       if (action === "warm") {
+        if (warmup === "off") {
+          if (ctx.hasUI) ctx.ui.notify("OpenAI connection warmup is off.", "info");
+          return;
+        }
         const current = ++generation;
         const started = await warm(ctx, current);
         // Even ctx.hasUI is invalid after disposal during auth resolution.
@@ -202,7 +215,9 @@ export function registerTransport(pi: ExtensionAPI, dial?: Dial): Transport {
       }
       const mode = !supportedHost || !enabled || pi.getSettings().transport === "sse" ? "off" :
         !route(ctx.model) ? "unsupported selection" : steering ? "auto" : "socket only";
-      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Last event: ${transport.status}.\n${transport.report()}`, "info");
+      const policy = mode === "off" || mode === "unsupported selection" ? "inactive" :
+        warmup === "auto" && process.env.PI_OFFLINE !== undefined ? "manual (offline)" : warmup;
+      if (ctx.hasUI) ctx.ui.notify(`OpenAI transport: ${mode}. Warmup: ${policy}. Last event: ${transport.status}.\n${transport.report()}`, "info");
     },
   });
   return transport;

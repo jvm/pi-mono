@@ -34,7 +34,7 @@ export class SocketError extends Error {
   constructor() { super("OpenAI delivery uncertain. Check the last turn before resuming."); }
 }
 
-// Explicit user action only. Prepare DNS/TCP/TLS, never a speculative
+// Prepare DNS/TCP/TLS for a real turn or a manual warmup, never a speculative
 // response.create or authenticated upgrade. Direct connections only.
 export class Preconnect {
   private readonly socket: TLSSocket;
@@ -43,7 +43,7 @@ export class Preconnect {
   private ready = false;
   private discard = () => this.socket.destroy();
 
-  constructor(provider: Route, model: string, session: string, apiKey: string) {
+  constructor(provider: Route, model: string, session: string, apiKey: string, readonly automatic = false) {
     this.key = digest([provider, model, session, `Bearer ${apiKey}`]);
     const host = new URL(routes[provider].socket).hostname;
     this.socket = tls.connect({ host, servername: host, port: 443, rejectUnauthorized: true,
@@ -54,7 +54,10 @@ export class Preconnect {
     this.socket.once("error", this.discard);
     this.socket.once("readable", this.discard);
     this.socket.once("close", () => clearTimeout(this.timer));
-    this.socket.once("secureConnect", () => { this.ready = this.socket.authorized; });
+    this.socket.once("secureConnect", () => {
+      if (this.socket.authorized) this.ready = true;
+      else this.close();
+    });
   }
 
   get state() {
@@ -67,7 +70,11 @@ export class Preconnect {
   }
 
   take(provider: Route, model: string, session: string, headers: Headers) {
-    if (this.state !== "TLS ready" || this.socket.readableLength || !this.socket.writable ||
+    // An automatic connection was started for this very request. As in
+    // ws's own tls.connect(), HTTPS can take the connecting TLSSocket and
+    // finish the verified handshake under its normal timeout. Don't redial
+    // just because request serialization finished first.
+    if (this.socket.destroyed || (!this.ready && !this.automatic) || this.socket.readableLength || !this.socket.writable ||
         this.key !== digest([provider, model, session, headers.get("authorization")])) {
       this.close();
       return;

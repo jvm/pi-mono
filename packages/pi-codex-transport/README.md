@@ -23,7 +23,7 @@ pi install npm:pi-codex-transport
 
 ### Try it
 
-1. Select `gpt-6.3-astra` in `/model` with your [usual login](#supported-connections). Leave Pi's `transport` on `auto`.
+1. Select `gpt-6.3-astra` in `/model` with your [usual login](#supported-connections). Leave Pi's `transport` on `auto`. No warmup command is needed.
 2. Ask: “Compare three ways to expire old sessions in PostgreSQL.”
 3. Ask a follow-up: “Show the SQL for the simplest option.”
 4. Run `/codex-transport`. Look for **Reused** and **Incremental requests** to [check what Pi sent](#checking-a-reply).
@@ -97,22 +97,44 @@ request a tool. Clearing the queue cannot recall text already sent to OpenAI.
 | `--codex-transport socket` | Use WebSockets but wait for Pi's next turn to send corrections. |
 | `--codex-transport off` | Leave the provider and queue alone. Pi may itself use WebSockets. |
 
-### Prepare a connection
+### Connection warmup
 
-While Pi is idle, run `/codex-transport warm` just before typing your first
-prompt. This optional command starts a direct TLS connection in the background.
-It sends no prompt or model request. Pi may refresh your login. The WebSocket
-upgrade still waits for the real request and its final headers.
+**Just send your prompt.** If Pi needs a new direct connection, it starts
+connecting to OpenAI while it prepares the request. Later turns reuse the
+open WebSocket when possible. Warmup makes no extra model request and never
+runs automatically at startup, while you type or while Pi is idle.
 
-Use the connection within 30 seconds. If it isn't ready, Pi connects normally
-instead of waiting. Warmup skips proxies, never runs at startup and doesn't
-replace a reusable socket. It can move part of setup off the first turn;
-it doesn't make the model generate faster.
+To change the defaults, add this section to Pi's `settings.json` and reload:
+
+```json
+{
+  "codexTransport": {
+    "mode": "auto",
+    "warmup": "auto"
+  }
+}
+```
+
+`mode` accepts the same values as `--codex-transport` above. For `warmup`:
+
+| Value | When Pi starts connecting |
+| --- | --- |
+| `auto` (default) | As soon as Pi resolves the account for a submitted turn, before it finishes preparing the request. |
+| `manual` | Only `/codex-transport warm` starts a connection early. Otherwise Pi waits until the request is ready. |
+| `off` | Always wait until the request is ready. Disable the manual command too. |
+
+Startup flags override saved settings. For example, `pi --codex-transport-warmup off`
+disables warmup for one session without disabling WebSocket reuse or live steering.
+Warmup skips proxies. In offline mode, only manual warmup is available.
+
+If you want a head start **before** submitting a prompt, `/codex-transport warm`
+is still available in `auto` and `manual`. It can refresh your login and opens
+a TLS connection for up to 30 seconds. It sends no prompt.
 
 ### Checking a reply
 
 Run `/codex-transport` in interactive Pi. **Opened** counts successful upgrades,
-including those that used a prepared TLS connection. **Reused** counts later
+including **prewarmed** connections where TLS setup started early. **Reused** counts later
 turns on an existing socket, even when Pi sent the full history.
 
 **Incremental requests** counts requests OpenAI linked to a previous response.

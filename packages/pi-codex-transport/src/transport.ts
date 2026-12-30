@@ -123,11 +123,11 @@ export class Transport {
   get pending() { return !!this.successor; }
   pump() { void this.exchange?.pump(); }
 
-  warm(provider: Route, model: string, session: string, apiKey: string) {
+  warm(provider: Route, model: string, session: string, apiKey: string, automatic = false) {
     if (!this.available || this.pending || this.exchange || this.socket?.reusable ||
         (this.prepared && this.prepared.state !== "closed")) return;
     this.close();
-    this.prepared = new Preconnect(provider, model, session, apiKey);
+    this.prepared = new Preconnect(provider, model, session, apiKey, automatic);
   }
 
   report() {
@@ -157,14 +157,22 @@ export class Transport {
   }
 
   endRun() {
-    if (this.successor || this.exchange) this.close();
+    if (this.successor || this.exchange || this.prepared?.automatic) this.close();
   }
 
   stream(provider: Route, next: Stream, [model, context, options]: Parameters<Stream>,
-    controls: Omit<Controls, "timeout" | "status">) {
+    controls: Omit<Controls, "timeout" | "status">, autoWarmup = false) {
     if (!options?.sessionId || !options.signal || options.fetch || options.disableContinuation ||
         options.transport === "sse" || !this.available || this.exchange) return next(model, context, options);
     const request = { ...options, signal: options.signal, sessionId: options.sessionId };
+    // The host has resolved this actual turn's account and endpoint. Overlap
+    // DNS/TCP/TLS with provider loading, request hooks and serialization.
+    // No extra auth lookup, idle connection loop or speculative model call.
+    if (autoWarmup && process.env.PI_OFFLINE === undefined && !request.signal.aborted && request.apiKey &&
+        !this.socket?.reusable && proxySettings({ ...process.env, ...request.env }) === undefined) {
+      try { this.warm(provider, model.id, request.sessionId, request.apiKey, true); }
+      catch { /* The ordinary WebSocket dial is still available. */ }
+    }
     let payload: RequestBody | undefined;
     let exchange: Exchange | undefined;
     let used = false;

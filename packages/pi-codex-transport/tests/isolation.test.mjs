@@ -9,7 +9,7 @@ import fast from "../../pi-fast/extensions/index.ts";
 import goal from "../../pi-goal/extensions/index.ts";
 import { reconstructGoalState } from "../../pi-goal/src/state.ts";
 import { activeSession, observeProvider, observeSteering } from "../src/host.ts";
-import { automatic, closeReasoning, created, fixture, FixtureSocket, openReasoning, reasoning,
+import { automatic, call, closeReasoning, created, fixture, FixtureSocket, openReasoning, reasoning,
   sse, steerOn, terminal, text } from "./fixture.mjs";
 
 const options = { timeout: 8000 };
@@ -39,7 +39,41 @@ function tlsPeer(t) {
   return sockets;
 }
 
+// Only lift the offline guard once Pi has loaded its synthetic credentials
+// and both the TLS and WebSocket boundaries are intercepted.
+function enableAuto(t) {
+  const before = process.env.PI_OFFLINE;
+  delete process.env.PI_OFFLINE;
+  t.after(() => {
+    if (before === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = before;
+  });
+}
+
 for (const route of ["key", "signin", "codex"]) {
+  test(`${route}: default warmup overlaps request preparation without a command or second dial`, options, async t => {
+    const peers = tlsPeer(t);
+    const seen = [];
+    const h = await fixture(t, { route, first: [pi => pi.on("before_provider_request", () => {
+      seen.push(peers.length);
+      if (route === "signin") peers[0]?.emit("secureConnect");
+    })], send(body, ws) { reply(ws, body.previous_response_id ? "second" : "first", body.previous_response_id); } });
+    enableAuto(t);
+    await h.session.prompt("/codex-transport");
+    assert.equal(peers.length, 0);
+    await h.session.prompt("one");
+    await h.session.prompt("two");
+    assert.deepEqual(seen, [1, 1]);
+    assert.equal(h.sockets.length, 1);
+    assert.equal(h.sockets[0].options.createConnection(), peers[0]);
+    const host = route === "codex" ? "chatgpt.com" : "api.openai.com";
+    assert.deepEqual(peers[0].opts, { host, servername: host, port: 443, rejectUnauthorized: true,
+      ALPNProtocols: ["http/1.1"] });
+    assert.match(h.transport.report(), /Opened: 1 \(1 prewarmed\). Reused: 1/);
+    assert.equal(h.sent[1].previous_response_id, "first");
+    assert.deepEqual(contents(h), ["first", "second"]);
+  });
+
   test(`${route}: explicit warmup connects without credentials, then reports real reuse and deltas`, options, async t => {
     const peers = tlsPeer(t);
     const notifications = [];
@@ -260,6 +294,81 @@ for (const route of ["key", "signin", "codex"]) {
       assert.deepEqual(h.requests, []);
     });
   }
+}
+
+for (const [mode, config, flags, expected] of [
+  ["manual", { warmup: "manual" }, {}, "manual"],
+  ["off", { warmup: "off" }, {}, "off"],
+  ["invalid", { warmup: "other" }, {}, "off"],
+  ["flag off", { warmup: "auto" }, { "codex-transport-warmup": "off" }, "off"],
+  ["flag auto", { warmup: "off" }, { "codex-transport-warmup": "auto" }, "auto"],
+  ["socket only", { mode: "socket" }, {}, "auto"],
+  ["offline", {}, {}, "offline"],
+]) {
+  test(`warmup preference: ${mode}`, options, async t => {
+    const peers = tlsPeer(t);
+    const notices = [];
+    const h = await fixture(t, { mode: "tui", settings: { codexTransport: config }, flags,
+      bindings: { uiContext: { notify: message => notices.push(message) } },
+      send(_, ws) { reply(ws, "fresh"); } });
+    if (mode !== "offline") enableAuto(t);
+    await h.session.prompt("/codex-transport");
+    if (mode === "socket only") assert.match(notices.at(-1), /socket only/);
+    assert.ok(notices.at(-1).includes(`Warmup: ${mode === "offline" ? "manual (offline)" : expected}`));
+    if (expected === "off") await h.session.prompt("/codex-transport warm");
+    await h.session.prompt("first");
+    assert.deepEqual(contents(h), ["fresh"]);
+    assert.equal(peers.length, expected === "auto" ? 1 : 0);
+    if (expected === "manual") {
+      process.env.PI_OFFLINE = "1";
+      await h.session.reload();
+      await h.session.prompt("/codex-transport warm");
+      assert.equal(peers.length, 1);
+    }
+  });
+}
+
+test("startup flags override saved transport settings and never warm a second connection on a tool turn", options, async t => {
+  const peers = tlsPeer(t);
+  const h = await fixture(t, { settings: { codexTransport: { mode: "off", warmup: "manual" } },
+    flags: { "codex-transport": "socket", "codex-transport-warmup": "auto" },
+    first: [goal], tools: ["get_goal"], send(body, ws) {
+      if (ws.sent.length === 1) ws.receive(created("first"), ...terminal("first", [call("get_goal")]));
+      else reply(ws, "ok", body.previous_response_id);
+    } });
+  enableAuto(t);
+  await h.session.prompt("one");
+  assert.equal(peers.length, 1);
+  assert.equal(h.sockets.length, 1);
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[1].previous_response_id, "first");
+  assert.deepEqual(h.sent[1].input.filter(item => item.type !== "configuration_update").map(item => item.type),
+    ["function_call_output"]);
+  assert.equal(contents(h).at(-1), "ok");
+});
+
+for (const reason of ["transport disabled", "sse", "proxy", "failure", "ineligible payload", "abort"]) {
+  test(`automatic warmup respects ${reason}`, options, async t => {
+    const peers = tlsPeer(t);
+    const h = await fixture(t, { http, settings: {
+      transport: reason === "sse" ? "sse" : "auto",
+      codexTransport: { mode: reason === "transport disabled" ? "off" : "auto" },
+    }, first: [pi => pi.on("before_provider_request", ({ payload }) => {
+      if (reason === "abort") h.session.agent.abort();
+      if (reason === "ineligible payload") return { ...payload, conversation: "test" };
+    })], send(_, ws) { reply(ws, "ok"); } });
+    if (reason === "proxy") process.env.https_proxy = "http://proxy.example";
+    if (reason === "failure") t.mock.method(tls, "connect", () => { throw Error("local network error"); });
+    enableAuto(t);
+    await h.session.prompt("first");
+    if (reason === "abort" || reason === "ineligible payload") {
+      assert.equal(peers.length, 1);
+      assert.ok(peers[0].destroyed);
+      assert.equal(h.sent.length, 0);
+    } else assert.equal(peers.length, 0);
+    if (reason === "abort") assert.equal(h.requests.length, 0);
+    else assert.deepEqual(contents(h), [["sse", "transport disabled", "ineligible payload"].includes(reason) ? "http" : "ok"]);
+  });
 }
 
 for (const reason of ["error", "unsolicited data", "unverified", "not ready", "rotation", "model", "dispose", "expiry"]) {

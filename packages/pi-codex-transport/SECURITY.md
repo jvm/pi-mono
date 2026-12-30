@@ -35,15 +35,21 @@ Connection reuse is scoped to the session instance and a fingerprint of
 the provider, model, session, effective headers and proxy configuration.
 Changes, including token refresh, invalidate reuse.
 
-`/codex-transport warm` is an explicit, optional network action. Pi resolves
-the current account and can refresh OAuth. With no proxy configured, the
-extension opens one TLS connection to the selected official host on port 443.
+By default, once Pi resolves the account for a submitted turn, the extension
+can start a direct TLS connection to the selected official host on port 443
+while Pi prepares the request. This can happen before a request hook changes
+or rejects the payload. It uses the resolved account without an extra login
+lookup. Automatic warmup skips offline mode. `/codex-transport warm` can start
+TLS earlier on explicit request and may refresh OAuth. Both skip proxies.
 DNS and the TLS handshake disclose the destination and network address, but
 the extension sends no credentials, headers, history or inference request on
 that connection until a normal request passes the transport checks. It discards
 an unused connection after 30 seconds, on unsolicited data, or on a mismatch
 of route, model, session, bearer identity or proxy policy. There is no
-automatic preconnect on install, startup or model selection.
+automatic preconnect on install, startup, model selection or editor input.
+Set `codexTransport.warmup` to `manual` to disable automatic setup, or `off`
+to disable both forms. Pi supplies global and trusted project settings;
+`--codex-transport-warmup` overrides them for the current process.
 
 The socket uses `HTTPS_PROXY` or `ALL_PROXY` and respects `NO_PROXY`
 (lowercase variants take precedence). HTTP and HTTPS proxies require
