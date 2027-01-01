@@ -12,6 +12,7 @@ export const ENDPOINTS = {
   "zai-coding-cn": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
   "opencode-go": "https://opencode.ai/zen/go/v1/usage",
   mistral: "https://api.mistral.ai/v1/billing/budget",
+  radius: "https://radius.pi.dev/v1/context",
 } as const;
 
 const ORIGINS: Record<UsageProvider, readonly string[]> = {
@@ -28,6 +29,7 @@ const ORIGINS: Record<UsageProvider, readonly string[]> = {
   "zai-coding-cn": ["https://open.bigmodel.cn"],
   "opencode-go": ["https://opencode.ai"],
   mistral: ["https://api.mistral.ai"],
+  radius: ["https://radius.pi.dev"],
 };
 
 export interface UsageRequest {
@@ -127,7 +129,12 @@ export async function resolveUsageRequest(
     const fallback = await resolveCodexFallback(registry, signal);
     if (fallback) return fallback;
   }
-  await assertBackgroundAuthSafe(registry, model, signal);
+  const { radiusGateway } = await assertBackgroundAuthSafe(registry, model, signal);
+  if (provider === "radius") {
+    const gateway = registry.getProvider(provider)?.baseUrl;
+    if (gateway !== undefined) validateOrigin(provider, gateway);
+    if (radiusGateway !== undefined) validateOrigin(provider, radiusGateway);
+  }
   const resolved = await registry.getApiKeyAndHeaders(model);
   if (!resolved.ok) throw new UsageError("auth required");
   if (resolved.baseUrl !== undefined) validateOrigin(provider, resolved.baseUrl);

@@ -104,6 +104,26 @@ test("Codex fallback does not use non-OAuth auth or raw expired credentials afte
   await assert.rejects(resolveUsageRequest("openai", m, r, () => assert.fail("Do not bypass failed Pi refresh")), /refresh failed/);
 });
 
+test("Radius rejects a custom gateway origin before resolving its credential", async () => {
+  const f = cases.find(c => c.provider === "radius");
+  let called = false;
+  await assert.rejects(resolveUsageRequest("radius", { ...model(f), baseUrl: "https://radius.example/v1" }, {
+    getApiKeyAndHeaders: async () => { called = true; throw new Error("must not resolve"); },
+  }, emptyStore), /custom endpoint unsupported/);
+  assert.equal(called, false);
+  await assert.rejects(resolveUsageRequest("radius", model(f), registry({
+    apiKey: f.token, baseUrl: "https://radius.example/v1",
+  }), emptyStore), /custom endpoint unsupported/);
+  // The grant records its gateway, which the cached model URL does not override.
+  const active = registry({ apiKey: f.token });
+  for (const gateway of ["https://radius.example", "", null, 123]) {
+    active.runtime.credentials.store.read = async () => ({ type: "oauth", gateway });
+    await assert.rejects(resolveUsageRequest("radius", model(f), active, emptyStore), /custom endpoint unsupported/);
+  }
+  active.runtime.credentials.store.read = async () => ({ type: "oauth" }); // Legacy grant.
+  assert.equal((await resolveUsageRequest("radius", model(f), active, emptyStore)).url, ENDPOINTS.radius);
+});
+
 test("custom model and resolved-auth origins are rejected before credential forwarding", async () => {
   for (const baseUrl of ["http://api.z.ai/v1", "https://api.z.ai.evil.test/v1", "https://key@api.z.ai/v1", "https://api.z.ai:123/v1", "not a url"]) {
     let called = false;

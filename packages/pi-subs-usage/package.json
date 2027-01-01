@@ -23,7 +23,8 @@
     "quota",
     "codex",
     "claude",
-    "copilot"
+    "copilot",
+    "radius"
   ],
   "pi": {
     "extensions": [

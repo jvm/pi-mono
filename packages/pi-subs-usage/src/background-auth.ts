@@ -56,7 +56,7 @@ export async function assertBackgroundAuthSafe(
   registry: BackgroundAuthRegistry,
   target: Model<Api> | string,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<{ radiusGateway?: string }> {
   signal?.throwIfAborted();
   const unavailable = () => new UsageError("background auth unavailable");
   const runtime = object(object(registry).runtime);
@@ -96,4 +96,11 @@ export async function assertBackgroundAuthSafe(
   // A store read can yield while Pi reloads configuration. Do not approve a
   // newly command-backed model based on the earlier configuration snapshot.
   checkConfiguration(runtime, registry, target);
+  // Return only issuer metadata from the same raw store, never the grant.
+  const raw = object(credential);
+  if (provider === "radius" && raw.type === "oauth" && raw.gateway !== undefined) {
+    if (typeof raw.gateway !== "string") throw new UsageError("custom endpoint unsupported");
+    return { radiusGateway: raw.gateway };
+  }
+  return {};
 }

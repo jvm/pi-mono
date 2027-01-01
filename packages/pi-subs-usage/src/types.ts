@@ -30,6 +30,7 @@ export const PROVIDER_NAMES = {
   "zai-coding-cn": "Z.AI / GLM China",
   "opencode-go": "OpenCode Go",
   mistral: "Mistral",
+  radius: "Radius",
 } as const;
 
 export type UsageProvider = keyof typeof PROVIDER_NAMES;

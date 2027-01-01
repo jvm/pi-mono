@@ -109,6 +109,41 @@ test(`Pi ${VERSION}: real entrypoint accepts safe background auth on supported r
   assert.equal(await h.commandCount(), 0);
 });
 
+test("Radius checks the active store, not an unrelated default login, before resolving auth", async t => {
+  const h = await setup(t, () => ({ providers: {} }));
+  const radius = cases.find(c => c.provider === "radius");
+  const grant = gateway => ({ type: "oauth", access: radius.token, refresh: "unused-radius-fixture",
+    expires: Date.now() + 3600000, gateway });
+  const custom = grant("https://gateway.example");
+  const store = h.runtime.credentials.store;
+  await store.modify("radius", async () => custom);
+  await assert.rejects(resolveUsageRequest("radius", model(radius), h.registry), /custom endpoint unsupported/);
+  assert.equal(h.auth.mock.callCount(), 0);
+  await store.modify("radius", async () => grant("https://radius.pi.dev"));
+  await writeFile(h.authPath, JSON.stringify({ radius: custom }), { mode: 0o600 });
+  const request = await resolveUsageRequest("radius", model(radius), h.registry);
+  assert.equal(request.headers.Authorization, `Bearer ${radius.token}`);
+  assert.equal(h.auth.mock.callCount(), 1);
+});
+
+test("a configured Radius gateway cannot authorize polling its public endpoint", async t => {
+  const radius = cases.find(c => c.provider === "radius");
+  const h = await setup(t, () => ({
+    stored: { radius: { type: "oauth", access: radius.token, refresh: "unused-radius-fixture",
+      expires: Date.now() + 3600000, gateway: "https://gateway.example/v1" } },
+    providers: { radius: { oauth: "radius", baseUrl: "https://gateway.example/v1" } },
+  }));
+  assert.equal(h.registry.getProvider("radius").baseUrl, "https://gateway.example/v1");
+  const available = model(radius);
+  h.registry.getAvailable.mock.mockImplementation(() => [available]);
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("No quota request is allowed"));
+  h.emit("session_start");
+  await h.refresh();
+  assert.equal(h.auth.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(h.status(available), "[custom endpoint unsupported]");
+});
+
 test("real Pi entrypoint skips seven inactive slow key commands on startup and repeated polls", async t => {
   const h = await setup(t, command => ({ providers: {
     "opencode-go": { ...goConfig(Array.from({ length: 7 }, (_, i) => ({ id: `slow-${i}` }))), apiKey: command },
