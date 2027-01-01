@@ -164,6 +164,48 @@ test("missing, null, malformed, or non-finite quotas are never synthetic zero us
   assert.throws(() => parseUsage("github-copilot", credits(-1), "", NOW), /invalid quota data/);
 });
 
+test("Radius meters only the caller's own monthly membership seat", () => {
+  const { payload } = cases.find(c => c.provider === "radius");
+  const own = payload.membership.seats[1];
+  const withSeat = change => ({
+    ...payload,
+    membership: { ...payload.membership, seats: [payload.membership.seats[0], { ...own, ...change }] },
+  });
+  const periodEnd = Date.parse(payload.membership.membership.current_period_end);
+  assert.equal(formatUsage(parseUsage("radius", payload, "", NOW), NOW),
+    `month █░░░░░ 2.3% ${formatReset(periodEnd, NOW)}`);
+  // Another member's seat never supplies the reading, even if it is exhausted.
+  assert.throws(() => parseUsage("radius", {
+    ...payload, membership: { ...payload.membership, seats: [payload.membership.seats[0]] },
+  }, "", NOW), /quota unavailable/);
+  // A missing actor or a missing/zero allowance is malformed, never zero usage.
+  assert.throws(() => parseUsage("radius", { ...payload, context: { actor: {} } }, "", NOW), /invalid quota data/);
+  for (const change of [{ allowance: 0 }, { allowance: null }, { used: null }, { used: -1 }, { used: "1" }]) {
+    assert.throws(() => parseUsage("radius", withSeat(change), "", NOW), /invalid quota data/);
+  }
+  // Overage stays a real percentage above the explicit allowance.
+  assert.match(formatUsage(parseUsage("radius", withSeat({ used: 27 }), "", NOW), NOW), /██████ 150%/);
+  // A large organization still finds the caller's seat.
+  const others = Array.from({ length: 200 }, (_, i) => ({ ...own, principal_id: `usr_other_${i}` }));
+  assert.equal(parseUsage("radius", {
+    ...payload, membership: { ...payload.membership, seats: [...others, own] },
+  }, "", NOW).windows[0].usedPercent, own.used / own.allowance * 100);
+  // A cancelled membership or seat is still active, but will not refill.
+  const cancelling = {
+    ...payload,
+    membership: { ...payload.membership, membership: { ...payload.membership.membership, cancel_at_period_end: true } },
+  };
+  for (const cancelled of [cancelling, withSeat({ cancel_at_period_end: true })]) {
+    assert.equal(parseUsage("radius", cancelled, "", NOW).windows[0].resetsAt, undefined);
+  }
+  // A lapsed membership keeps the reading but has no scheduled reset.
+  const lapsed = {
+    ...payload,
+    membership: { ...payload.membership, membership: { ...payload.membership.membership, status: "canceled" } },
+  };
+  assert.equal(parseUsage("radius", lapsed, "", NOW).windows[0].resetsAt, undefined);
+});
+
 test("untrusted labels and error text never reach terminal output", () => {
   const payload = structuredClone(cases[0].payload);
   payload.plan_type = "\x1b]52;c;attack\x07";

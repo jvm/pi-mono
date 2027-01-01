@@ -60,6 +60,16 @@ For `mistral`, only models on `https://api.mistral.ai` are eligible. The resolve
 key goes to `GET /v1/billing/budget` on that origin. The footer displays
 organization-level API and Vibe usage, not monetary balances or plan details.
 
+For `radius`, only models on `https://radius.pi.dev` are eligible. The resolved
+bearer goes to `GET /v1/context`, then
+`GET /v1/organizations/{organizationId}/billing/membership`, on that origin.
+The identity response is used only to name the organization, after its ID is
+checked for path characters, and to select the caller's own seat; other members'
+seats in the membership response never supply the reading. The footer shows that
+seat's monthly allowance share, not a credit balance, budget, or payment state.
+The configured Radius gateway origin and the OAuth grant's recorded gateway are
+checked before resolving quota auth.
+
 Each monitored model's origin and any resolved-auth origin must match the provider's
 fixed HTTPS allowlist. Explicit auth removals and conflicting authentication
 headers fail closed. Requests forward only the required API key, bearer/GitHub token,

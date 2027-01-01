@@ -51,6 +51,31 @@ export const cases = [
       vibe_budget: { usage_percentage: "0.5", reset_at: new Date(RESET).toISOString() },
     },
   },
+  {
+    provider: "radius", id: "deepseek-v4.1-flash", baseUrl: "https://radius.pi.dev/v1",
+    token: "unused-radius-fixture", expected: "month █░░░░░ 2.3%",
+    payload: {
+      // The membership route lists every visible seat; the identity route names
+      // this account, so only its own seat may supply the reading.
+      membership: {
+        ok: true, currency: "USD", plan_overflow_enabled: false,
+        membership: {
+          id: "fixture-organization", status: "active",
+          current_period_start: "2026-10-01T00:00:00.000Z", current_period_end: "2026-11-01T00:00:00.000Z",
+          cancel_at_period_end: false,
+        },
+        seats: [
+          { principal_id: "usr_fixture_other", tier: "tier_2", allowance: 42, used: 21 },
+          { principal_id: "usr_fixture", tier: "tier_1", allowance: 18, used: 0.414 },
+        ],
+        capabilities: { manage: true },
+      },
+      context: {
+        ok: true, actor: { principal_id: "usr_fixture", principal_kind: "user", features: ["pi_shell"] },
+        organization: { id: "org_fixture", name: "Fixture", role: "owner" }, scopes: ["gateway"],
+      },
+    },
+  },
 ];
 
 export function model(fixture) {

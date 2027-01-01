@@ -289,6 +289,28 @@ function mistral(root: ObjectValue): UsageSnapshot {
   return finish(windows);
 }
 
+/** Radius reports one monthly seat per member; only the caller's own principal counts. */
+function radius(payload: ObjectValue): UsageSnapshot {
+  const principalId = object(object(payload.context).actor).principal_id;
+  if (typeof principalId !== "string" || !principalId) throw new UsageError("invalid quota data");
+  const membership = object(payload.membership);
+  // One seat per member, so no `list` cap here. The response size limit already bounds it.
+  if (!Array.isArray(membership.seats)) throw new UsageError("invalid quota data");
+  const seat = membership.seats.map(object).find(candidate => candidate.principal_id === principalId);
+  if (!seat) throw new UsageError("quota unavailable");
+  const allowance = nonnegative(seat.allowance);
+  const used = nonnegative(seat.used);
+  if (!allowance || used === undefined) throw new UsageError("invalid quota data");
+  const period = object(membership.membership);
+  return finish([{
+    label: "month",
+    usedPercent: requiredPercent(used / allowance * 100),
+    // A cancelled plan or seat stays active until the period ends, but never refills.
+    resetsAt: period.status === "active" && !period.cancel_at_period_end && !seat.cancel_at_period_end
+      ? iso(period.current_period_end) : undefined,
+  }]);
+}
+
 export function formatNumber(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
@@ -303,6 +325,7 @@ export function parseUsage(provider: UsageProvider, payload: unknown, model: str
     case "zai-coding-cn": return zai(root, now);
     case "opencode-go": return go(root, now);
     case "mistral": return mistral(root);
+    case "radius": return radius(root);
     case "openai": throw new UsageError("native quota unavailable");
   }
 }

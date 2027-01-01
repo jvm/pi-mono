@@ -32,6 +32,7 @@ export async function runtimeSmoke() {
     process.env.PI_CODING_AGENT_DIR = dir;
     process.env.PI_TELEMETRY = "0";
     const mistral = cases.find(c => c.provider === "mistral");
+    const radius = cases.find(c => c.provider === "radius");
     process.env.MISTRAL_API_KEY = mistral.token;
     delete process.env.PI_OFFLINE;
     const credentials = new InMemoryCredentialStore();
@@ -39,6 +40,10 @@ export async function runtimeSmoke() {
     await credentials.modify("opencode-go", async () => ({ type: "api_key", key: cases[4].token }));
     await credentials.modify("github-copilot", async () => ({
       type: "oauth", access: cases[2].token, refresh: "unused-github-fixture", expires: Date.now() + 3600000,
+    }));
+    await credentials.modify("radius", async () => ({
+      type: "oauth", access: radius.token, refresh: "unused-radius-fixture", expires: Date.now() + 3600000,
+      gateway: "https://radius.pi.dev",
     }));
     await credentials.modify("openai", async () => ({
       type: "oauth", access: "unused-native-fixture", refresh: "unused-fixture",
@@ -103,6 +108,14 @@ export async function runtimeSmoke() {
       if (url === "https://api.mistral.ai/v1/billing/budget") {
         assert.equal(init.headers.Authorization, `Bearer ${mistral.token}`);
         return Response.json(mistral.payload);
+      }
+      if (url === "https://radius.pi.dev/v1/organizations/org_fixture/billing/membership") {
+        assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
+        return Response.json(radius.payload.membership);
+      }
+      if (url === "https://radius.pi.dev/v1/context") {
+        assert.equal(init.headers.Authorization, `Bearer ${radius.token}`);
+        return Response.json(radius.payload.context);
       }
       if (url === "https://opencode.ai/zen/go/v1/usage") {
         if (init.headers.Authorization === `Bearer ${otherGoToken}`) {
@@ -171,7 +184,7 @@ export async function runtimeSmoke() {
     // session_start is deliberately non-blocking. Wait for the last model of
     // each configured provider, proving all of its model-specific caches warmed.
     const warm = async () => {
-      for (const provider of ["zai", "opencode-go", "github-copilot", "openai", "mistral"]) {
+      for (const provider of ["zai", "opencode-go", "github-copilot", "radius", "openai", "mistral"]) {
         const last = registry.getAvailable().filter(m => m.provider === provider).at(-1);
         assert.ok(last, `No configured ${provider} models`);
         await session.setModel(last);
@@ -183,8 +196,11 @@ export async function runtimeSmoke() {
     };
     await warm();
     assert.ok(statuses.get(STATUS_KEY).includes(mistral.expected));
-    // Four accounts, the Go model's separate account, and GLM reset inventory.
-    const baseline = 6;
+    await session.setModel(pick("radius"));
+    assert.ok(statuses.get(STATUS_KEY).startsWith(`[${radius.expected}`));
+    // Five accounts, the Go model's separate account, GLM reset inventory, and
+    // the Radius membership read that follows the identity read.
+    const baseline = 8;
     assert.equal(requests.length, baseline);
     await session.setModel(pick("zai"));
     assert.match(statuses.get(STATUS_KEY), /^\[5h.*7d: 1\]$/);
@@ -323,5 +339,5 @@ export async function runtimeSmoke() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runtimeSmoke();
-  console.log(`PASS: Pi ${VERSION} background preload, cached provider/model switches, per-model auth isolation, command-auth rejection, Codex OAuth refresh/logout, reset balances, usage overlay, footer and commands (synthetic credentials, mocked HTTP).`);
+  console.log(`PASS: Pi ${VERSION} background preload, cached provider/model switches, per-model auth isolation, command-auth rejection, Codex OAuth refresh/logout, reset balances, Radius seat identity, usage overlay, footer and commands (synthetic credentials, mocked HTTP).`);
 }
