@@ -1,6 +1,6 @@
 {
   "name": "pi-subs-usage",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "See subscription usage and reset times in Pi’s footer and compare configured accounts with /subs-usage.",
   "type": "module",
   "license": "MIT",

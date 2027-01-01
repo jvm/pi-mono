@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
 ### Added
 
 - Show the caller's monthly Radius seat allowance and scheduled reset time. Reject custom gateways before reading quota auth.
