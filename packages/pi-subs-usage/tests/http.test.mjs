@@ -49,8 +49,13 @@ test("Radius reads identity, then that organization's membership, with the resol
     assert.fail("must not fetch");
   }), /custom endpoint unsupported/);
   // An organization ID that could rewrite the path never reaches a second request.
-  for (const id of [undefined, "", "..", "a/b", "org?x=1", 7]) {
-    const fetcher = test.mock.fn(async () => Response.json({ organization: { id } }));
+  const { context } = radius.payload;
+  for (const invalid of [
+    ...[undefined, "", "..", "a/b", "org?x=1", 7].map(id => ({ ...context, organization: { id } })),
+    ...[undefined, "", " ", 7].map(principal_id => ({ ...context, actor: { principal_id } })),
+    { ...context, ok: false },
+  ]) {
+    const fetcher = test.mock.fn(async () => Response.json(invalid));
     await assert.rejects(fetchUsageJson({ provider: "radius", url: ENDPOINTS.radius, headers: {} }, signal(), fetcher),
       /invalid quota data/);
     assert.equal(fetcher.mock.callCount(), 1);

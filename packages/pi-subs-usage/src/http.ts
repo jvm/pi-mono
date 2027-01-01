@@ -1,5 +1,5 @@
 import { ENDPOINTS, type UsageRequest } from "./auth.js";
-import { object } from "./parse.js";
+import { object, radiusPrincipal } from "./parse.js";
 import { UsageError } from "./types.js";
 
 export const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -37,6 +37,8 @@ async function fetchRadiusMembership(
   fetcher: typeof fetch,
 ): Promise<unknown> {
   const context = await getJson(request.url, request.headers, signal, fetcher);
+  // Do not request other members' data if we cannot identify our own seat.
+  radiusPrincipal(context);
   const id = object(object(context).organization).id;
   // The ID becomes part of a URL, so reject anything that could change the path.
   if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw new UsageError("invalid quota data");

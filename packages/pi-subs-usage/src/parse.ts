@@ -289,14 +289,26 @@ function mistral(root: ObjectValue): UsageSnapshot {
   return finish(windows);
 }
 
+export function radiusPrincipal(context: unknown): string {
+  const identity = object(context);
+  const id = object(identity.actor).principal_id;
+  if (identity.ok === false || typeof id !== "string" || !id.trim()) throw new UsageError("invalid quota data");
+  return id;
+}
+
 /** Radius reports one monthly seat per member; only the caller's own principal counts. */
 function radius(payload: ObjectValue): UsageSnapshot {
-  const principalId = object(object(payload.context).actor).principal_id;
-  if (typeof principalId !== "string" || !principalId) throw new UsageError("invalid quota data");
+  const principalId = radiusPrincipal(payload.context);
   const membership = object(payload.membership);
-  // One seat per member, so no `list` cap here. The response size limit already bounds it.
-  if (!Array.isArray(membership.seats)) throw new UsageError("invalid quota data");
-  const seat = membership.seats.map(object).find(candidate => candidate.principal_id === principalId);
+  if (membership.ok === false || !Array.isArray(membership.seats)) throw new UsageError("invalid quota data");
+  // The byte limit bounds this scan. Reject ambiguous matches regardless of order.
+  let seat: ObjectValue | undefined;
+  for (const entry of membership.seats) {
+    const candidate = object(entry);
+    if (candidate.principal_id !== principalId) continue;
+    if (seat) throw new UsageError("invalid quota data");
+    seat = candidate;
+  }
   if (!seat) throw new UsageError("quota unavailable");
   const allowance = nonnegative(seat.allowance);
   const used = nonnegative(seat.used);
@@ -306,7 +318,8 @@ function radius(payload: ObjectValue): UsageSnapshot {
     label: "month",
     usedPercent: requiredPercent(used / allowance * 100),
     // A cancelled plan or seat stays active until the period ends, but never refills.
-    resetsAt: period.status === "active" && !period.cancel_at_period_end && !seat.cancel_at_period_end
+    resetsAt: period.status === "active" && period.cancel_at_period_end === false
+      && (seat.cancel_at_period_end === undefined || seat.cancel_at_period_end === false)
       ? iso(period.current_period_end) : undefined,
   }]);
 }

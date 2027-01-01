@@ -172,6 +172,13 @@ test("Radius meters only the caller's own monthly membership seat", () => {
     membership: { ...payload.membership, seats: [payload.membership.seats[0], { ...own, ...change }] },
   });
   const periodEnd = Date.parse(payload.membership.membership.current_period_end);
+  for (const change of [{ ok: false }, { seats: [own, { ...own, used: 2 }] }]) {
+    assert.throws(() => parseUsage("radius", {
+      ...payload, membership: { ...payload.membership, ...change },
+    }, "", NOW), /invalid quota data/);
+  }
+  assert.throws(() => parseUsage("radius", { ...payload, membership: { ok: true, seats: [] } }, "", NOW),
+    /quota unavailable/);
   assert.equal(formatUsage(parseUsage("radius", payload, "", NOW), NOW),
     `month █░░░░░ 2.3% ${formatReset(periodEnd, NOW)}`);
   // Another member's seat never supplies the reading, even if it is exhausted.
@@ -195,7 +202,7 @@ test("Radius meters only the caller's own monthly membership seat", () => {
     ...payload,
     membership: { ...payload.membership, membership: { ...payload.membership.membership, cancel_at_period_end: true } },
   };
-  for (const cancelled of [cancelling, withSeat({ cancel_at_period_end: true })]) {
+  for (const cancelled of [cancelling, withSeat({ cancel_at_period_end: true }), withSeat({ cancel_at_period_end: 0 })]) {
     assert.equal(parseUsage("radius", cancelled, "", NOW).windows[0].resetsAt, undefined);
   }
   // A lapsed membership keeps the reading but has no scheduled reset.

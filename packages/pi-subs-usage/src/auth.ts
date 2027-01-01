@@ -129,14 +129,11 @@ export async function resolveUsageRequest(
     const fallback = await resolveCodexFallback(registry, signal);
     if (fallback) return fallback;
   }
-  await assertBackgroundAuthSafe(registry, model, signal);
+  const { radiusGateway } = await assertBackgroundAuthSafe(registry, model, signal);
   if (provider === "radius") {
     const gateway = registry.getProvider(provider)?.baseUrl;
     if (gateway !== undefined) validateOrigin(provider, gateway);
-    // A Radius OAuth grant records the gateway that issued it.
-    const stored = readCredential(provider);
-    const issuedBy = stored?.type === "oauth" ? object(stored).gateway : undefined;
-    if (typeof issuedBy === "string") validateOrigin(provider, issuedBy);
+    if (radiusGateway !== undefined) validateOrigin(provider, radiusGateway);
   }
   const resolved = await registry.getApiKeyAndHeaders(model);
   if (!resolved.ok) throw new UsageError("auth required");

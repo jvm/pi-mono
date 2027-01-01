@@ -67,8 +67,9 @@ The identity response is used only to name the organization, after its ID is
 checked for path characters, and to select the caller's own seat; other members'
 seats in the membership response never supply the reading. The footer shows that
 seat's monthly allowance share, not a credit balance, budget, or payment state.
-The configured Radius gateway origin and the OAuth grant's recorded gateway are
-checked before resolving quota auth.
+The configured Radius gateway origin and any issuer recorded on the active
+Pi OAuth grant are checked before resolving quota auth. The extension skips
+the membership request if the caller or organization cannot be identified.
 
 Each monitored model's origin and any resolved-auth origin must match the provider's
 fixed HTTPS allowlist. Explicit auth removals and conflicting authentication
